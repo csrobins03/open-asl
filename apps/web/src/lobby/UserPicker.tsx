@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
-import { COL, rankFor, type PublicProfileDoc } from '@asl/platform';
+import { COL, rankFor, type PickerProfile } from '@asl/platform';
 import { useMember } from '../auth/AuthProvider';
-import { db } from '../firebase';
+import { api, db } from '../firebase';
 import { useLobbyUsers } from '../lobby-v2/LobbyUsers';
 import { Avatar } from '../profile/Avatar';
 import { Modal } from '../ui/Modal';
@@ -11,37 +11,48 @@ import { t } from '../i18n';
 
 interface Props {
   title: string;
-  onPick(uid: string, user: PublicProfileDoc): void;
+  onPick(uid: string, user: PickerProfile): void;
   onClose(): void;
   busy?: boolean;
 }
 
-/** Players listed before anything is typed; the rest of the roster is reached by typing a name. */
-export const BROWSE_LIMIT = 200;
 /** Players fetched for a typed name: every nickname that starts with it, up to this many. */
 export const SEARCH_LIMIT = 50;
 const SEARCH_DELAY_MS = 250;
 
-type Row = { uid: string; data: PublicProfileDoc };
+type Row = { uid: string; data: PickerProfile };
 
-/**
- * Profiles from the server: the first page alphabetically, or, once a name is typed, every nickname starting with it.
- * The search runs on the server, so a player far down the alphabet is found however many players there are.
- */
-function useProfiles(prefix: string): Row[] {
-  const [rows, setRows] = useState<Row[]>([]);
+// Keep the initial list for this dialog so clearing a search doesn't fetch it again.
+function useProfiles(prefix: string) {
+  const [recent, setRecent] = useState<PickerProfile[] | null>();
+  const [results, setResults] = useState<{ prefix: string; players: PickerProfile[] | null }>();
   useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api('getRecentPlayers', undefined).then(
+        (players) => { if (active) setRecent(players); },
+        () => { if (active) setRecent(null); },
+      );
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, []);
+
+  useEffect(() => {
+    setResults(undefined);
+    if (!prefix) return;
     const byName = collection(db, COL.publicProfiles);
-    const q = prefix
-      ? query(byName, where('nicknameNormalized', '>=', prefix), where('nicknameNormalized', '<', `${prefix}`), orderBy('nicknameNormalized'), limit(SEARCH_LIMIT))
-      : query(byName, orderBy('nicknameNormalized'), limit(BROWSE_LIMIT));
+    const q = query(byName, where('nicknameNormalized', '>=', prefix), where('nicknameNormalized', '<', `${prefix}`), orderBy('nicknameNormalized'), limit(SEARCH_LIMIT));
     let stop = () => {};
     const timer = window.setTimeout(() => {
-      stop = onSnapshot(q, (snap) => setRows(snap.docs.map((d) => ({ uid: d.id, data: d.data() as PublicProfileDoc }))));
-    }, prefix ? SEARCH_DELAY_MS : 0);
+      stop = onSnapshot(q,
+        (snap) => setResults({ prefix, players: snap.docs.map((d) => ({ ...d.data(), uid: d.id } as PickerProfile)) }),
+        () => setResults({ prefix, players: null }),
+      );
+    }, SEARCH_DELAY_MS);
     return () => { window.clearTimeout(timer); stop(); };
   }, [prefix]);
-  return rows;
+  if (!prefix) return recent;
+  return results?.prefix === prefix ? results.players : undefined;
 }
 
 /** Choose another player: whoever is in the Lobby right now first, then everyone else. */
@@ -52,10 +63,10 @@ export function UserPicker({ title, onPick, onClose, busy }: Props) {
   const fetched = useProfiles(needle);
   const lobby = useLobbyUsers();
   const online = useMemo(() => new Set(lobby.players.map((p) => p.uid)), [lobby.players]);
-  const matches = (data: PublicProfileDoc) => data.nickname.toLowerCase().includes(needle);
+  const matches = (data: PickerProfile) => data.nickname.toLowerCase().includes(needle);
   // Everyone in the Lobby is listed whether or not the server page reached them.
   const here: Row[] = lobby.players.filter((p) => p.uid !== user.uid && matches(p)).map((p) => ({ uid: p.uid, data: p }));
-  const away = fetched.filter((u) => u.uid !== user.uid && !online.has(u.uid) && matches(u.data));
+  const away: Row[] = (fetched ?? []).filter((p) => p.uid !== user.uid && !online.has(p.uid) && matches(p)).map((p) => ({ uid: p.uid, data: p }));
   const shown = here.length + away.length;
   const row = ({ uid, data }: Row) => (
     <li key={uid}>
@@ -75,11 +86,13 @@ export function UserPicker({ title, onPick, onClose, busy }: Props) {
       <ul className="user-list">
         {here.length > 0 && <li className="user-group">{t('lobby.userPicker.here')}</li>}
         {here.map(row)}
-        {away.length > 0 && <li className="user-group">{here.length ? t('lobby.userPicker.everyoneElse') : t('lobby.userPicker.allPlayers')}</li>}
+        {away.length > 0 && <li className="user-group">{!needle ? t('lobby.userPicker.recent') : here.length ? t('lobby.userPicker.everyoneElse') : t('lobby.userPicker.allPlayers')}</li>}
         {away.map(row)}
-        {!needle && fetched.length >= BROWSE_LIMIT && <li className="muted small">{t('lobby.userPicker.typeStart')}</li>}
-        {needle && fetched.length >= SEARCH_LIMIT && <li className="muted small">{t('lobby.userPicker.typeMore')}</li>}
-        {!shown && <li className="muted small">{t('lobby.userPicker.noOne')}</li>}
+        {!needle && fetched && <li className="muted small">{t('lobby.userPicker.typeStart')}</li>}
+        {needle && fetched && fetched.length >= SEARCH_LIMIT && <li className="muted small">{t('lobby.userPicker.typeMore')}</li>}
+        {fetched === undefined && <li className="muted small">{t('lobby.userPicker.loading')}</li>}
+        {fetched === null && <li className="muted small">{needle ? t('lobby.userPicker.searchFailed') : t('lobby.userPicker.recentFailed')}</li>}
+        {fetched && !shown && <li className="muted small">{t('lobby.userPicker.noOne')}</li>}
       </ul>
     </Modal>
   );

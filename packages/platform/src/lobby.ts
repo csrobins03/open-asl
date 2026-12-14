@@ -58,6 +58,10 @@ export interface PublicProfileDoc {
   updatedAt: Timestamp;
 }
 
+export type PickerProfile = Pick<PublicProfileDoc,
+  'uid' | 'nickname' | 'photoURL' | 'xp' | 'elo' | 'wins' | 'losses' | 'draws' | 'notAvailable' | 'wreath'
+>;
+
 /** nicknames/{normalized}: current owner or a permanent old-name redirect. */
 export interface NicknameDoc {
   uid: string;

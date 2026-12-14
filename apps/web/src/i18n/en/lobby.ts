@@ -16,6 +16,10 @@ export const lobby = {
   'lobby.userPicker.allPlayers': 'All players',
   'lobby.userPicker.typeStart': 'Type the start of a name to find anyone else.',
   'lobby.userPicker.typeMore': 'Type more of the name to narrow the list.',
+  'lobby.userPicker.recent': 'Recently online',
+  'lobby.userPicker.loading': 'Loading players…',
+  'lobby.userPicker.searchFailed': 'Search failed. Try again.',
+  'lobby.userPicker.recentFailed': 'Recently online unavailable. Type a name to search.',
   'lobby.userPicker.noOne': 'No one by that name.',
 
   /** A match's result: `side` is the winning side's name. */

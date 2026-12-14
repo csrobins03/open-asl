@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { PublicProfileDoc } from '@asl/platform';
 
 type Constraint = { kind: 'where'; op: string; value: string } | { kind: 'orderBy' } | { kind: 'limit'; n: number };
-const fake = vi.hoisted(() => ({ profiles: [] as { uid: string; nicknameNormalized: string; nickname: string }[], lobby: [] as unknown[] }));
+const fake = vi.hoisted(() => ({ api: vi.fn(), profiles: [] as { uid: string; nicknameNormalized: string; nickname: string }[], lobby: [] as unknown[] }));
 vi.mock('firebase/firestore', () => ({
   collection: () => ({}),
   where: (_field: string, op: string, value: string) => ({ kind: 'where', op, value }),
@@ -23,11 +23,11 @@ vi.mock('firebase/firestore', () => ({
     return () => {};
   },
 }));
-vi.mock('../src/firebase', () => ({ db: {} }));
+vi.mock('../src/firebase', () => ({ db: {}, api: fake.api }));
 vi.mock('../src/auth/AuthProvider', () => ({ useMember: () => ({ user: { uid: 'me' } }) }));
 vi.mock('../src/lobby-v2/LobbyUsers', () => ({ useLobbyUsers: () => ({ players: fake.lobby, ready: true, unavailable: null }) }));
 vi.mock('../src/profile/Avatar', () => ({ Avatar: () => null }));
-import { BROWSE_LIMIT, UserPicker } from '../src/lobby/UserPicker';
+import { UserPicker } from '../src/lobby/UserPicker';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -44,22 +44,33 @@ function type(text: string) {
   act(() => { vi.advanceTimersByTime(1000); });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   // Far more players than one page: Aa000 … Aa799, then the rest of the alphabet.
   fake.profiles = [...Array.from({ length: 800 }, (_, i) => profile(`a${i}`, `Aa${String(i).padStart(3, '0')}`)), profile('q', 'Quikbeam'), profile('w', 'Wolfgang'), profile('me', 'Myself')];
   fake.lobby = [];
+  fake.api.mockReset().mockResolvedValue([...fake.profiles.slice(500, 699), profile('w', 'Wolfgang')]);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() => root.render(createElement(UserPicker, { title: 'Challenge a player', onPick: () => {}, onClose: () => {} })));
-  act(() => { vi.advanceTimersByTime(0); });
+  await act(async () => { vi.advanceTimersByTime(0); });
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
 describe('challenge a player', () => {
-  it('lists one page before anything is typed and says how to reach the rest', () => {
-    expect(names()).toHaveLength(BROWSE_LIMIT);
+  it('opens on the recent selection and restores it after clearing a search', () => {
+    expect(fake.api).toHaveBeenCalledWith('getRecentPlayers', undefined);
+    expect(document.body.textContent).toContain('Recently online');
+    expect(names()).toHaveLength(200);
+    expect(names()[0]).toBe('Aa500');
+    expect(names()).toContain('Wolfgang');
+    type('aa');
+    expect(names()).toHaveLength(50);
+    expect(names()[0]).toBe('Aa000');
+    type('');
+    expect(names()[0]).toBe('Aa500');
+    expect(fake.api).toHaveBeenCalledTimes(1);
     expect(names()).not.toContain('Quikbeam');
     expect(document.body.textContent).toContain('Type the start of a name to find anyone else.');
   });
@@ -78,10 +89,11 @@ describe('challenge a player', () => {
   });
 
   it('lists everyone in the Lobby, even beyond the first page', () => {
-    fake.lobby = [profile('w', 'Wolfgang')];
+    fake.lobby = [profile('w', 'Wolfgang'), profile('q', 'Quikbeam')];
+    expect(names()).not.toContain('Quikbeam');
     act(() => root.render(createElement(UserPicker, { title: 'Challenge a player', onPick: () => {}, onClose: () => {} })));
     expect(document.body.textContent).toContain('In the Lobby now');
-    expect(names()[0]).toBe('Wolfgang');
+    expect(names().slice(0, 2)).toEqual(['Wolfgang', 'Quikbeam']);
     expect(names().filter((n) => n === 'Wolfgang')).toHaveLength(1);
   });
 });

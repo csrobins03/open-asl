@@ -1,6 +1,6 @@
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
-import { COL, COMPUTER_NAME, type PublicProfileDoc, type UserDoc } from '@asl/platform';
+import { COL, COMPUTER_NAME, type PickerProfile, type PublicProfileDoc, type UserDoc } from '@asl/platform';
 import { db, now } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { userRef } from './lib/users';
@@ -47,6 +47,27 @@ function publicFrom(uid: string, user: UserDoc, nickname: string, normalized: st
     updatedAt: now(),
   };
 }
+
+// Select by recency privately. Only the picker fields leave the server, in name order.
+export const getRecentPlayers = onCall(async (req): Promise<PickerProfile[]> => {
+  const { uid } = requireMember(req);
+  const recent = await db.collection(COL.users).orderBy('lastSeenAt', 'desc').limit(200).select().get();
+  const profiles = db.collection(COL.publicProfiles);
+  const refs = recent.docs.filter((d) => d.id !== uid).map((d) => profiles.doc(d.id));
+  if (!refs.length) return [];
+
+  const docs = await db.getAll(...refs, {
+    fieldMask: ['nickname', 'photoURL', 'xp', 'elo', 'wins', 'losses', 'draws', 'notAvailable', 'wreath'],
+  });
+  const players: PickerProfile[] = [];
+  for (const doc of docs) {
+    const p = doc.data() as PublicProfileDoc | undefined;
+    if (!p?.nickname) continue;
+    const { nickname, photoURL, xp, elo, wins, losses, draws, notAvailable, wreath } = p;
+    players.push({ uid: doc.id, nickname, photoURL, xp, elo, wins, losses, draws, notAvailable, wreath });
+  }
+  return players.sort((a, b) => a.nickname.localeCompare(b.nickname, 'en', { sensitivity: 'base' }) || a.uid.localeCompare(b.uid));
+});
 
 /** Ensure older beta accounts have a public profile without exposing their private user document. */
 export const ensurePublicProfile = onCall(async (req) => {

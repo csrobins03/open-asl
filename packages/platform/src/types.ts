@@ -465,6 +465,7 @@ export interface Callables extends SeasonCallables {
   cancelUndo: { req: { matchId: string }; res: void };
   /** The opponent's answer to a pending undo request; allowing it removes the action from the recording. */
   answerUndo: { req: { matchId: string; id: string; allow: boolean }; res: { undone: boolean } };
+  getRecentPlayers: { req: void; res: import('./lobby').PickerProfile[] };
   ensurePublicProfile: { req: void; res: { profile: import('./lobby').PublicProfileDoc } };
   updatePublicProfile: {
     req: { nickname: string; description?: string; location?: string; language?: string };
