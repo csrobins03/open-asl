@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
@@ -16,14 +16,18 @@ installErrorLog();
 installTranslateGuard();
 installStaleBuildReload();
 
+const Demo = import.meta.env.DEV && new URLSearchParams(location.search).get('fixture') === 'correspondence' && location.pathname === '/'
+  ? lazy(() => import('./correspondence/Prototype'))
+  : null;
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
-      <AuthProvider>
+      {Demo ? <Suspense><Demo /></Suspense> : <AuthProvider>
         <ErrorBoundary what="the app">
           <App />
         </ErrorBoundary>
-      </AuthProvider>
+      </AuthProvider>}
     </BrowserRouter>
   </StrictMode>,
 );

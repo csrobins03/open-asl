@@ -1,6 +1,6 @@
 # Correspondence play roadmap
 
-**Status** — Planning only on `draft/correspondence`, based on `79f29e8`. Start with Phase 1. No correspondence feature has been enabled.
+**Status** — Phase 1 development prototype on `draft/correspondence`. Live play is unchanged.
 
 **Goal** — Two friends can play a Starter Kit infantry game at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
 
@@ -36,6 +36,57 @@ The example assumes the mover stops **before** viewing the later shot. A player 
 - Mock up **Record movement**, **Send for review**, **Pass**, **Fire** and **Resume here** with a scripted sequence in the existing board UI. Show whose decision is next and distinguish pending steps from confirmed actions. Keep the prototype separate from Live and production data.
 
 **Done when** both roles can walk through the example above and an all-pass exchange. Capture screenshots and compare the number of player handoffs against Live.
+
+#### Trying the local prototype
+
+Run `pnpm --filter @asl/web dev` and open [Demo Crossroads](http://127.0.0.1:5173/?fixture=correspondence).
+This development-only page uses the source engine, fixture seed `pbem10`, and a single browser
+that switches roles. Refreshing clears the exchange. The defender UI hides future moves.
+Server-enforced privacy and persistence belong to later phases.
+
+- Inspect A, B or C to see the board before that move, the destination counter, arrows and MF costs.
+  **Return to plan** restores the projected board. **Edit** starts a replacement path. Click
+  highlighted hexes, then **Save path**. Removing a group makes it available to record again.
+  This exercise uses three fixed groups and Double Time. Each opportunity offers one preset attack.
+- **All passes** — Send the sample unchanged. Pass at every opportunity, then continue through review
+  and accept. The test compares the final state with the same moves submitted individually.
+  Counting each change of responsible player, 15 First Fire decisions mean 30 handoffs in
+  step-by-step play and two in this exchange. That comparison comes from engine decisions.
+- **Forced stop** — Reset and follow the suggested responses. Fire from P5 at O7, then from P1 at O8.
+  The first mover passes its morale check. B pins on the tenth step. Accept the exchange and check
+  that C is still available. Its path never appears during defensive review.
+- **Partial reuse** — Repeat the two shots. When the mover reaches O7, choose **Resume here**
+  before revealing the later shot. Uncheck B, retain A and C, and change A's continuation to O6.
+  C keeps its original path. The first attack remains in the confirmed log. B's provisional pin
+  is discarded. Sending the revision starts fresh defensive review.
+
+#### Incremental checks
+
+Run `pnpm test apps/web/test/correspondence.test.ts` for changes to the queue, projection or review
+logic. This selects just the correspondence tests. For UI changes, also run the walkthroughs
+above and `pnpm --filter @asl/web typecheck`. Include relevant rules or board tests when changing
+shared code. Reserve the longer workspace `pnpm typecheck` and `pnpm test` runs for integration and
+pre-submission review. Check the resolved files with `pnpm exec vitest list --filesOnly` plus
+the intended filters before relying on exclusions in this multi-project workspace.
+
+#### Live recovery check
+
+With the emulators running, seed `alice@example.com` and `carol@example.com`. Use dedicated
+test accounts because the browser check leaves their existing emulator matches. Run
+`mkdir -p /tmp/live && RECOVERY=1 SHOTS=/tmp/live pnpm test:e2e:opponent`.
+This extends the existing LMA-9 test. It closes the placing profile before confirmation,
+then closes the defender for 130 seconds without claiming the interrupt timeout.
+
+Observed on Linux with two headless Chromium profiles at revision `3fc8408224661fba7df28d345b4015b5ebf4f51a`
+and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
+
+- The opponent saw all 27 auto-placed counters. Reopening the placing profile showed 0 placed
+  before confirmation. Auto-placement restored the position for the rest of this check. This
+  measures the tray on screen and leaves the cause open.
+- The British defender resumed the same MPh `firstFire` decision (`xVZAIkuzN7Yfy`) after the
+  unclaimed timeout. The pass reached the mover, ending movement prompted a second First Fire
+  decision, and passing again finished the stack's move. That one-step example took four changes
+  of responsible player.
 
 ### 2. Record and review movement
 

@@ -162,7 +162,7 @@ export interface BoardOverlay {
   /** Small pills above a hex (the moving stack's MF/MP left), drawn for every viewer; not interactive. */
   badges?: HexBadge[] | null;
   /** Arrows from one hex centre to another (an artillery salvo's drift from its target hex to where it landed). */
-  arrows?: { from: HexId; to: HexId }[] | null;
+  arrows?: { from: HexId; to: HexId; dashed?: boolean }[] | null;
   /**
    * Full ASL drifting SMOKE (ASLRB A24.61) under the pointer: a thin dashed line from each source hex along its chain of gray
    * counters, nearest first.
@@ -4157,7 +4157,9 @@ export function BoardView({
       const head = 16;
       const tip = { x: pb.x - Math.cos(ang) * 10, y: pb.y - Math.sin(ang) * 10 };
       L.top.moveTo(pa.x, pa.y).lineTo(tip.x, tip.y).stroke({ color: ARROW, width: 8, alpha: 0.25 });
-      L.top.moveTo(pa.x, pa.y).lineTo(tip.x, tip.y).stroke({ color: ARROW, width: 3 });
+      if (a.dashed) dashedLine(L.top, pa.x, pa.y, tip.x, tip.y, 7, 6);
+      else L.top.moveTo(pa.x, pa.y).lineTo(tip.x, tip.y);
+      L.top.stroke({ color: ARROW, width: 3 });
       L.top
         .poly([tip.x, tip.y, tip.x - head * Math.cos(ang - 0.45), tip.y - head * Math.sin(ang - 0.45), tip.x - head * Math.cos(ang + 0.45), tip.y - head * Math.sin(ang + 0.45)])
         .fill({ color: ARROW });

@@ -18,51 +18,66 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fail = (m) => { throw new Error(m); };
 const expect = (c, m) => { if (!c) fail(m); };
 const bin = ['chromium', 'chromium-browser', 'google-chrome'].find((c) => spawnSync('which', [c]).status === 0) ?? fail('no chromium');
+// RECOVERY=1 additionally closes and restores each profile at setup and First Fire.
+const recovery = process.env.RECOVERY === '1';
 const devices = [];
 process.on('exit', () => { for (const d of devices) { try { d.proc.kill(); } catch {} try { rmSync(d.profile, { recursive: true, force: true }); } catch {} } });
 
 async function launch(name, port, email) {
   const profile = mkdtempSync(join(tmpdir(), `asl-opp-${name}-`));
-  const proc = spawn(bin, ['--headless=new', '--mute-audio', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1600,1000', '--no-first-run', '--no-sandbox', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+  const start = () => spawn(bin, ['--headless=new', '--mute-audio', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1600,1000', '--no-first-run', '--no-sandbox', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+  const proc = start();
   const d = { name, proc, profile, errors: [], email };
   devices.push(d);
-  let targets = null;
-  for (let i = 0; i < 60 && !targets; i++) { try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(250); } }
-  if (!targets) fail(`${name}: no devtools`);
-  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-  await new Promise((r) => (ws.onopen = r));
-  let id = 0; const pending = new Map();
-  ws.onmessage = (m) => {
-    const x = JSON.parse(m.data);
-    if (x.id && pending.has(x.id)) { pending.get(x.id)(x); pending.delete(x.id); return; }
-    if (x.method === 'Runtime.exceptionThrown') d.errors.push(`exception: ${x.params.exceptionDetails.exception?.description ?? x.params.exceptionDetails.text}`);
-    if (x.method === 'Runtime.consoleAPICalled' && x.params.type === 'error') d.errors.push(`console.error: ${x.params.args.map((a) => a.description ?? a.value).join(' ')}`);
-  };
-  d.send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
-  d.evaluate = async (js) => {
-    const r = await d.send('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true });
-    if (r.result?.exceptionDetails) throw new Error(`${name}: eval failed: ${r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text}\n${js.slice(0, 200)}`);
-    return r.result?.result?.value;
-  };
   let n = 0;
-  d.shot = async (label) => { if (!SHOTS) return; const r = await d.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(SHOTS, `${name}-${String(++n).padStart(2, '0')}-${label}.png`), Buffer.from(r.result.data, 'base64')); };
-  d.waitFor = async (js, what, ms = 20000) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) { if (await d.evaluate(`!!(${js})`)) return; await sleep(120); }
-    await d.shot('timeout');
-    fail(`${name}: timed out waiting for ${what}`);
+  async function connect() {
+    let targets = null;
+    for (let i = 0; i < 60 && !targets; i++) { try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(250); } }
+    if (!targets) fail(`${name}: no devtools`);
+    const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    await new Promise((r) => (ws.onopen = r));
+    let id = 0; const pending = new Map();
+    ws.onmessage = (m) => {
+      const x = JSON.parse(m.data);
+      if (x.id && pending.has(x.id)) { pending.get(x.id)(x); pending.delete(x.id); return; }
+      if (x.method === 'Runtime.exceptionThrown') d.errors.push(`exception: ${x.params.exceptionDetails.exception?.description ?? x.params.exceptionDetails.text}`);
+      if (x.method === 'Runtime.consoleAPICalled' && x.params.type === 'error') d.errors.push(`console.error: ${x.params.args.map((a) => a.description ?? a.value).join(' ')}`);
+    };
+    d.send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+    d.evaluate = async (js) => {
+      const r = await d.send('Runtime.evaluate', { expression: js, awaitPromise: true, returnByValue: true });
+      if (r.result?.exceptionDetails) throw new Error(`${name}: eval failed: ${r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text}\n${js.slice(0, 200)}`);
+      return r.result?.result?.value;
+    };
+    d.shot = async (label) => { if (!SHOTS) return; const r = await d.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(SHOTS, `${name}-${String(++n).padStart(2, '0')}-${label}.png`), Buffer.from(r.result.data, 'base64')); };
+    d.waitFor = async (js, what, ms = 20000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) { if (await d.evaluate(`!!(${js})`)) return; await sleep(120); }
+      await d.shot('timeout');
+      fail(`${name}: timed out waiting for ${what}`);
+    };
+    d.hexClient = async (hex) => JSON.parse(await d.evaluate(`JSON.stringify(window.aslBoard.hexToClient(${JSON.stringify(hex)}))`)) ?? fail(`no hex ${hex}`);
+    d.ctrlClickHex = async (hex, dx = 0, dy = 0) => {
+      const c = await d.hexClient(hex);
+      c.x += dx; c.y += dy;
+      await d.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y, modifiers: 2 });
+      await d.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button: 'left', clickCount: 1, modifiers: 2 });
+      await d.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button: 'left', clickCount: 1, modifiers: 2 });
+    };
+    d.pings = async () => (await d.evaluate(`window.aslBoard.stats().fx.ping ?? 0`)) ?? 0;
+    await d.send('Page.enable'); await d.send('Runtime.enable');
+    await d.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+  }
+  await connect();
+  d.reopen = async (mid, delay) => {
+    const closed = new Promise(resolve => d.proc.once('exit', resolve));
+    void d.send('Browser.close');
+    await closed;
+    await sleep(delay);
+    d.proc = start();
+    await connect();
+    await d.open(mid);
   };
-  d.hexClient = async (hex) => JSON.parse(await d.evaluate(`JSON.stringify(window.aslBoard.hexToClient(${JSON.stringify(hex)}))`)) ?? fail(`no hex ${hex}`);
-  d.ctrlClickHex = async (hex, dx = 0, dy = 0) => {
-    const c = await d.hexClient(hex);
-    c.x += dx; c.y += dy;
-    await d.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y, modifiers: 2 });
-    await d.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button: 'left', clickCount: 1, modifiers: 2 });
-    await d.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button: 'left', clickCount: 1, modifiers: 2 });
-  };
-  d.pings = async () => (await d.evaluate(`window.aslBoard.stats().fx.ping ?? 0`)) ?? 0;
-  await d.send('Page.enable'); await d.send('Runtime.enable');
-  await d.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
   d.token = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'password', returnSecureToken: true }) }).then((r) => r.json());
   if (!d.token?.idToken) fail(`${name}: cannot sign in as ${email}`);
   await d.send('Page.navigate', { url: `${WEB}/login` });
@@ -119,6 +134,10 @@ expect(!joined.error, `joinOpenMatch: ${JSON.stringify(joined)}`);
 await alice.open(matchId);
 await carol.open(matchId);
 console.log('match', matchId);
+if (recovery) {
+  const doc = await fetch('http://127.0.0.1:8080/v1/projects/demo-asl-web/databases/(default)/documents/matches/' + matchId, { headers: { authorization: 'Bearer owner' } }).then(r => r.json());
+  console.log('revision', spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), 'runtime', doc.fields.recording.mapValue.fields.initialRuntimeId.stringValue);
+}
 const both = [alice, carol];
 const G = (d) => d.evaluate(`JSON.stringify({ phase: aslGame.phase, owner: aslGame.owner, kind: aslGame.decision?.kind ?? null, decOwner: aslGame.decision?.owner ?? null, id: aslGame.decision?.id ?? null, ending: aslGame.decision?.data?.ending ?? null, title: document.querySelector('.panel.decision h2')?.textContent ?? '' })`).then(JSON.parse);
 /** The device seated as the side whose decision it is (both screens agree on the decision). */
@@ -152,6 +171,21 @@ for (let round = 0; round < 6; round++) {
   const hexes = await w.evaluate(`[...document.querySelectorAll('.tray.readonly .tray-hex')].slice(0, 5).map((e) => e.textContent).join(',')`);
   console.log(`setup ${round}: ${w.name} sees ${d.name}'s tray: ${trayBefore} counters, placed ${placedBefore} → ${placedAfter} (${hexes}…)`);
   await w.shot(`setup-${round}-their-tray-filled`);
+  if (recovery && round === 0) {
+    const placed = "document.querySelectorAll('.tray-counter.placed').length";
+    const before = await d.evaluate(placed);
+    await d.shot('before-close');
+    await d.reopen(matchId, 1500);
+    await d.waitFor("document.querySelector('.tray-counter')", 'setup tray');
+    const after = await d.evaluate(placed);
+    console.log('draft placements', { before, after });
+    await d.shot('after-reopen');
+    if (after < before) {
+      await d.rightHex(h);
+      expect(await wheel(d, 'Auto-place the rest') === 'ok', 'restore placements');
+      await sleep(1500);
+    }
+  }
   await d.rightHex(h);
   const confirm = await wheel(d, 'Confirm');
   expect(confirm === 'ok', `confirm: ${confirm}`);
@@ -181,21 +215,31 @@ console.log(`MPh: ${mover.name} moves`);
 const pick = JSON.parse(await mover.evaluate(`(() => { const G = window.aslGame, S = G.state, map = G.env.statics.map; const enemy = Object.values(S.pieces).filter((p) => p.side !== G.owner && p.loc.kind === 'hex').map((p) => p.loc.hex); let best = null; for (const a of G.legal) { if (a.type !== 'move.start' || a.units.length !== 1 || G.kindOf(a.units[0]) !== 'squad') continue; const h = S.pieces[a.units[0]].loc.hex; if (!h || !map.hex(h)) continue; const d = Math.min(...enemy.map((e) => map.distance(h, e))); if (!best || d < best.d) best = { unit: a.units[0], hex: h, d }; } return JSON.stringify(best); })()`));
 console.log('mover picks', pick);
 await act(mover, { type: 'move.start', units: [pick.unit], doubleTime: true });
+await mover.waitFor("aslGame.legal.some(a => a.type === 'move.step')", 'movement options', 45000);
 let asked = false;
 for (let step = 0; step < 8; step++) {
   await sleep(500);
   const next = await mover.evaluate(`(() => { const G = window.aslGame, S = G.state, map = G.env.statics.map; const enemy = Object.values(S.pieces).filter((p) => p.side !== G.owner && p.loc.kind === 'hex').map((p) => p.loc.hex); let best = null; for (const a of G.legal) if (a.type === 'move.step') { const d = Math.min(...enemy.map((e) => map.distance(a.to, e))); if (!best || d < best.d) best = { to: a.to, d }; } return best ? best.to : null; })()`);
   if (!next) break;
   await act(mover, { type: 'move.step', to: next });
-  await sleep(900);
+  await watcher.waitFor(`aslGame.state.pieces[${JSON.stringify(pick.unit)}]?.loc.hex === ${JSON.stringify(next)}`, 'step to reach the defender', 45000);
   if (step === 0) { await mover.shot('badge-mover'); await watcher.shot('badge-watcher'); }
   const g = await G(watcher);
   if (g.kind === 'firstFire') {
     asked = true;
     console.log(`step ${step + 1}: ${watcher.name} asked for First Fire (${g.title})`);
     await watcher.shot('first-fire-moving');
+    if (recovery) {
+      console.log('closing defender for 130 seconds', g);
+      await mover.shot('waiting');
+      await watcher.reopen(matchId, 130000);
+      const resumed = await G(watcher);
+      console.log('resumed', resumed);
+      await watcher.shot('resumed');
+      expect(resumed.id === g.id && resumed.kind === 'firstFire', 'decision changed during absence');
+    }
     await act(watcher, { type: 'defPass' });
-    await mover.waitFor(`aslGame.decision?.kind === 'phase'`, 'the pass to arrive');
+    await mover.waitFor(`aslGame.decision?.kind === 'phase'`, 'the pass to arrive', 45000);
     break;
   }
 }
