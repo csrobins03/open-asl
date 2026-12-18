@@ -440,6 +440,8 @@ export interface SetUpBrokenParams {
   side: string;
   /** The side's MMC and SMC set up in these hexes begin play broken, with a DM counter. */
   hexes: string[];
+  /** Leave them without DM, for an SSR that says they begin broken but does not mark them DM. */
+  noDm?: true;
   /** Full ASL: Disrupted too (ASLRB A19.12). */
   disrupted?: true;
   /** Only units of these counter types (as they stand when play begins); every MMC and SMC there when absent. */
@@ -463,11 +465,41 @@ const setUpBrokenModule: RuleModule = {
           if (s.module !== 'set-up-broken') continue;
           const q = s.params as unknown as SetUpBrokenParams;
           for (const p of Object.values(ctx.state.pieces).sort((a, b) => (a.id < b.id ? -1 : 1)))
-            if (p.side === q.side && p.loc.kind === 'hex' && q.hexes.includes(p.loc.hex) && (mmc(ctx, p) || smc(ctx, p)) && (!q.defs || q.defs.includes(p.defId))) setTags(ctx, p.id, { broken: true, dm: true, ...(q.disrupted ? { disrupted: true } : {}) });
+            if (p.side === q.side && p.loc.kind === 'hex' && q.hexes.includes(p.loc.hex) && (mmc(ctx, p) || smc(ctx, p)) && (!q.defs || q.defs.includes(p.defId))) setTags(ctx, p.id, { broken: true, ...(q.noDm ? {} : { dm: true }), ...(q.disrupted ? { disrupted: true } : {}) });
         }
       },
     });
     r.event({ type: 'ssr.setUpBroken', apply: (d) => void (d.ext['ssr.setUpBroken'] = true) });
+  },
+};
+
+export interface SetUpImmobilizedParams {
+  side: string;
+  /** The side's vehicles set up in these hexes begin play Immobilized. */
+  hexes: string[];
+}
+
+/** A side's vehicles set up in given hexes begin play Immobilized (SSR), as the first Player Turn begins, as `set-up-broken` is applied. */
+const setUpImmobilizedModule: RuleModule = {
+  id: 'ssr.set-up-immobilized',
+  summary: 'A side’s vehicles set up in given hexes begin play immobilized (SSR).',
+  requires: ['sk1.scenario', 'sk3.vehicles'],
+  install(r) {
+    r.on<{ turn: number }>({
+      id: 'ssr.set-up-immobilized.apply',
+      event: 'turn.playerTurn',
+      handler(ctx) {
+        if (ctx.state.turn !== 1 || ctx.state.ext['ssr.setUpImmobilized']) return;
+        ctx.emit('ssr.setUpImmobilized', {});
+        for (const s of statics(ctx).scenario.ssr) {
+          if (s.module !== 'set-up-immobilized') continue;
+          const q = s.params as unknown as SetUpImmobilizedParams;
+          for (const p of Object.values(ctx.state.pieces).sort((a, b) => (a.id < b.id ? -1 : 1)))
+            if (p.side === q.side && p.loc.kind === 'hex' && q.hexes.includes(p.loc.hex) && defOf(ctx, p).kind === 'vehicle') setTags(ctx, p.id, { immob: true });
+        }
+      },
+    });
+    r.event({ type: 'ssr.setUpImmobilized', apply: (d) => void (d.ext['ssr.setUpImmobilized'] = true) });
   },
 };
 
@@ -834,6 +866,8 @@ export const SSR_MODULES: Record<string, RuleModule> = {
   [SET_DC_MODULE]: setDcSsrModule,
   /** A side's units set up in given hexes begin play broken, with DM; params `SetUpBrokenParams`. */
   'set-up-broken': setUpBrokenModule,
+  /** A side's vehicles set up in given hexes begin play immobilized; params `SetUpImmobilizedParams`. */
+  'set-up-immobilized': setUpImmobilizedModule,
   /** Full ASL: a side's units set up in given hexes begin play berserk (ASLRB A15.4); params `SetUpBerserkParams`. */
   'set-up-berserk': setUpHobModule,
   /** Full ASL: a side's leaders (by counter type or setup hex) are heroic (ASLRB A15.21); params `HeroicParams`. */

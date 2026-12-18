@@ -1,5 +1,6 @@
 import type { HexId, PieceId, QueryEnv } from '@asl/engine';
 import { isCx, pieceLabel, smokeEntryIllegal, smokeTargetLoc, smokeTargets, statics, wpArmy, type MoveState, type SmokeTarget, type SmokeThrow } from '@asl/rules';
+import { t } from '../i18n';
 
 /*
  * What the moving stack is offered for SMOKE and WP grenades (SK1 3.3; ASLRB A24.1, A24.3, A25.34, A25.46): the wheel's
@@ -52,37 +53,40 @@ export function grenadeEntries(env: QueryEnv, ms: MoveState, o: { fullAsl: boole
     const left = grenadeThrowers(env, ms, kind, o.plan);
     return o.next && left.includes(o.next) ? o.next : left[0];
   };
-  const more = smokers.length > 1 ? '; other units may throw for the same MF (ASLRB A4.2)' : '';
+  const more = smokers.length > 1;
   // With a throw planned, an entry adds the next unit's throw to the same expenditure (A4.2) rather than starting over.
-  const adding = (t: PieceId | undefined) => (t && o.plan.length ? `Adds a throw to the ${o.plan.length} planned: ` : '');
-  const allPlanned = 'Every unit that may throw has a throw planned: THROW on the map rolls them';
+  const adding = (thrower: PieceId | undefined, hint: string) => (thrower && o.plan.length ? t('game.grenades.adding', { count: o.plan.length, hint }) : hint);
+  /** Who throws, as the hint names it: the unit and its exponent, else plain "Grenades". */
+  const who = (thrower: PieceId | undefined, kind: GrenadeKind) =>
+    thrower ? t(kind === 'wp' ? 'game.grenades.throwsWp' : 'game.grenades.throwsSmoke', { unit: name(thrower), exponent: grenadeExponent(env, thrower, kind) }) : t('game.grenades.grenades');
+  const allPlanned = t('game.grenades.allPlanned');
   if (!o.fullAsl) {
     // The Starter Kit: one attempt per unit a MPh, into its own hex for 1 MF or the next for 2 (SK1 3.3).
-    const t = pick('smoke');
-    const why = smokers.every((u) => ms.smokeTriedBy?.includes(u)) ? `Smoke already attempted by ${smokers.length > 1 ? 'every unit' : 'this unit'} this MPh` : !t && o.plan.length ? allPlanned : null;
+    const thrower = pick('smoke');
+    const why = smokers.every((u) => ms.smokeTriedBy?.includes(u)) ? (smokers.length > 1 ? t('game.grenades.triedEvery') : t('game.grenades.triedThis')) : !thrower && o.plan.length ? allPlanned : null;
     return [
       {
         kind: 'smoke',
-        label: 'Smoke…',
+        label: t('game.grenades.smoke'),
         disabled: !!why,
-        hint: why ?? `${adding(t)}${t ? `${name(t)} throws (Smoke exponent ${grenadeExponent(env, t, 'smoke')})` : 'Grenades'}: 1 MF into this hex or 2 MF next to it, spent by the whole moving stack, which may then be fired on. Then click an amber hex${more}`,
+        hint: why ?? adding(thrower, t(more ? 'game.grenades.skHintMore' : 'game.grenades.skHint', { who: who(thrower, 'smoke') })),
       },
     ];
   }
   const out: GrenadeEntry[] = [];
   const entry = (kind: GrenadeKind) => {
     const refused = smokeEntryIllegal(env, ms, kind === 'wp' ? { wp: true } : {});
-    const t = refused ? undefined : pick(kind);
-    const why = refused ?? (!t && o.plan.length ? allPlanned : null);
-    const what = kind === 'wp' ? 'WP' : 'Smoke';
-    const effect = kind === 'wp' ? 'a +1 WP counter, four levels high; every unit in that Location, friend or foe, takes a NMC with its TEM as a negative DRM (ASLRB A24.3, A24.31)' : 'a +2 SMOKE counter, two levels high (ASLRB A24.1, A24.4)';
+    const thrower = refused ? undefined : pick(kind);
+    const why = refused ?? (!thrower && o.plan.length ? allPlanned : null);
+    const wp = kind === 'wp';
+    const hint = wp ? (more ? 'game.grenades.wpHintMore' : 'game.grenades.wpHint') : more ? 'game.grenades.smokeHintMore' : 'game.grenades.smokeHint';
     out.push({
       kind,
-      label: t ? `${what}… · ${name(t).replace(/^\S+ /, '')} dr ≤ ${grenadeNeed(env, t, kind)}` : `${what}…`,
+      label: thrower
+        ? t(wp ? 'game.grenades.wpBy' : 'game.grenades.smokeBy', { unit: name(thrower).replace(/^\S+ /, ''), need: grenadeNeed(env, thrower, kind) })
+        : t(wp ? 'game.grenades.wp' : 'game.grenades.smoke'),
       disabled: !!why,
-      hint:
-        why ??
-        `${adding(t)}${t ? `${name(t)} throws (${what} exponent ${grenadeExponent(env, t, kind)})` : 'Grenades'}: 1 MF into the stack's own Location, 2 MF into any other of this hex or the next, spent by the whole moving stack, which may then be fired on; ${effect}. Then click an amber hex${more}`,
+      hint: why ?? adding(thrower, t(hint, { who: who(thrower, kind) })),
     });
   };
   entry('smoke');
@@ -118,9 +122,10 @@ export function grenadeThrow(env: QueryEnv, ms: MoveState, unit: PieceId, kind: 
 }
 
 /** How a declared throw reads on the map: "7-4-7 → uK5 WP dr ≤ 2" (`loc` names the Location). */
-export function throwLine(env: QueryEnv, ms: MoveState, t: SmokeThrow, loc: (l: string) => string): string {
-  const kind: GrenadeKind = t.wp ? 'wp' : 'smoke';
-  return `${pieceLabel(env, env.state.pieces[t.unit]!).replace(/^\S+ /, '')} → ${loc(smokeTargetLoc(env, ms, t))} ${t.wp ? 'WP' : 'Smoke'} dr ≤ ${grenadeNeed(env, t.unit, kind)}`;
+export function throwLine(env: QueryEnv, ms: MoveState, th: SmokeThrow, loc: (l: string) => string): string {
+  const kind: GrenadeKind = th.wp ? 'wp' : 'smoke';
+  const params = { unit: pieceLabel(env, env.state.pieces[th.unit]!).replace(/^\S+ /, ''), loc: loc(smokeTargetLoc(env, ms, th)), need: grenadeNeed(env, th.unit, kind) };
+  return th.wp ? t('game.grenades.throwWp', params) : t('game.grenades.throwSmoke', params);
 }
 
 /** A grenade handle's place on the moving stack's counter: angle (degrees clockwise from up) and distance (hex heights), and its tag's side. */

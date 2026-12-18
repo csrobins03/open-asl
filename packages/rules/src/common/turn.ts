@@ -105,6 +105,12 @@ export type PhaseDoneFn = (ctx: Ctx, decision: Decision) => void;
  */
 export const GAME_SETTLE_END = 'game.settleEnd';
 export type GameSettleEndFn = (ctx: Ctx) => void;
+/**
+ * (ctx) => void — starts play when a game is created with nothing left to set up (every unit in fixed hexes). Here it
+ * goes straight to the first phase; the scenario rules wrap it to begin Player Turn 1 as they do once a setup is placed.
+ */
+export const GAME_BEGIN = 'game.begin';
+export type GameBeginFn = (ctx: Ctx) => void;
 
 export const inPhase = (env: QueryEnv, phase: string) => env.state.phase === phase;
 
@@ -130,6 +136,7 @@ export const turnModule: RuleModule = {
     // The phase owner declares they are done with the current phase. What happens
     // next is the `turn.phaseDone` procedure, which multi-step phases wrap.
     r.procedure<GameSettleEndFn>(GAME_SETTLE_END, () => () => {});
+    r.procedure<GameBeginFn>(GAME_BEGIN, () => (ctx) => advancePhase(ctx));
     r.procedure<PhaseDoneFn>(PHASE_DONE, () => (ctx) => {
       if (ctx.state.decisions.length === 0) advancePhase(ctx);
     });
@@ -158,7 +165,7 @@ export const turnModule: RuleModule = {
       id: 'common.turn.start',
       priority: 1000,
       run(ctx) {
-        if (ctx.state.decisions.length === 0) advancePhase(ctx);
+        if (ctx.state.decisions.length === 0) ctx.proc<GameBeginFn>(GAME_BEGIN)(ctx);
       },
     });
   },

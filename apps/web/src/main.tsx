@@ -6,6 +6,7 @@ import { AuthProvider } from './auth/AuthProvider';
 import { installErrorLog } from './diagnostics/errorLog';
 import { installStaleBuildReload } from './diagnostics/staleBuild';
 import { installTranslateGuard } from './diagnostics/translateGuard';
+import { t } from './i18n';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import './styles.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -24,7 +25,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       {Demo ? <Suspense><Demo /></Suspense> : <AuthProvider>
-        <ErrorBoundary what="the app">
+        <ErrorBoundary what={t('app.main.errorWhat')}>
           <App />
         </ErrorBoundary>
       </AuthProvider>}

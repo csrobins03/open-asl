@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState, Piece, PieceId } from '@asl/engine';
 import { ALL_SCENARIOS, DEMO_VEHICLES_SCENARIO, newGame, newSk1Game } from '@asl/content';
-import { defOf } from '@asl/rules';
+import { CZ5_DEF_ID, CZ_DEF_ID, defOf } from '@asl/rules';
 import { act, makeEngine } from '../../../packages/rules/test/fixtures';
 import { aimsAt, beyondRange, fireLeaders, fireSelectable, firstFireLeftOut, leaderSwBarred, rofRepeat, swCarriers, withinRange } from '../src/game/fireSelection';
 import { slow } from '../../../testing/slow';
@@ -398,6 +398,21 @@ describe('the DFPh: a squad marked First Fire whose MG kept its ROF (SK1 3.4; AS
     const t = act(engine, state, { type: 'fire', decl: { units: [], sw: ['aMMG'], target: 'yN5' } });
     expect(t.events.some((e) => e.type === 'sk1.fire.attack')).toBe(true);
     expect(t.state.pieces['aMMG']!.tags['fire']).toBe('final');
+  });
+
+  it('excludes concealment "?" counters (1/2" and 5/8") from fireSelectable (ASLRB A12.1)', () => {
+    const { engine, state } = makeEngine({
+      pieces: [
+        { id: 'a1', def: 'am.666', side: 'am', hex: 'yP5' },
+      ],
+      startPhase: 'PFPh',
+    }) as { engine: Engine; state: GameState };
+    const czHalf: Piece = { id: 'cz1', defId: CZ_DEF_ID, side: 'am', loc: { kind: 'hex', hex: 'yP5' }, tags: {} };
+    const czFull: Piece = { id: 'cz2', defId: CZ5_DEF_ID, side: 'am', loc: { kind: 'hex', hex: 'yP5' }, tags: {} };
+    const s: GameState = { ...state, pieces: { ...state.pieces, cz1: czHalf, cz2: czFull } };
+    const env = engine.env(s);
+    const here = [s.pieces['a1']!, czHalf, czFull];
+    expect(fireSelectable(env, here, { firstFire: false, phase: 'PFPh' })).toEqual(['a1']);
   });
 });
 

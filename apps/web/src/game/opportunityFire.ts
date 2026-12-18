@@ -1,5 +1,6 @@
 import type { Action, Piece, PieceId, QueryEnv } from '@asl/engine';
 import { defOf, fireMarker, isVehicleDef, pieceLabel, swHeldBy } from '@asl/rules';
+import { t } from '../i18n';
 
 /*
  * Full ASL Opportunity Fire in the app (ASLRB A7.25): the PFPh wheel entries that designate, the end-of-AFPh reminder of
@@ -9,12 +10,12 @@ import { defOf, fireMarker, isVehicleDef, pieceLabel, swHeldBy } from '@asl/rule
 
 export interface OppEntry {
   label: string;
+  /** Concise label for use inside the "Opportunity Fire…" submenu when a hex has multiple options. */
+  shortLabel: string;
   units: PieceId[];
   disabled: boolean;
   hint: string;
 }
-
-const ENABLED_HINT = 'Place it under the Bounding Fire counter with its weapons: no Prep Fire and no movement now; in the AFPh it fires at full FP, keeps Multiple ROF and may use Intensive Fire (ASLRB A7.25)';
 
 /**
  * The wheel entries for designating Opportunity Firers among `here` (the units of a hex) in the owner's PFPh: one per
@@ -29,7 +30,17 @@ export function oppEntries(env: QueryEnv, owner: string, here: Piece[], check: (
   const ok: PieceId[] = [];
   // Two units of one name in a hex are told apart by their place in the stack's list.
   const names = mine.map((p) => unitName(env, p));
-  const nth = (k: number) => (names.filter((n) => n === names[k]).length > 1 ? ` (${names.slice(0, k + 1).filter((n) => n === names[k]).length} of ${names.filter((n) => n === names[k]).length})` : '');
+  const labels = (k: number, unit: string) => {
+    const count = names.filter((n) => n === names[k]).length;
+    if (count > 1) {
+      const nth = names.slice(0, k + 1).filter((n) => n === names[k]).length;
+      return {
+        label: t('game.opportunityFire.unitNth', { unit, nth, count }),
+        shortLabel: t('game.opportunityFire.subUnitNth', { unit, nth, count }),
+      };
+    }
+    return { label: t('game.opportunityFire.unit', { unit }), shortLabel: unit };
+  };
   for (const [k, p] of mine.entries()) {
     // A unit already designated shows on its counter; it needs no entry.
     if (fireMarker(p) === 'opp') continue;
@@ -37,17 +48,19 @@ export function oppEntries(env: QueryEnv, owner: string, here: Piece[], check: (
     if (!why) ok.push(p.id);
     // Vehicles show their refusal (ASLRB D3.3), Infantry every reason; nothing else is listed.
     const vehicle = isVehicleDef(defOf(env, p));
-    out.push({ label: `Opportunity Fire (A7.25): ${unitName(env, p)}${nth(k)}`, units: [p.id], disabled: !!why, hint: why ?? ENABLED_HINT + (vehicle ? '' : weaponsNote(env, p)) });
+    const { label, shortLabel } = labels(k, unitName(env, p));
+    out.push({ label, shortLabel, units: [p.id], disabled: !!why, hint: why ?? (vehicle ? t('game.opportunityFire.hint') : weaponsNote(env, p)) });
   }
-  if (ok.length > 1) out.unshift({ label: 'Opportunity Fire (A7.25): all here that may', units: ok, disabled: false, hint: ENABLED_HINT });
+  if (ok.length > 1) out.unshift({ label: t('game.opportunityFire.all'), shortLabel: t('game.opportunityFire.subAll'), units: ok, disabled: false, hint: t('game.opportunityFire.hint') });
   return out;
 }
 
 const unitName = (env: QueryEnv, p: Piece) => pieceLabel(env, p).replace(/^\S+ /, '');
 
+/** The entry's hint, naming the weapons that go under the counter with the unit. */
 function weaponsNote(env: QueryEnv, p: Piece): string {
   const w = swHeldBy(env.state, p.id);
-  return w.length ? `. With it: ${w.map((x) => unitName(env, x)).join(', ')}` : '';
+  return w.length ? t('game.opportunityFire.hintWeapons', { weapons: w.map((x) => unitName(env, x)).join(', ') }) : t('game.opportunityFire.hint');
 }
 
 /** The attacker's units and weapons still under the Bounding Fire counter in the AFPh: they lose the chance when it ends (A3.5). */
@@ -64,5 +77,5 @@ export function unfiredOpportunityFirers(env: QueryEnv): PieceId[] {
 export function oppDesignatedText(name: (id: PieceId) => string, units: PieceId[], weapons: PieceId[]): string {
   const all = [...units, ...weapons].map(name);
   const list = all.length <= 1 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
-  return `${list} designated Opportunity Fire: no Prep Fire or movement; full FP in the AFPh (ASLRB A7.25)`;
+  return t('game.opportunityFire.designated', { units: list });
 }

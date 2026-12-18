@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { fixtureActions } from '@asl/content';
 import type { Session } from '../game/session';
+import { t } from '../i18n';
 
 /**
  * Development builds only: load the dev fixture named by `?fixture=<id>` (see `@asl/content` fixtures.ts) into a
@@ -17,7 +18,7 @@ export function useDevFixture(session: Session): string | null {
   useEffect(() => {
     if (!id || done.current || !session.applyActions) return;
     done.current = true;
-    if (session.actionCount > 0) setError(`Dev fixture "${id}" not loaded: the game has already begun.`);
+    if (session.actionCount > 0) setError(t('match.useDevFixture.begun', { id }));
     else {
       try {
         setError(session.applyActions(fixtureActions(session.engine, session.state, id)));
