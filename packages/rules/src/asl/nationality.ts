@@ -7,6 +7,7 @@ import { T, isBroken, isPinned, mmc, sideNationalities, sideSetup, smc } from '.
 import { scenarioDate } from '../sk2/ammo';
 import { inPillbox } from './pillboxes';
 import { hexOfLoc } from '../common/location';
+import { hasSpecialStatus, isCommandoBySsr } from './specialStatus';
 
 /**
  * German and Russian Nationality Distinctions (ASLRB A25.01, A25.1–A25.13, A25.2–A25.212).
@@ -16,7 +17,8 @@ import { hexOfLoc } from '../common/location';
  *   not be increased further": `unit.smoke` is capped at the printed exponent (a lowering stands). "If an Assault Engineer
  *   is Replaced by a lower quality unit, it loses all special capabilities": its Replacement is a plain counter (content);
  *   an underscored AE squad failing beyond its ELR becomes its two AE HS (A1.23), which is no Replacement by a lower quality
- *   unit (Q&A [K33] to A19.13 & H1.22).
+ *   unit (Q&A [K33] to A19.13 & H1.22). A11.5: "The CCV is modified by +1 for an Assault Engineer" (`cc.ccv`), these
+ *   counters and the ones a `special-status` SSR makes Assault Engineers (H1.22, `asl/specialStatus.ts`).
  * - A25.11 SS: every SS MMC counter (`isSsUnit`: the `.s` and `.sae` counters, not a Late War SS Conscript, A25.111) "will
  *   not surrender to Russians via the RtPh method" (`asl/surrender.ts`), does "not become Disrupted while opposing Russians"
  *   (`unit.disruptionExempt`: only broken, A19.12), "may perform Massacre" (`asl/guards.ts`). "SS 6-5-8 squads are entitled
@@ -195,6 +197,8 @@ export const isItalianNonElite = (env: QueryEnv, p: Piece): boolean => {
 };
 /** A Gurkha unit that is a Commando (A25.43 "unless Green"; H1.24): its ELR is 5. */
 export const gurkhaCommando = (env: QueryEnv, p: Piece): boolean => isGurkha(p) && !!mmc(env, p) && mmc(env, p)!.kind !== 'crew' && !isGreen(env, p);
+/** A Commando (H1.24): a Gurkha unless Green (A25.43), or a unit a `special-status` SSR names one (A1.5). Scaling and cliff Climbing read it (B23.424, B11.433). */
+export const isCommando = (env: QueryEnv, p: Piece): boolean => gurkhaCommando(env, p) || isCommandoBySsr(env, p);
 
 /** The value of the `hth` Location marker a Gurkha Hand-to-Hand CC sets (the Japanese one, SK4 8.1.8.4, is `true`). */
 export const GURKHA_HTH = 'gurkha';
@@ -299,6 +303,15 @@ export const aslNationalityModule: RuleModule = {
       ref: 'ASLRB A25.01',
       when: ({ unit }, env) => !!env.state.pieces[unit] && isAssaultEngineer(env.state.pieces[unit]!),
       apply: (v, { unit }, env) => Math.min(v, (mmc(env, env.state.pieces[unit]!) as MmcDef | undefined)?.smoke ?? 0),
+    });
+    // A11.5: "The CCV is modified by +1 for an Assault Engineer": the DC-symbol counters (A25.01) and those a SSR names (H1.22).
+    r.contribute({
+      id: 'asl.nationality.aeCcv',
+      query: 'cc.ccv',
+      ref: 'ASLRB A11.5, A25.01, H1.22',
+      label: '+1 Assault Engineer',
+      when: ({ unit }, env) => !!env.state.pieces[unit] && !!mmc(env, env.state.pieces[unit]!) && (isAssaultEngineer(env.state.pieces[unit]!) || hasSpecialStatus(env, env.state.pieces[unit], 'assaultEngineer')),
+      apply: (v) => v + 1,
     });
     r.contribute({
       id: 'asl.nationality.smgHardening',

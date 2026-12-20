@@ -379,7 +379,22 @@ function withdrawUnits(ctx: Ctx, units: PieceId[], to: LocId, reason: WithdrawRe
     !Object.values(ctx.state.pieces).some((p) => p.side !== side && isAt(p, from) && controlDenies(ctx, p, isGroundLoc(from) ? 'hex' : 'location', null));
   if (takes) {
     const prev = storedControl(ctx);
-    ctx.emit('sk1.control', { state: isGroundLoc(from) ? { ...prev, hexes: { ...prev.hexes, [fromHex]: side } } : { ...prev, locations: { ...(prev.locations ?? {}), [from]: side } } });
+    // At ground level the hex goes with its Location only where no armed enemy unit is elsewhere in the hex (A26.13);
+    // otherwise the ground Location alone (A26.11).
+    const hexFree = isGroundLoc(from) && !Object.values(ctx.state.pieces).some((p) => p.side !== side && p.loc.kind === 'hex' && p.loc.hex === fromHex && controlDenies(ctx, p, 'hex', null));
+    const ground = (g: Record<HexId, SideId> | undefined) => {
+      const out = { ...(g ?? {}) };
+      delete out[fromHex];
+      return Object.keys(out).length ? { ground: out } : {};
+    };
+    const { ground: _g, ...rest } = prev;
+    void _g;
+    const state = !isGroundLoc(from)
+      ? { ...prev, locations: { ...(prev.locations ?? {}), [from]: side } }
+      : hexFree || prev.hexes[fromHex] === side
+        ? { ...rest, hexes: { ...prev.hexes, [fromHex]: side }, ...ground(prev.ground) }
+        : { ...prev, ground: { ...(prev.ground ?? {}), [fromHex]: side } };
+    ctx.emit('sk1.control', { state });
     ctx.proc<ControlUpdatedFn>(CONTROL_UPDATED)(ctx);
   }
   let movers = [...units].sort();

@@ -1,5 +1,6 @@
 import { Layer, type Ctx, type GameEvent, type HexId, type Piece, type PieceId, type QueryEnv, type RuleModule, type SideId } from '@asl/engine';
 import { byId, defOf, isVehicleDef, otherSide, personnelAt, statics } from '../common/pieces';
+import type { MmcDef } from '../common/statics';
 import { adjacentFor, adjacentLocs, isGroundLoc, locOf, type LocId } from '../common/location';
 import { isKnownTo } from '../sk1/known';
 import { P as MP, currentElr, eliminate, type FailMcFn, type FlushFn, type UnitFn } from '../sk1/morale';
@@ -32,7 +33,19 @@ import { openGroundBy } from './rout';
  * - In Melee it may not Withdraw (A11.2, not built) and is eliminated at the end of the CCPh if still in Melee (A11.16 and
  *   its official Q&A).
  * - A20.4: after a Massacre every enemy unit's ELR is one higher, at most 6 (an underlined Morale's 5 too).
- * Not here: Heat of Battle (A15), A19.132's SSR ELR for underlined units.
+ * - A19.132: "Whenever a SSR (not just an OB) specifically assigns an ELR ≤ 4 to units with an underscored Morale Factor,
+ *   they suffer Unit Replacement normally regardless of the severity of the quality drop thereby resulting (e.g., a German
+ *   6-5-8 ➞ a 4-4-7; a British 6-4-8 ➞ a 4-4-7)". The `elr-underscored` SSR names the side, the ELR and, optionally, the
+ *   counter types (in a mixed OB it applies to the underscored MMC "only via SSR"): those units have the SSR's ELR, are no
+ *   longer underlined for ELR failure (`unit.elrExempt` false), and are Replaced by the counter A19.13 gives
+ *   (`underscoredReplacement`): "a broken Personnel unit of lesser quality but the same size", "none of the individual parts
+ *   of the Strength Factor may increase, and at least one must decrease", "the unit's Class must also decrease"; with none,
+ *   Disrupted (A19.12). The same Replacement serves a Casualty MC (A19.13 EXC), Ammunition Shortage (A19.131) and a failed
+ *   Commissar rally (A25.222). Only the counter's own underscore counts; a berserk unit stays exempt (A15.42).
+ * - A19.132, Q&A [K33-d] to A19.132: an OB whose only MMC have underscored Morale takes the OB's ELR, not A1.23's 5, with no
+ *   SSR ("Likewise, with a mixed OB ... an ELR ≤ 4 would apply to those MMC with an underscored Morale Factor only via SSR");
+ *   a squad failing by more is still Replaced by its two broken HS (A19.13 EXC "even if its ELR has dropped below 5").
+ * Not here: Heat of Battle (A15).
  */
 
 declare module '@asl/engine' {
@@ -89,6 +102,86 @@ export const underlined = (env: QueryEnv, p: Piece): boolean => {
   return !!m && m.kind !== 'crew' && env.query('unit.elrExempt', { unit: p.id }, m.elrExempt);
 };
 
+export const ELR_UNDERSCORED_MODULE = 'elr-underscored';
+export interface ElrUnderscoredParams {
+  side: SideId;
+  /** The ELR the SSR assigns (A19.132 applies only to an ELR ≤ 4). */
+  elr: number;
+  /** The underscored counter types it names; every underscored squad/HS of the side when absent. */
+  defs?: string[];
+  rule?: string;
+}
+
+/**
+ * The ELR a SSR specifically assigns to `p`, a squad or HS whose counter has an underscored Morale Factor (A19.132), or null
+ * (no such SSR, an ELR of 5 or more, another kind of unit, a berserk unit: A15.42).
+ */
+export function ssrUnderscoredElr(env: QueryEnv, p: Piece | undefined): number | null {
+  if (!p) return null;
+  const rules = statics(env).scenario.ssr.filter((s) => s.module === ELR_UNDERSCORED_MODULE && s.params);
+  if (!rules.length) return null;
+  const m = mmc(env, p);
+  if (!m || (m.kind !== 'squad' && m.kind !== 'hs') || !m.elrExempt || (m as { unarmed?: true }).unarmed || p.tags['berserk'] === true) return null;
+  for (const s of rules) {
+    const q = s.params as unknown as ElrUnderscoredParams;
+    if (q.side === p.side && q.elr <= 4 && (!q.defs || q.defs.includes(p.defId))) return q.elr;
+  }
+  return null;
+}
+
+const CLASS_RANK: Record<string, number> = { E: 4, '1': 3, '2': 2, G: 1, C: 0 };
+/** Whether ranking key `a` beats `b` (the first differing entry decides). */
+const better = (a: number[], b: number[]): boolean => {
+  const i = a.findIndex((k, n) => k !== b[n]);
+  return i >= 0 && a[i]! > b[i]!;
+};
+const SS_COUNTER = /^ge\..*\.(s|sae)$/;
+/** Counters no Replacement makes: Assault Engineers (A25.01 "loses all special capabilities"), Volksgrenadiers (A25.13). */
+const NEVER_A_REPLACEMENT = (id: string) => /\.s?ae$/.test(id) || id === 'ge.537' || id.endsWith('.vg');
+
+/**
+ * A19.13's Replacement for an underscored unit A19.132 subjects to it: "a broken Personnel unit of lesser quality but the
+ * same size"; "none of the individual parts of the Strength Factor may increase, and at least one must decrease"; "the
+ * unit's Class must also decrease". Of the counters of its nationality and kind that qualify (never an Unarmed, Assault
+ * Engineer or Volksgrenadier counter, a SS one only for a SS unit, one with a broken side), the next lower quality: the
+ * highest Class, then the highest Morale, FP and Range; a tie goes to the counter of the unit's own SS status. Null when none
+ * qualifies.
+ */
+export function underscoredReplacement(env: QueryEnv, p: Piece): string | null {
+  const m = mmc(env, p);
+  if (!m) return null;
+  const ss = SS_COUNTER.test(p.defId);
+  const rank = CLASS_RANK[m.quality] ?? 0;
+  let best: { id: string; key: number[] } | null = null;
+  for (const [id, d] of Object.entries(statics(env).counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (d.kind !== m.kind || d.nationality !== m.nationality || id === p.defId || NEVER_A_REPLACEMENT(id)) continue;
+    const c = d as MmcDef;
+    if (c.unarmed || c.noBrokenSide || (SS_COUNTER.test(id) && !ss)) continue;
+    if ((CLASS_RANK[c.quality] ?? 0) >= rank) continue;
+    if (c.fp > m.fp || c.range > m.range || c.morale > m.morale) continue;
+    if (c.fp === m.fp && c.range === m.range && c.morale === m.morale) continue;
+    const key = [CLASS_RANK[c.quality] ?? 0, c.morale, c.fp, c.range, SS_COUNTER.test(id) === ss ? 1 : 0];
+    if (!best || better(key, best.key)) best = { id, key };
+  }
+  return best?.id ?? null;
+}
+
+/** The counter an MMC failing a MC by more than its ELR is Replaced by (`unit.elrReplacement`), or null. */
+export const replacementOf = (env: QueryEnv, p: Piece): string | null => {
+  const m = mmc(env, p);
+  return m ? env.query('unit.elrReplacement', { unit: p.id }, m.elrReplacement ?? null) : null;
+};
+
+/** Whether every MMC (not a crew) in `side`'s OB has an underscored Morale Factor on its counter, and there is one. */
+function allUnderscoredOb(env: QueryEnv, side: SideId): boolean {
+  const counters = statics(env).counters;
+  const defs = statics(env)
+    .scenario.forces.filter((f) => f.side === side)
+    .flatMap((f) => f.units.map((u) => counters[u.def]))
+    .filter((d): d is MmcDef => !!d && (d.kind === 'squad' || d.kind === 'hs'));
+  return defs.length > 0 && defs.every((d) => d.elrExempt && !d.unarmed);
+}
+
 /** A 6+1 leader (A19.12: the leader no lower one can Replace). */
 const isSixPlusOne = (env: QueryEnv, p: Piece) => {
   const l = smc(env, p);
@@ -142,12 +235,38 @@ export const aslDisruptionModule: RuleModule = {
     r.event<DisruptedEvent>({ type: DISRUPTED_EVENT, apply() {} });
     r.event<NotDisruptedEvent>({ type: NOT_DISRUPTED_EVENT, apply() {} });
     // A1.23: an underlined MMC "is given an ELR of 5" (A25.31's 7-4-7 and A25.42's 6-4-8 "regardless").
+    // A19.132 and its Q&A: an OB of underscored MMC only takes the OB's ELR.
     r.contribute({
       id: 'asl.elr.underlined',
       query: 'unit.elr',
-      ref: 'ASLRB A1.23',
+      ref: 'ASLRB A1.23, A19.132',
       layer: Layer.Base,
-      apply: (v, { unit }, env) => (env.state.pieces[unit] && underlined(env, env.state.pieces[unit]!) ? 5 : v),
+      apply: (v, { unit }, env) => (env.state.pieces[unit] && underlined(env, env.state.pieces[unit]!) && !allUnderscoredOb(env, env.state.pieces[unit]!.side) ? 5 : v),
+    });
+    // A19.132: the ELR a SSR assigns to underscored units, who are then Replaced normally.
+    r.contribute({
+      id: 'asl.elr.ssrUnderscored',
+      query: 'unit.elr',
+      ref: 'ASLRB A19.132',
+      layer: Layer.Base + 1,
+      apply: (v, { unit }, env) => ssrUnderscoredElr(env, env.state.pieces[unit]) ?? v,
+    });
+    r.contribute({
+      id: 'asl.elr.ssrUnderscored.notUnderlined',
+      query: 'unit.elrExempt',
+      ref: 'ASLRB A19.132',
+      layer: 20,
+      label: 'Replaced normally (A19.132)',
+      when: ({ unit }, env) => ssrUnderscoredElr(env, env.state.pieces[unit]) !== null,
+      apply: () => false,
+    });
+    r.contribute({
+      id: 'asl.elr.ssrUnderscored.replacement',
+      query: 'unit.elrReplacement',
+      ref: 'ASLRB A19.132, A19.13',
+      layer: Layer.Base,
+      when: ({ unit }, env) => ssrUnderscoredElr(env, env.state.pieces[unit]) !== null,
+      apply: (_v, { unit }, env) => underscoredReplacement(env, env.state.pieces[unit]!),
     });
     // A20.4: after a Massacre every enemy unit's ELR is one higher, once only, to at most 6.
     r.contribute({ id: 'asl.elr.massacre', query: 'unit.elr', ref: 'ASLRB A20.4', layer: Layer.Add, apply: (v, { unit }, env) => (env.state.pieces[unit] ? withMassacre(v, massacreBonus(env, env.state.pieces[unit]!.side)) : v) });
@@ -186,7 +305,7 @@ export const aslDisruptionModule: RuleModule = {
           return next!(ctx, unit, failedBy, reason);
         }
         // A unit no lower quality unit can Replace (the end of its chain).
-        if (!m.elrReplacement && !ctx.query('unit.elrExempt', { unit }, false)) return disrupt(elr);
+        if (!replacementOf(ctx, p) && !ctx.query('unit.elrExempt', { unit }, false)) return disrupt(elr);
         return next!(ctx, unit, failedBy, reason);
       }
       if (isSixPlusOne(ctx, p) && failedBy > aslElr(ctx, p) && !ctx.query('unit.elrExempt', { unit }, false)) return disrupt(aslElr(ctx, p));

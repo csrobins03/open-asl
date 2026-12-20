@@ -1,6 +1,6 @@
 import { requireRuntimeRelease, activeRuntimeId } from './lib/runtimeRelease';
 import { replayStoredMatch, runtimes } from './lib/recordingRuntime';
-import { decodeRecordedAction } from '@asl/content';
+import { decodeRecordedAction, isTraining } from '@asl/content';
 import type { Timestamp, Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions/v2';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
@@ -257,7 +257,7 @@ async function enforceTimeout(matchId: string, match: MatchDoc, uid: string, out
       for (const player of Object.values(players)) if (player.data.activeMatchId === ref.id) tx.update(player.ref, { activeMatchId: null, updatedAt: now() });
       // Running out of time in a ranked match starts the Good Conduct count again; the opponent's count is untouched.
       const lapsed = players[fresh.seats[deadline.side]?.uid ?? ''];
-      if (lapsed && (fresh.competition ?? 'ranked') === 'ranked') tx.update(lapsed.ref, { service: recordEarlyQuit(lapsed.data.service), updatedAt: now() });
+      if (lapsed && (fresh.competition ?? 'ranked') === 'ranked' && !isTraining(scenario)) tx.update(lapsed.ref, { service: recordEarlyQuit(lapsed.data.service), updatedAt: now() });
       return null;
     }
     return applyMatchResult(tx, ref, fresh, players, { winner: otherSide(scenario, deadline.side), reason: 'timeout' }, { summary: { ...fresh.summary, toMove: null }, deadline: null, ...seedBack });

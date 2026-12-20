@@ -6,6 +6,7 @@ import type { GameState, LoggedEvent } from '@asl/engine';
 import { aslCoreModules, piecesModule, redactState, sk2CoreModules, sk3CoreModules, turnModule } from '@asl/rules';
 import { sk1CoreModules } from '../../../packages/rules/src/sk1';
 import { makeEngine } from '../../../packages/rules/test/fixtures';
+import { fixtureActions, newGame, scenarioById } from '@asl/content';
 import { StackPeek } from '../src/board/StackPeek';
 import { personnelStack } from '../src/board/stacking';
 import { uninspectedChip, uninspectedTops } from '../src/board/uninspected';
@@ -19,6 +20,16 @@ function render(el: ReturnType<typeof createElement>): string {
   const root = createRoot(host);
   reactAct(() => root.render(el));
   const text = host.textContent ?? '';
+  reactAct(() => root.unmount());
+  return text;
+}
+
+/** The stack card's header count ("3 counters"). */
+function head(el: ReturnType<typeof createElement>): string {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  reactAct(() => root.render(el));
+  const text = host.querySelector('.peek-head .muted')?.textContent ?? '';
   reactAct(() => root.unmount());
   return text;
 }
@@ -58,6 +69,46 @@ describe('an uninspected enemy stack in the app (A12.16)', () => {
     const chip = uninspectedChip(3);
     expect(chip.label).toBe('uninspected-chip:3');
     expect(chip.children.some((c) => c.label === 'closed-eye')).toBe(true);
+  });
+
+  it('every unit in a foxhole: its counter is the top one, the chip goes on it, and the card names it (A2.9, B27.1)', () => {
+    const scenario = { firstSide: 'ge', sides: [{ side: 'ge', name: 'German', nationality: 'ge', elr: 3 }, { side: 'ru', name: 'Russian', nationality: 'ru', elr: 3 }], forces: [] };
+    const fox = { id: 'test.foxhole', install(r: { setup: (s: { id: string; run: (ctx: { emit: (t: string, p: unknown) => void }) => void }) => void }) {
+      r.setup({ id: 'test.foxhole', run: (ctx) => ctx.emit('asl.fort.placed', { side: 'ru', counters: [{ id: 'ru.fort1', side: 'ru', kind: 'foxhole', hex: 'zK5', hidden: false, capacity: 2 }] }) });
+    } };
+    const { engine, state } = makeEngine({
+      board: 'z',
+      scenario,
+      modules: [piecesModule, turnModule, ...sk1CoreModules, ...sk2CoreModules, ...sk3CoreModules, ...aslCoreModules],
+      extra: [fox as never],
+      terrain: { zK4: { terrain: 'woods' } },
+      pieces: [
+        { id: 'r1', def: 'ru.447', side: 'ru', hex: 'zK5', pos: { ent: 'foxhole' } },
+        { id: 'r2', def: 'ru.458', side: 'ru', hex: 'zK5', pos: { ent: 'foxhole' } },
+        { id: 'g1', def: 'ge.467', side: 'ge', hex: 'zK2' },
+      ],
+    });
+    const ge = redactState(engine, state, 'ge');
+    expect([...uninspectedTops(ge).entries()].map(([id, t]) => [id, t.top, t.height, t.onEntrenchment])).toEqual([['?u:ru:zK5', '?u:ru:zK5', 3, true]]);
+    const card = render(createElement(StackPeek, { env: engine.env(ge), hex: 'zK5', at: { x: 10, y: 10 }, bounds: { w: 800, h: 600 } }));
+    expect(card).toContain('2 counters beneath the top one (the foxhole)');
+  });
+
+  it('foxhole-inspect: the German stack card reads three counters beneath the 7-0 in L1, and two beneath the foxhole in L4 (A2.9, A12.16)', () => {
+    const g = newGame(scenarioById('asl-testbed')!, 'uninspected-foxhole');
+    let s = g.state;
+    for (const a of fixtureActions(g.engine, s, 'foxhole-inspect')) s = g.engine.submit(s, a).state;
+    const ge = redactState(g.engine, s, 'ge');
+    const tops = uninspectedTops(ge);
+    expect([...tops.values()].map((t) => [t.onEntrenchment ?? false, t.height]).sort()).toEqual([[false, 4], [true, 3]]);
+    const card = (hex: string) => render(createElement(StackPeek, { env: g.engine.env(ge), hex, at: { x: 10, y: 10 }, bounds: { w: 800, h: 600 } }));
+    expect(card('uL1')).toContain('3 counters beneath the top one');
+    expect(card('uL1')).not.toContain('(the foxhole)');
+    expect(card('uL4')).toContain('2 counters beneath the top one (the foxhole)');
+    // The header counts the stack as the chip does: in L4 the foxhole is its top counter, over the two units (A2.9, A12.16).
+    const header = (hex: string) => head(createElement(StackPeek, { env: g.engine.env(ge), hex, at: { x: 10, y: 10 }, bounds: { w: 800, h: 600 } }));
+    expect(header('uL1')).toBe('4 counters');
+    expect(header('uL4')).toBe('3 counters');
   });
 
   it('the stack card reads the A12.16 line, the counters beneath, and what was last seen, dated', () => {

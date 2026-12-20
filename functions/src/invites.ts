@@ -1,4 +1,5 @@
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { isTraining } from '@asl/content';
 import type { DocumentReference } from 'firebase-admin/firestore';
 import { COL, RANDOM_SIDE, inviteId, type Competition, type InviteDoc, type MatchDoc, type MatchVisibility } from '@asl/platform';
 import { REPLAYS, db, now } from './lib/app';
@@ -21,7 +22,8 @@ export const sendInvite = onCall(async (req) => {
   requireRuleset(auth, scenario, req.data?.rulesetId);
   const fromSide = requireSideChoice(scenario, req.data?.side);
   const pace = requirePace(req.data?.pace);
-  const competition: Competition = req.data?.competition === 'friendly' ? 'friendly' : 'ranked';
+  // A training scenario is only ever played friendly (`isTraining`).
+  const competition: Competition = req.data?.competition === 'friendly' || isTraining(scenario) ? 'friendly' : 'ranked';
   const visibility: MatchVisibility = competition === 'ranked' ? 'public' : req.data?.visibility === 'private' ? 'private' : 'public';
   const id = inviteId(uid, toUid);
   await db.runTransaction(async (tx) => {

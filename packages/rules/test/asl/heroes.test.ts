@@ -53,10 +53,12 @@ const HEROES: Record<string, CounterDef> = {
   'ge.AT75Lm8': { ...COUNTERS['ge.AT75L']!, id: 'ge.AT75Lm8', m: 8 } as CounterDef,
   // A Russian 45mm AT Gun: captured in German hands (A21.11).
   'ru.AT45L': { ...COUNTERS['ge.AT75L']!, id: 'ru.AT45L', nationality: 'ru', caliber: 45 } as CounterDef,
+  // The PSK as printed: a LATW normally fired by two men (SW Chart: SMC "C, D").
+  'ge.PSK': { id: 'ge.PSK', nationality: 'ge', kind: 'sw', type: 'PSK', fp: 12, range: 4, pp: 1, x: 10, latw: { th: [11, 9, 8, 7, 4], tk: 26 } } as CounterDef,
 };
 
-const game = (pieces: PieceSpec[], opts: { dice?: number[]; startPhase?: string; scenario?: Partial<ScenarioDef>; modules?: RuleModule[] } = {}) =>
-  makeEngine({ board: 'u', scenario: opts.scenario ?? GE_RU, modules: opts.modules ?? ASL, startPhase: opts.startPhase ?? 'PFPh', pieces, counters: HEROES, dice: [...(opts.dice ?? []), ...Array(60).fill(4)] }) as { engine: Engine; state: GameState };
+const game = (pieces: PieceSpec[], opts: { dice?: number[]; startPhase?: string; scenario?: Partial<ScenarioDef>; modules?: RuleModule[]; terrain?: Record<string, { terrain: string }> } = {}) =>
+  makeEngine({ board: 'u', scenario: opts.scenario ?? GE_RU, modules: opts.modules ?? ASL, startPhase: opts.startPhase ?? 'PFPh', pieces, counters: HEROES, dice: [...(opts.dice ?? []), ...Array(60).fill(4)], ...(opts.terrain ? { terrain: opts.terrain } : {}) }) as { engine: Engine; state: GameState };
 
 const check = (engine: Engine, s: GameState, a: Record<string, unknown>) => {
   const d = engine.currentDecision(s)!;
@@ -282,5 +284,95 @@ describe('A15.24, B24.7: a hero may use his DRM for Clearance attempts', () => {
     // The heroic 8-1: -1 as a hero, -1 as a leader; directing, his leadership; taking part, his heroic DRM.
     expect(taskDrm(engine.env(s), { kind: 'wire', loc: 'uN5', units: ['a', 'h', 'l'] }).drm).toBe(-3);
     expect(taskDrm(engine.env(s), { kind: 'roadblock', loc: 'uN5', units: ['a', 'h'] }).drm).toBe(-1);
+  });
+});
+
+describe('A15.23: a hero uses a non-MG SW as if he were a leader, with -1 to its To Hit DR', () => {
+  const thLabels = (events: { type: string; payload: unknown }[]) => shots(events)[0]!.explain.map((x) => x.label);
+  const withSw = (def: string, firer = 'ge.hero', extra: PieceSpec[] = []): PieceSpec[] => [
+    { id: 'h', def: firer, side: 'ge', hex: 'uJ6' },
+    { id: 'w', def, side: 'ge', heldBy: 'h' },
+    { id: 'r', def: 'ru.447', side: 'ru', hex: 'uJ4' },
+    ...extra,
+  ];
+  const shot = { weapon: 'w', target: 'uJ4', targetType: 'ITT' };
+  // HEAT fires at Infantry in a building (or at a Gun or vehicle).
+  const BLDG = { uJ4: { terrain: 'building-stone' } };
+
+  it('a PSK alone: +1 for a weapon normally fired by two men, negated by the -1 (SW Chart notes C, D); a lone leader may not fire it', () => {
+    const { engine, state } = game(withSw('ge.PSK'), { dice: [3, 3], terrain: BLDG });
+    expect(check(engine, state, { type: 'fire.ordnance', shot })).toBeNull();
+    expect(engine.legalActions(state, 'ge')).toContainEqual(expect.objectContaining({ type: 'fire.ordnance', shot: expect.objectContaining({ weapon: 'w', targetType: 'ITT' }) }));
+    const t = act(engine, state, { type: 'fire.ordnance', shot });
+    expect(thLabels(t.events)).toEqual(expect.arrayContaining(['-1 hero using a non-MG SW', '+1 hero firing a PSK alone']));
+    // Using it, he forfeits his own FP this phase.
+    expect(t.state.pieces['h']!.tags['heroSw']).toBe(true);
+    const leader = game(withSw('ge.PSK', 'ge.L81'), { terrain: BLDG });
+    expect(check(leader.engine, leader.state, { type: 'fire.ordnance', shot })).toBe('A single SMC may not fire a PSK');
+    // The Starter Kit has no hero rules: never by a single SMC (SK4 4.4.1).
+    const sk = game(withSw('ge.PSK'), { modules: [...SK, testModule], terrain: BLDG });
+    expect(check(sk.engine, sk.state, { type: 'fire.ordnance', shot })).toBe('A single SMC may not fire a PSK');
+  });
+
+  it('with a second Good Order SMC there the PSK is fired at full effect: the -1 alone', () => {
+    const { engine, state } = game(withSw('ge.PSK', 'ge.hero', [{ id: 'l', def: 'ge.L81', side: 'ge', hex: 'uJ6' }]), { dice: [3, 3], terrain: BLDG });
+    const labels = thLabels(act(engine, state, { type: 'fire.ordnance', shot }).events);
+    expect(labels).toContain('-1 hero using a non-MG SW');
+    expect(labels.some((l) => /alone/.test(l))).toBe(false);
+  });
+
+  it('a light mortar: -1; a leader firing it has none', () => {
+    const atShot = { weapon: 'w', target: 'uJ4', targetType: 'ATT' };
+    const mtr = game(withSw('ge.MTR'), { dice: [3, 3] });
+    expect(thLabels(act(mtr.engine, mtr.state, { type: 'fire.ordnance', shot: atShot }).events)).toContain('-1 hero using a non-MG SW');
+    const lmtr = game(withSw('ge.MTR', 'ge.L81'), { dice: [3, 3] });
+    expect(thLabels(act(lmtr.engine, lmtr.state, { type: 'fire.ordnance', shot: atShot }).events).some((l) => /hero/.test(l))).toBe(false);
+  });
+});
+
+describe('A15.23, A9.73: a hero\'s voluntary SW destruction is a SW use', () => {
+  const pieces: PieceSpec[] = [
+    { id: 'h', def: 'ge.hero', side: 'ge', hex: 'uJ6' },
+    { id: 'mg', def: 'ge.LMG', side: 'ge', heldBy: 'h' },
+    { id: 'r', def: 'ru.447', side: 'ru', hex: 'uJ4' },
+  ];
+
+  it('destroying his SW in the PFPh forfeits his own FP that phase; the next Player Turn he fires normally', () => {
+    const { engine, state } = game(pieces, { dice: [3, 4] });
+    const t = act(engine, state, { type: 'sw.destroy', sw: 'mg' });
+    expect(t.state.pieces['mg']!.loc.kind).toBe('eliminated');
+    expect(t.state.pieces['h']!.tags['heroSw']).toBe(true);
+    expect(check(engine, t.state, fire({ units: ['h'], sw: [], target: 'uJ4' }))).toMatch(/forfeits his own inherent FP.*A15.23/);
+    expect(fireActs(engine, t.state, 'ge').some((d) => d.units.includes('h'))).toBe(false);
+    // Into the German DFPh of the Russian Player Turn: the mark is gone and he fires his own FP.
+    const { s } = playTo(engine, t.state, (x) => x.attacker === 'ru' && x.phase === 'DFPh');
+    expect(s.pieces['h']!.tags['heroSw']).toBeUndefined();
+    expect(check(engine, s, fire({ units: ['h'], sw: [], target: 'uJ4' }))).toBeNull();
+  });
+
+  it('having fired his own FP he may not destroy a SW that phase (it could no longer fire it)', () => {
+    const { engine, state } = game(pieces, { dice: [3, 4] });
+    const t = act(engine, state, fire({ units: ['h'], sw: [], target: 'uJ4' }));
+    expect(check(engine, t.state, { type: 'sw.destroy', sw: 'mg' })).toMatch(/already fired this phase.*A9.73/);
+  });
+});
+
+describe('A4.44, A15.23: a hero Recovers a Gun in the MPh', () => {
+  it('for one MF on a dr < 6; listed among the legal actions; a Gun moves only by manhandling, so he goes no further with it; the next Player Turn he fires it', () => {
+    const { engine, state } = game([
+      { id: 'h', def: 'ge.hero', side: 'ge', hex: 'uJ5' },
+      { id: 'gun', def: 'ge.AT75L', side: 'ge', hex: 'uJ6' },
+      { id: 'r', def: 'ru.447', side: 'ru', hex: 'uA10' },
+    ], { startPhase: 'MPh', dice: [1] });
+    let s = act(engine, state, { type: 'move.start', units: ['h'] }).state;
+    s = playTo(engine, act(engine, s, { type: 'move.step', to: 'uJ6' }).state, (x) => engine.currentDecision(x)!.kind === 'phase').s;
+    expect(engine.legalActions(s, 'ge')).toContainEqual(expect.objectContaining({ type: 'move.recover', unit: 'h', sw: 'gun' }));
+    s = act(engine, s, { type: 'move.recover', unit: 'h', sw: 'gun' }).state;
+    expect(s.pieces['gun']!.loc).toEqual({ kind: 'held', by: 'h' });
+    expect(engine.legalActions(s, 'ge').some((a) => a.type === 'move.step')).toBe(false);
+    s = act(engine, s, { type: 'move.end' }).state;
+    const next = playTo(engine, s, (x) => x.attacker === 'ge' && x.phase === 'PFPh' && x.turn === 2).s;
+    expect(next.pieces['gun']!.loc).toEqual({ kind: 'held', by: 'h' });
+    expect(Object.keys(next.pieces['gun']!.tags).some((k) => k.startsWith('recoverTried'))).toBe(false);
   });
 });

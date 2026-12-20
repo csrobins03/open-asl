@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState, RuleModule } from '@asl/engine';
-import { aslCoreModules, dashIllegal, dashOptions, moveState, piecesModule, shotContext, turnModule, type HexTerrainSpec } from '../../src';
+import { CZ_DEF, CZ_DEF_ID, aslConcealmentModules, aslCoreModules, dashIllegal, dashOptions, moveState, piecesModule, shotContext, turnModule, type HexTerrainSpec } from '../../src';
 import { sk1CoreModules } from '../../src/sk1';
 import { sk2CoreModules } from '../../src/sk2';
 import { sk3CoreModules } from '../../src/sk3';
@@ -31,8 +31,9 @@ const testModule: RuleModule = {
   },
 };
 
-function game(pieces: PieceSpec[], opts: { asl?: boolean; dice?: number[]; terrain?: Record<string, HexTerrainSpec>; hexMarkers?: Record<string, Record<string, unknown>> } = {}) {
-  return makeEngine({ board: 'u', terrain: { ...GROUND, ...opts.terrain }, roadHexsides: ROADS, scenario: GE_VS_BR, modules: opts.asl === false ? SK : ASL, extra: [testModule], startPhase: 'MPh', pieces, dice: opts.dice ?? [], ...(opts.hexMarkers ? { hexMarkers: opts.hexMarkers } : {}) });
+function game(pieces: PieceSpec[], opts: { asl?: boolean; cz?: boolean; dice?: number[]; terrain?: Record<string, HexTerrainSpec>; hexMarkers?: Record<string, Record<string, unknown>> } = {}) {
+  const modules = opts.asl === false ? SK : opts.cz ? [...ASL, ...aslConcealmentModules] : ASL;
+  return makeEngine({ board: 'u', terrain: { ...GROUND, ...opts.terrain }, roadHexsides: ROADS, scenario: GE_VS_BR, modules, extra: [testModule], startPhase: 'MPh', pieces, dice: opts.dice ?? [], ...(opts.cz ? { counters: { [CZ_DEF_ID]: CZ_DEF } } : {}), ...(opts.hexMarkers ? { hexMarkers: opts.hexMarkers } : {}) });
 }
 const squad = (id = 'g', hex = 'uO5'): PieceSpec => ({ id, def: 'ge.467', side: 'ge', hex });
 const watcher: PieceSpec = { id: 'b', def: 'br.457', side: 'br', hex: 'uP9' };
@@ -42,7 +43,10 @@ const check = (engine: Engine, s: GameState, a: Record<string, unknown>) => {
 };
 const passAll = (engine: Engine, s0: GameState) => {
   let s = s0;
-  for (let i = 0; i < 20 && engine.currentDecision(s)?.owner === 'br' && engine.currentDecision(s)?.kind !== 'phase'; i++) s = act(engine, s, { type: 'defPass' }).state;
+  for (let i = 0; i < 20 && engine.currentDecision(s)?.owner === 'br' && engine.currentDecision(s)?.kind !== 'phase'; i++) {
+    const legal = engine.legalActions(s, 'br');
+    s = act(engine, s, legal.find((a) => a.type === 'defPass') ?? legal[0]!).state;
+  }
   return s;
 };
 type Ev = { type: string; payload: unknown }[];
@@ -193,5 +197,135 @@ describe('A4.63 Dash: benefits that cease', () => {
     expect(moveState(engine.env(s))!.dash).toBeUndefined();
     s = passAll(engine, act(engine, s, { type: 'move.step', to: 'uQ4' }).state);
     expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ4' });
+  });
+});
+
+/** Board u with uP5 a Woods-Road (or Orchard-Road) hex: the road still runs uP4–uP5–uP6. */
+const woodsRoad = { uP5: { terrain: 'woods', features: ['road:dirt'] } };
+const withWire = (s: GameState, hex: string, side: string, hidden: boolean): GameState => ({ ...s, ext: { ...s.ext, 'asl.fortifications': { counters: [{ id: `${side}.fort1`, side, kind: 'wire', hex, hidden }] } } });
+
+describe('A4.63 Dash: Woods-Road and Orchard-Road hexes, and Dash in Bypass (Q&A [J1] to A4.63)', () => {
+  it('a Woods-Road hex is the road Location: entered across a non-road hexside it costs the woods rate, 2 + 2 MF to the woods beyond (B13.4, A4.132)', () => {
+    const { engine, state } = game([squad(), watcher], { terrain: woodsRoad });
+    const s = act(engine, state, { type: 'move.start', units: ['g'] }).state;
+    expect(dashOptions(engine.env(s)).filter((o) => o.road === 'uP5' && !o.bypass)).toEqual([
+      { road: 'uP5', to: 'uQ5', cost: 4, openGround: false },
+      { road: 'uP5', to: 'uQ6', cost: 3, openGround: true },
+    ]);
+  });
+
+  it('an Orchard-Road hex is the road Location too, at the orchard rate; an orchard has no obstacle to bypass (B14.6, A4.3)', () => {
+    const { engine, state } = game([squad(), watcher], { terrain: { uP5: { terrain: 'orchard', features: ['road:dirt'] } } });
+    const s = act(engine, state, { type: 'move.start', units: ['g'] }).state;
+    const env = engine.env(s);
+    expect(dashOptions(env).filter((o) => o.road === 'uP5')).toEqual([
+      { road: 'uP5', to: 'uQ5', cost: 3, openGround: false },
+      { road: 'uP5', to: 'uQ6', cost: 2, openGround: true },
+    ]);
+    expect(dashIllegal(env, 'uP5', 'uQ5', ['uP4'])).toMatch(/no obstacle to bypass/);
+  });
+
+  it('Dash in Bypass of the Woods-Road hex: along the road hexside with P4 to the corner of Q5, 1 + 2 MF; the corner of Q6 round the far side, 1 + 1 MF; a Bypass that crosses no road hexside is no Dash', () => {
+    const { engine, state } = game([squad(), watcher], { terrain: woodsRoad });
+    const s = act(engine, state, { type: 'move.start', units: ['g'] }).state;
+    const env = engine.env(s);
+    expect(dashOptions(env).filter((o) => o.bypass)).toEqual([
+      { road: 'uP5', to: 'uQ5', cost: 3, openGround: false, bypass: ['uP4'] },
+      { road: 'uP5', to: 'uQ6', cost: 2, openGround: true, bypass: ['uO6', 'uP6'] },
+    ]);
+    expect(dashIllegal(env, 'uP5', 'uO6', ['uO6'])).toMatch(/same side of the road/);
+    expect(dashIllegal(env, 'uP5', 'uQ5', ['uO6'])).toMatch(/crosses the road: go along a hexside the road crosses/);
+    expect(dashIllegal(env, 'uP4', 'uQ4', ['uP3'])).toMatch(/no obstacle to bypass/);
+    expect(engine.legalActions(s, 'ge')).toContainEqual(expect.objectContaining({ type: 'move.dash', road: 'uP5', to: 'uQ5', bypass: ['uP4'] }));
+  });
+
+  it('the Bypass Dash: in the road Location at its corner, the next step only into the declared hex (not the woods, not on round), its MPh over there; next turn it moves normally', () => {
+    const { engine, state } = game([squad(), watcher], { terrain: woodsRoad, dice: [6, 6, 6, 6] });
+    let s = passAll(engine, act(engine, act(engine, state, { type: 'move.start', units: ['g'] }).state, { type: 'move.dash', road: 'uP5', to: 'uQ5', bypass: ['uP4'] }).state);
+    const ms = moveState(engine.env(s))!;
+    expect(ms).toMatchObject({ hex: 'uP5', dash: { from: 'uO5', road: 'uP5', to: 'uQ5', bypass: ['uP4'] }, bypass: { hex: 'uP5', sides: [4], at: 5 } });
+    expect(ms.spent['g']).toBe(1);
+    expect(check(engine, s, { type: 'move.step', to: 'uP5' })).toMatch(/Dashing to uQ5/);
+    expect(check(engine, s, { type: 'move.step', to: 'uP4' })).toMatch(/Dashing to uQ5/);
+    expect(check(engine, s, { type: 'move.step', to: 'uP5', bypass: ['uQ5'] })).toMatch(/Dashing: no Bypass/);
+    expect(check(engine, s, { type: 'move.end' })).toMatch(/may not end its move in Bypass/);
+    s = act(engine, s, { type: 'move.step', to: 'uQ5' }).state;
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ5' });
+    expect(moveState(engine.env(s))).toMatchObject({ hex: 'uQ5', halted: true, spent: { g: 3 } });
+    s = passAll(engine, s);
+    for (let i = 0; i < 80 && !(s.attacker === 'ge' && s.phase === 'MPh' && s.turn === 2); i++) {
+      const d = engine.currentDecision(s)!;
+      const legal = engine.legalActions(s, d.owner);
+      const pick = d.kind === 'phase' ? (legal.find((x) => x.type === 'endPhase') ?? legal.find((x) => x.type === 'move.end')) : legal.find((x) => x.type === 'defPass');
+      s = act(engine, s, pick ?? legal[0]!).state;
+    }
+    s = act(engine, s, { type: 'move.start', units: ['g'] }).state;
+    expect(moveState(engine.env(s))!.dash).toBeUndefined();
+    s = passAll(engine, act(engine, s, { type: 'move.step', to: 'uQ4' }).state);
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ4' });
+  });
+});
+
+describe('A4.63 Dash: berserk (Q&A to A4.63 & A15.43)', () => {
+  it('a berserk squad Dashes into the Known enemy Location it charges; not into a lone SMC\'s (that entry is an OVR, none during a Dash); a squad not berserk may not', () => {
+    const enemy: PieceSpec = { id: 'e', def: 'br.457', side: 'br', hex: 'uQ5' };
+    const calm = game([squad(), enemy]);
+    expect(dashIllegal(calm.engine.env(act(calm.engine, calm.state, { type: 'move.start', units: ['g'] }).state), 'uP5', 'uQ5')).toMatch(/No Dash into an enemy Location/);
+    const { engine, state } = game([{ ...squad(), tags: { berserk: true } }, enemy], { dice: new Array(20).fill(6) });
+    let s = act(engine, state, { type: 'move.start', units: ['g'] }).state;
+    expect(dashIllegal(engine.env(s), 'uP5', 'uQ5')).toBeNull();
+    s = passAll(engine, act(engine, s, { type: 'move.dash', road: 'uP5', to: 'uQ5' }).state);
+    s = passAll(engine, act(engine, s, { type: 'move.step', to: 'uQ5' }).state);
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ5' });
+    const smcOnly = game([{ ...squad(), tags: { berserk: true } }, { id: 'l', def: 'br.L91', side: 'br', hex: 'uQ5' }]);
+    const t = act(smcOnly.engine, smcOnly.state, { type: 'move.start', units: ['g'] }).state;
+    expect(dashIllegal(smcOnly.engine.env(t), 'uP5', 'uQ5')).toMatch(/overruns it \(ASLRB A15\.432\), and there is no Infantry OVR during a Dash/);
+  });
+});
+
+describe('A4.63 Dash and Wire (B26.46)', () => {
+  it('no Dash through a road hex holding Wire the mover knows of, nor from on top of Wire; the other side\'s hidden Wire bars nothing it cannot see', () => {
+    const { engine, state } = game([squad(), watcher]);
+    const s = act(engine, state, { type: 'move.start', units: ['g'] }).state;
+    const known = withWire(s, 'uP5', 'br', false);
+    expect(dashIllegal(engine.env(known), 'uP5', 'uQ5')).toMatch(/Wire in uP5: .*may not Dash in a turn in which they attempt to move beneath Wire \(ASLRB B26\.4, B26\.46\)/);
+    expect(dashOptions(engine.env(known)).filter((o) => o.road === 'uP5')).toEqual([]);
+    expect(dashIllegal(engine.env(withWire(s, 'uP5', 'br', true)), 'uP5', 'uQ5')).toBeNull();
+    const g = s.pieces['g']!;
+    const onTop = withWire({ ...s, pieces: { ...s.pieces, g: { ...g, loc: { ...g.loc, pos: { wire: 'on' } } as typeof g.loc } } }, 'uO5', 'br', false);
+    expect(dashIllegal(engine.env(onTop), 'uP5', 'uQ5')).toMatch(/On top of Wire/);
+  });
+
+  it('a Dashing squad entering its own hidden Wire stays on top of it (B26.46; Q&A [K33] to A12.33), where an ordinary move goes beneath', () => {
+    // The British behind the woods of Q6 and Q7, so that no LOS reveals the hidden Wire (A12.33).
+    const far: PieceSpec = { id: 'b', def: 'br.457', side: 'br', hex: 'uQ8' };
+    const screen = { uQ6: { terrain: 'woods' }, uQ7: { terrain: 'woods' } };
+    const { engine, state } = game([squad(), far], { terrain: screen, dice: new Array(20).fill(6) });
+    let s = withWire(state, 'uQ5', 'ge', true);
+    s = passAll(engine, act(engine, act(engine, s, { type: 'move.start', units: ['g'] }).state, { type: 'move.dash', road: 'uP5', to: 'uQ5' }).state);
+    s = passAll(engine, act(engine, s, { type: 'move.step', to: 'uQ5' }).state);
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ5', pos: { wire: 'on' } });
+    const walk = game([squad('g', 'uQ4'), far], { terrain: screen, dice: new Array(20).fill(6) });
+    let w = withWire(walk.state, 'uQ5', 'ge', true);
+    w = passAll(walk.engine, act(walk.engine, act(walk.engine, w, { type: 'move.start', units: ['g'] }).state, { type: 'move.step', to: 'uQ5' }).state);
+    expect(w.pieces['g']!.loc).toMatchObject({ hex: 'uQ5', pos: { wire: 'beneath' } });
+  });
+});
+
+describe('A4.63 Dash and concealment (A12.14, A12.15)', () => {
+  it('a "?" in the end Location stops the Dash in the road, MF spent there, the benefits gone; the Dashing unit\'s own "?" is lost in the road in the enemy\'s view', () => {
+    const pieces: PieceSpec[] = [
+      { ...squad(), tags: { concealed: true } }, { id: 'gq', def: CZ_DEF_ID, side: 'ge', hex: 'uO5' }, watcher,
+      { id: 'c', def: 'br.457', side: 'br', hex: 'uQ5', tags: { concealed: true } }, { id: 'cq', def: CZ_DEF_ID, side: 'br', hex: 'uQ5' },
+    ];
+    const { engine, state } = game(pieces, { cz: true, dice: new Array(20).fill(6) });
+    let s = act(engine, act(engine, state, { type: 'move.start', units: ['g'] }).state, { type: 'move.dash', road: 'uP5', to: 'uQ5' }).state;
+    expect(s.pieces['g']!.tags['concealed']).toBeUndefined();
+    s = passAll(engine, s);
+    s = act(engine, s, { type: 'move.step', to: 'uQ5' }).state;
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uP5' });
+    expect(s.pieces['c']!.tags['concealed']).toBeUndefined();
+    expect(moveState(engine.env(s))).toMatchObject({ hex: 'uP5', halted: true });
+    expect(attackOf(act(engine, s, fireB).events).fp).toBe(4);
   });
 });

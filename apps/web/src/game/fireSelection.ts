@@ -1,6 +1,6 @@
 import type { HexId, Piece, PieceId, QueryEnv, SideId } from '@asl/engine';
 import type { FireMode } from '@asl/rules';
-import { UNKNOWN_DEF_ID, defOf, enemyVehicleAt, fireGroupContiguous, fireMarker, firedMarker, hexOf, hexOfLoc, isCz, isGoodOrder, isRofShot, leaderSwBar, mmc, ordnanceOf, personnelInHex, smc, statics, swHeldBy, unitsInHex, vehicle, vehicleIfe } from '@asl/rules';
+import { UNKNOWN_DEF_ID, defOf, heroOwnFpForfeit, enemyVehicleAt, fireGroupContiguous, fireMarker, firedMarker, hexOf, hexOfLoc, isCz, isGoodOrder, isRofShot, leaderSwBar, mmc, ordnanceOf, personnelInHex, smc, statics, swHeldBy, unitsInHex, vehicle, vehicleIfe } from '@asl/rules';
 import { t, type MessageKey } from '../i18n';
 
 /**
@@ -60,6 +60,33 @@ export function leaderSwBarred(env: QueryEnv, ids: PieceId[], mode: FireMode): s
   }
   return why;
 }
+
+/**
+ * The units of a Fire selection (`ids`, units with the weapons ticked) whose own inherent FP is forfeit this phase whatever
+ * the target and who fire no weapon of the selection: a hero who has used a SW this phase (ASLRB A15.23; a SW he destroyed
+ * counts as a use, A9.73). They stay out of the stack's attack; the rest fire.
+ */
+export function ownFpLeftOut(env: QueryEnv, ids: PieceId[]): PieceId[] {
+  const holds = (u: PieceId) => ids.some((w) => { const l = env.state.pieces[w]?.loc; return l?.kind === 'held' && l.by === u; });
+  return ids.filter((id) => !!heroOwnFpForfeit(env, id) && !holds(id));
+}
+
+/**
+ * Why a "Fire" entry's selection may not fire at all because every unit in it has forfeited its own FP this phase
+ * (`ownFpLeftOut`) and no weapon of it remains: the entry is greyed with the reason (ASLRB A15.23). Null when anything
+ * in the selection may still fire, the forfeited units being left out of that attack.
+ */
+export function ownFpForfeitBarred(env: QueryEnv, ids: PieceId[]): string | null {
+  const out = ownFpLeftOut(env, ids);
+  if (!out.length) return null;
+  return ids.some((id) => !out.includes(id)) ? null : heroOwnFpForfeit(env, out[0]!);
+}
+
+/**
+ * What the full ASL "Destroy" entries say (ASLRB A9.73): a SW or Gun destroyed by its possessor counts as a use of a SW, so
+ * a hero forfeits his own FP (A15.23). The Starter Kit entries keep their SK1 4.0 hints.
+ */
+export const DESTROY_HINT_ASL = 'game.fireSelection.destroyHintAsl' as const satisfies MessageKey;
 
 /** Why units waiting offboard cannot fire (SK4 3.3): their Fire and Add to fire group entries are greyed with it. */
 export const OFFBOARD_NO_FIRE = 'game.fireSelection.offboardNoFire' as const satisfies MessageKey;

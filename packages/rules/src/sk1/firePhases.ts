@@ -326,5 +326,7 @@ export function resolveDcBase(ctx: Ctx, dc: Piece, opts?: { areaFire?: string })
     side: ctx.state.attacker,
     ...(rubbled ? { rubbled: true } : {}),
   });
-  ctx.emit('piece.eliminated', { id: dc.id, reason: 'DC detonated' });
+  // An Original DR at or above the X# is no attack at all (SK1 4.3: "attacks ... on any original IFT DR less than 12 (its
+  // X#; 10 for non-elite use)"); the DRM never enters into it. The log says which it was.
+  ctx.emit('piece.eliminated', { id: dc.id, reason: detonated ? 'DC detonated' : `no attack: Original DR ${roll.total} ≥ its X# ${x} (SK1 4.3)` });
 }

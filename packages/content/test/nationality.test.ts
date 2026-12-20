@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '@asl/engine';
-import { isSsUnit, type CounterDef, type MmcDef, type ScenarioDef } from '@asl/rules';
+import { isSsUnit, underscoredReplacement, type CounterDef, type MmcDef, type ScenarioDef } from '@asl/rules';
 import { AE_BPV, ALL_SCENARIOS, ASSETS, COUNTERS, LATE_WAR_SS_CHAINS, POLISH_COUNTERS, SS_CLASS, engineFor, newGame, scenarioById, staticsFor } from '../src';
 
 /*
@@ -162,5 +162,26 @@ describe('A25.9: the Allied Minor counters', () => {
     expect((sk['al.458'] as MmcDef | undefined)?.brokenMorale ?? 7).toBe(7);
     expect((sk['al.248h'] as MmcDef | undefined)?.brokenMorale ?? 6).toBe(6);
     expect(Object.keys(sk).some((id) => id.endsWith('.po'))).toBe(false);
+  });
+});
+
+describe('A19.132: the Replacement of an underscored unit a SSR subjects to it, on the full counter set', () => {
+  const game = (defs: string[]) => {
+    const scenario = { ...bed, ssr: [...bed.ssr, { module: 'elr-underscored', params: { side: 'ge', elr: 3 }, text: 'test' }] } as ScenarioDef;
+    const { engine, state } = newGame(scenario, 'a19132');
+    const env = engine.env(state);
+    return defs.map((d) => underscoredReplacement(env, { id: 'x', defId: d, side: 'ge', loc: { kind: 'offboard' }, tags: {} } as never));
+  };
+
+  it('the rule\'s examples: a German 6-5-8 ➞ a 4-4-7, a British 6-4-8 ➞ a 4-4-7 (not the 4-5-8 or 4-5-7: Range 5 > 4)', () => {
+    expect(game(['ge.658.s', 'br.648'])).toEqual(['ge.447', 'br.447']);
+  });
+
+  it('the HS: a SS 3-4-8 ➞ a 2-4-7 (Class 1), a British 3-3-8 ➞ a 2-3-7; an 8-3-8 ➞ a 4-3-6 (no Volksgrenadier, A25.13); a U.S. 7-4-7 ➞ a 5-4-6', () => {
+    expect(game(['ge.348h.s', 'br.338h', 'ge.838', 'am.747'])).toEqual(['ge.247h', 'br.237h', 'ge.436', 'am.546']);
+  });
+
+  it('an Assault Engineer is Replaced by a plain counter (A25.01); a SS 8-3-8 by the SS 4-3-6 Conscript (same Class, its own SS status)', () => {
+    expect(game(['ge.838.ae', 'ge.838.s'])).toEqual(['ge.436', 'ge.436.s']);
   });
 });

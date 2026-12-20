@@ -621,6 +621,27 @@ describe('an AFV MA with no ROF that changes its CA to fire (SK4 3.2.4)', () => 
   });
 });
 
+describe('an AFV MA with "No IF" on its counter (the IS-2, the KV-2; ASLRB C5.6, SK4 3.2.4)', () => {
+  const GE_FIRST = { ...RU_VS_GE, firstSide: 'ge' };
+  const stugDef = COUNTERS['ge.stug3g'] as VehicleDef;
+  const noIf: VehicleDef = { ...stugDef, ma: { ...stugDef.ma!, rof: undefined, noIntensive: true } };
+  const stug: PieceSpec = { id: 'stug', def: 'ge.stug3g', side: 'ge', hex: 'yM4', tags: { vca: 0, ca: 0 } };
+
+  it('fires once, then is neither allowed nor offered Intensive Fire; the next Player Turn it fires again', () => {
+    const { engine, state } = makeEngine({ pieces: [t34('yM9'), stug], scenario: GE_FIRST, extra, startPhase: 'PFPh', dice: [6, 4, 5, 4, 5, 4, 5, 4], counters: { 'ge.stug3g': noIf } });
+    const map = statics(engine.env(state)).map;
+    const ca = nearestSpine(map.hex('yM4')!.cube, 0, map.hex('yM9')!.cube)!;
+    let s = act(engine, state, { type: 'fire.ordnance', shot: { weapon: 'stug', target: 'yM9', targetType: 'VTT', ca } }).state;
+    const shot = { weapon: 'stug', target: 'yM9', targetType: 'VTT', intensive: true };
+    expect(engine.validate(s, { type: 'fire.ordnance', shot, side: 'ge', decisionId: engine.currentDecision(s)!.id } as Action)).toMatch(/No IF/);
+    // Nothing to offer the player or the computer: no Intensive Fire shot is legal.
+    expect(engine.legalActions(s, 'ge').filter((a) => a.type === 'fire.ordnance' && (a as unknown as { shot: { intensive?: boolean } }).shot.intensive)).toEqual([]);
+    for (let i = 0; i < 40 && !(s.turn === 2 && s.attacker === 'ge' && s.phase === 'PFPh'); i++) s = passDff(engine, act(engine, s, { type: 'endPhase' }).state);
+    expect([s.turn, s.attacker, s.phase]).toEqual([2, 'ge', 'PFPh']);
+    expect(engine.validate(s, { type: 'fire.ordnance', shot: { weapon: 'stug', target: 'yM9', targetType: 'VTT' }, side: 'ge', decisionId: engine.currentDecision(s)!.id } as Action)).toBeNull();
+  });
+});
+
 describe('turning without MP at the end of a fire phase (SK4 3.3.2, ASLRB C3.22)', () => {
   const GE_FIRST = { ...RU_VS_GE, firstSide: 'ge' };
   const stug = (hex: string, tags: Record<string, string | number | boolean> = {}): PieceSpec => ({ id: 'stug', def: 'ge.stug3g', side: 'ge', hex, tags: { vca: 0, ca: 0, ...tags } });

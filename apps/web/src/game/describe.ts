@@ -628,6 +628,7 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         const a = p['attack'] as { target: string; parts: string[]; mode?: string; at?: Record<string, [string, string]>; snap?: [string, string]; spray?: string[] };
         const from = (p['from'] as string[]).map(hexLabel).join(', ');
         const snapped = a.snap ? t('game.describe.attackSnapShotAt', { kind: fireModeName(a.mode), hexes: a.snap.map(hexLabel).join('-') }) : fireModeName(a.mode);
+// `obstructed`: a FT Long Range attack voided by a Hindrance, in games recorded under earlier rules.
         const why = p['obstructed'] ? t('game.describe.noLosObstructed') : t('game.describe.noLosBlocked', { blockers: (p['blockedBy'] as string[]).join('; ') });
         const params = { kind: `${snapped}${sprayText(a.spray, hexLabel)}`, hex: hexLabel(a.target), from, why, units: a.parts.map(name).join(', ') };
         out.push({
@@ -1963,14 +1964,18 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         // The owner's log names each counter; the other side's shows what it may see (its redacted event) and the count.
         const side = p['side'] as string;
         const counters = p['counters'] as { hex: string; hidden: boolean; kind: string; capacity?: number; pillbox?: unknown; mines?: { known?: true; dummy?: true } }[];
+        // An entrenchment beneath the top counter of a stack this viewer may not inspect, or still in its owner's open
+        // setup, is not shown to him (ASLRB A2.9, A12.16): a hotseat log reads the unredacted event, so it is left out here.
+        const uninspected = (c: (typeof counters)[number]) => viewer !== side && env.query('fort.uninspected', { counter: c as FortRecord, viewer }, false);
         // One open foxhole on its own is one dug in play (ASLRB B27.11), not a setup placement.
         if (counters.length === 1 && counters[0]!.kind === 'foxhole' && !counters[0]!.hidden) {
+          if (uninspected(counters[0]!)) break;
           out.push({ seq: e.seq, kind: 'info', text: `  ▣ ${t('game.describe.fortFoxholeDug', { side: sideNameOf(env, side), hex: hexLabel(counters[0]!.hex) })}` });
           break;
         }
         // Anyone else reads only what the board shows them (a hotseat log sees the unredacted event): no hidden counter's
         // hex, no Known minefield's strength, no Dummy (B28.45, B28.47: both are a blank Minefield counter to the enemy).
-        const shown = counters.map((c) => shownCounter(c as FortRecord, viewer)).filter((c): c is FortRecord => !!c);
+        const shown = counters.map((c) => shownCounter(c as FortRecord, viewer)).filter((c): c is FortRecord => !!c && !uninspected(c));
         const named = shown.map((c) => t(c.hidden ? (c.kind === 'mines' ? 'game.describe.fortRecorded' : 'game.describe.fortHidden') : 'game.describe.fortCounter', { kind: fortKindName(c), hex: hexLabel(c.hex) }));
         const secret = counters.length - shown.length;
         const placed = { count: counters.length, side: sideNameOf(env, side), counters: named.join(', '), secret };
@@ -2868,18 +2873,23 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         break;
       }
       case 'asl.deploy': {
-        // Full ASL A1.31: the leader-directed NTC.
+        // Full ASL A1.31: the leader-directed NTC; an unarmed squad's has no leader (A1.31 EXC).
         const from = counters[p['from'] as string];
         const to = counters[p['to'] as string];
         const drm = p['drm'] as number;
-        const params = { unit: asDef(p['unit'] as string, p['from'] as string), leader: name(p['leader'] as string), dr: `${drText(p['dr'] as number[])} ${drm >= 0 ? '+' : ''}${drm}`, morale: String(p['morale']) };
+        const base = { unit: asDef(p['unit'] as string, p['from'] as string), dr: `${drText(p['dr'] as number[])} ${drm >= 0 ? '+' : ''}${drm}`, morale: String(p['morale']) };
         // A counter the statics do not hold is named generically.
-        const passed = { ...params, halves: to ? defLabel(to) : t('game.describe.deployHalfSquads') };
-        const failed = { ...params, squad: from ? defLabel(from) : t('game.describe.deployTheSquad') };
+        const halves = to ? defLabel(to) : t('game.describe.deployHalfSquads');
+        const squad = from ? defLabel(from) : t('game.describe.deployTheSquad');
+        let text: string;
+        if (p['leader']) {
+          const params = { ...base, leader: name(p['leader'] as string) };
+          text = p['offboard'] ? (p['passed'] ? t('game.describe.deployOffboardPassed', { ...params, halves }) : t('game.describe.deployOffboardFailed', { ...params, squad })) : p['passed'] ? t('game.describe.deployPassed', { ...params, halves }) : t('game.describe.deployFailed', { ...params, squad });
+        } else text = p['offboard'] ? (p['passed'] ? t('game.describe.deployOffboardNoLeaderPassed', { ...base, halves }) : t('game.describe.deployOffboardNoLeaderFailed', { ...base, squad })) : p['passed'] ? t('game.describe.deployNoLeaderPassed', { ...base, halves }) : t('game.describe.deployNoLeaderFailed', { ...base, squad });
         out.push({
           seq: e.seq,
           kind: 'check',
-          text: `  ⇉ ${p['offboard'] ? (p['passed'] ? t('game.describe.deployOffboardPassed', passed) : t('game.describe.deployOffboardFailed', failed)) : p['passed'] ? t('game.describe.deployPassed', passed) : t('game.describe.deployFailed', failed)}`,
+          text: `  ⇉ ${text}`,
         });
         break;
       }
@@ -2891,7 +2901,10 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         out.push({ seq: e.seq, kind: 'info', text: `  » ${t('game.describe.moveDoubleTime', { units: (p['units'] as string[]).map(name).join(', ') })}` });
         break;
       case 'asl.move.dash':
-        out.push({ seq: e.seq, kind: 'info', text: `  ⇢ ${t('game.describe.moveDash', { units: (p['units'] as string[]).map(name).join(', '), count: (p['units'] as string[]).length, from: hexLabel(String(p['from'])), road: hexLabel(String(p['road'])), to: hexLabel(String(p['to'])) })}` });
+        {
+          const params = { units: (p['units'] as string[]).map(name).join(', '), count: (p['units'] as string[]).length, from: hexLabel(String(p['from'])), road: hexLabel(String(p['road'])), to: hexLabel(String(p['to'])) };
+          out.push({ seq: e.seq, kind: 'info', text: `  ⇢ ${p['bypass'] ? t('game.describe.moveDashBypass', { ...params, along: (p['bypass'] as string[]).map((h) => hexLabel(h)).join(', ') }) : t('game.describe.moveDash', params)}` });
+        }
         break;
       case 'asl.ovr.ntc': {
         const rolls = p['rolls'] as { unit: string; dr: number[]; drm: number; morale: number; passed: boolean }[];
@@ -2917,15 +2930,21 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         const text =
           p['outcome'] === 'eliminated'
             ? goOn.length ? t('game.describe.ovrCcEliminatedGoOn', { ...params, units: goOn.map(name).join(', ') }) : t('game.describe.ovrCcEliminated', params)
-            : p['outcome'] === 'melee' ? t('game.describe.ovrCcMelee', params) : t('game.describe.ovrCcSurvives', params);
+            : p['outcome'] === 'captured'
+              ? goOn.length ? t('game.describe.ovrCcCapturedGoOn', { ...params, units: goOn.map(name).join(', ') }) : t('game.describe.ovrCcCaptured', params)
+              : p['outcome'] === 'melee' ? t('game.describe.ovrCcMelee', params) : t('game.describe.ovrCcSurvives', params);
         out.push({ seq: e.seq, kind: 'info', text: `  ${text}` });
         break;
       }
       case 'asl.recombined': {
         const to = counters[p['to'] as string];
         const from = counters[p['from'] as string];
-        const params = { squad: to ? defLabel(to) : name(p['squad'] as string), leader: name(p['leader'] as string) };
-        out.push({ seq: e.seq, kind: 'info', text: `  ⇇ ${from ? t('game.describe.recombined', { ...params, halves: defLabel(from) }) : t('game.describe.recombinedHalfSquads', params)}` });
+        const sq = to ? defLabel(to) : name(p['squad'] as string);
+        // Two unarmed HS or two Guards need no leader (ASLRB A1.32 EXC).
+        const text = p['leader']
+          ? from ? t('game.describe.recombined', { squad: sq, leader: name(p['leader'] as string), halves: defLabel(from) }) : t('game.describe.recombinedHalfSquads', { squad: sq, leader: name(p['leader'] as string) })
+          : from ? t('game.describe.recombinedNoLeader', { squad: sq, halves: defLabel(from) }) : t('game.describe.recombinedHalfSquadsNoLeader', { squad: sq });
+        out.push({ seq: e.seq, kind: 'info', text: `  ⇇ ${text}` });
         break;
       }
       case 'sk4.usmc.recombined':

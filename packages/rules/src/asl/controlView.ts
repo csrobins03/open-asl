@@ -24,6 +24,10 @@ import { T4 } from '../sk4/status';
  * that denies the side Control (an AFV entering a Location where a hidden Good Order MMC stays hidden after its PAATC, A12.41)
  * changes the truth, and nothing in that side's view or event stream. A Location verified (a unit revealed in it, a Search,
  * a Mopping Up) is set to the truth in every side's record, as in the declared one.
+ *
+ * A26.11, A26.13: a hex's ground Location is Controlled apart from the hex where an armed enemy unit elsewhere in the hex
+ * keeps the hex from the side holding its ground level (`ControlState.ground`, `control.groundApart`); it is kept, declared
+ * and verified as the hex's is.
  */
 
 const DECLARED = 'asl.control.declared';
@@ -75,6 +79,8 @@ function knownOf(env: QueryEnv, side: SideId): ControlState {
   if (Object.keys(afv).length) out.afv = afv;
   const locations = pick(stored.locations, declared.locations);
   if (Object.keys(locations).length) out.locations = locations;
+  const ground = pick<HexId>(stored.ground, declared.ground);
+  if (Object.keys(ground).length) out.ground = ground;
   return out;
 }
 
@@ -118,6 +124,10 @@ function verify(ctx: Ctx, unit: string) {
     const locations = isGroundLoc(loc) ? c.locations : set(c.locations, loc, truth.locations?.[loc]);
     if (locations && Object.keys(locations).length) next.locations = locations;
     else delete next.locations;
+    // The hex's ground Location with it (A26.11): its own record only where the truth keeps one.
+    const ground = isGroundLoc(loc) ? set(c.ground, h, truth.ground?.[h]) : c.ground;
+    if (ground && Object.keys(ground).length) next.ground = ground;
+    else delete next.ground;
     return next;
   };
   emitVerified(ctx, apply);
@@ -152,14 +162,18 @@ export function verifyLocations(ctx: Ctx, locs: LocId[]) {
   const apply = (c: ControlState): ControlState => {
     const hexes = { ...c.hexes };
     const locations = { ...(c.locations ?? {}) };
+    const ground = { ...(c.ground ?? {}) };
     const buildings = { ...c.buildings };
     for (const loc of locs) {
-      if (isGroundLoc(loc)) put(hexes, hexOfLoc(loc), truth.hexes[hexOfLoc(loc)]);
-      else if (!parseLoc(loc).sub) put(locations, loc, truth.locations?.[loc]);
+      if (isGroundLoc(loc)) {
+        put(hexes, hexOfLoc(loc), truth.hexes[hexOfLoc(loc)]);
+        put(ground, hexOfLoc(loc), truth.ground?.[hexOfLoc(loc)]);
+      } else if (!parseLoc(loc).sub) put(locations, loc, truth.locations?.[loc]);
     }
     for (const b of verifiedBuildings) put(buildings, b, truth.buildings[b]);
-    const next: ControlState = { ...c, hexes, buildings, ...(Object.keys(locations).length ? { locations } : {}) };
+    const next: ControlState = { ...c, hexes, buildings, ...(Object.keys(locations).length ? { locations } : {}), ...(Object.keys(ground).length ? { ground } : {}) };
     if (!Object.keys(locations).length) delete next.locations;
+    if (!Object.keys(ground).length) delete next.ground;
     return next;
   };
   emitVerified(ctx, apply);
@@ -175,6 +189,13 @@ export function secureControl(ctx: Ctx, side: SideId, building: string, hexes: H
   const apply = (st: ControlState): ControlState => {
     const next: ControlState = { ...st, hexes: { ...st.hexes }, buildings: { ...st.buildings, [building]: side } };
     for (const h of hexes) next.hexes[h] = side;
+    // Their ground Locations go with them (A12.153 "all its Locations").
+    if (st.ground && hexes.some((h) => h in st.ground!)) {
+      const ground = { ...st.ground };
+      for (const h of hexes) delete ground[h];
+      if (Object.keys(ground).length) next.ground = ground;
+      else delete next.ground;
+    }
     if (upper.length) next.locations = { ...(st.locations ?? {}), ...Object.fromEntries(upper.map((l) => [l, side])) };
     return next;
   };
@@ -245,6 +266,8 @@ export const aslControlViewModule: RuleModule = {
         if (!tags[T2.hip] && !tags[T4.concealed]) verify(ctx, piece);
       },
     });
+    // A26.11, A26.13: a hex's ground Location is Controlled apart from the hex where a unit elsewhere in the hex keeps it.
+    r.contribute({ id: 'asl.controlView.groundApart', query: 'control.groundApart', ref: 'ASLRB A26.11, A26.13', apply: () => true });
     r.contribute({ id: 'asl.controlView.view', query: 'control.view', ref: 'ASLRB A26.15', apply: (_v, c, env) => controlViewOf(env, c.stored ?? storedControl(env), c.viewer) });
   },
 };

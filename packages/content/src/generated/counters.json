@@ -6216,7 +6216,8 @@
       }
      ]
     }
-   ]
+   ],
+   "noIntensive": true
   },
   "mg": {
    "bmg": 2,
@@ -6305,7 +6306,8 @@
    "ammo": {
     "he": true,
     "ap": true
-   }
+   },
+   "noIntensive": true
   },
   "mg": {
    "bmg": 1,

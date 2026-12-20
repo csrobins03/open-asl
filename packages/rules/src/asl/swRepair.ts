@@ -11,6 +11,9 @@ import { gun, mmc } from '../sk1/status';
  * A9.72 also: "Only a crew (not a Temporary Crew) can attempt to repair a Gun, and not while hooked up." The Starter
  * Kit lets any Good Order unit possessing a weapon of its own nationality repair it (SK4 3.1c), so this is full ASL
  * only. No Gun can be hooked up yet (no towing), so only the crew condition applies.
+ *
+ * ASLRB A4.44: Recovery is an action of its own in the RPh and the MPh (the "Recover" entry of the wheel), so full ASL lists
+ * every Recovery attempt the rules allow among the legal actions (`recover.listed`); the Starter Kit leaves them unlisted.
  */
 export const aslSwRepairModule: RuleModule = {
   id: 'asl.swRepair',
@@ -18,6 +21,7 @@ export const aslSwRepairModule: RuleModule = {
   summary: 'SW repair: a unit may try to repair as many SW as it could fire, a squad two; only a crew repairs a Gun.',
   requires: ['sk1.rally'],
   install(r) {
+    r.contribute({ id: 'asl.swRepair.recoverListed', query: 'recover.listed', ref: 'ASLRB A4.44', apply: () => true });
     r.contribute({
       id: 'asl.swRepair.squad',
       query: 'rally.repairs',

@@ -20,6 +20,7 @@ import { panels } from './panels';
 import { profile } from './profile';
 import { screen } from './screen';
 import { settings } from './settings';
+import { site } from './site';
 import { superSpectator } from './superSpectator';
 import { ui } from './ui';
 
@@ -43,6 +44,7 @@ export const areas = {
   profile,
   screen,
   settings,
+  site,
   superSpectator,
   ui,
 };
@@ -66,6 +68,7 @@ export const en = {
   ...profile,
   ...screen,
   ...settings,
+  ...site,
   ...superSpectator,
   ...ui,
 };

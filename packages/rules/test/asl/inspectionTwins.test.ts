@@ -31,7 +31,24 @@ const TWINS: Record<string, [PieceSpec[], PieceSpec[]]> = {
     [TOP, { id: 'r1', def: 'ru.458', side: 'ru', hex: 'zK5' }, { id: 'x3', def: 'ru.L81', side: 'ru', hex: 'zK5' }],
   ],
 };
-const bed = (ru: PieceSpec[], phase: string) =>
+/** Open Russian foxholes (A12.33 hides only counters set up hidden): one far off in both twins, one in the stack's hex in one. */
+const foxholes = (hexes: string[]): RuleModule => ({
+  id: 'test.foxhole',
+  install(r) {
+    r.setup({ id: 'test.foxhole', run: (ctx) => ctx.emit('asl.fort.placed', { side: 'ru', counters: hexes.map((hex, k) => ({ id: `ru.fort${k + 1}`, side: 'ru', kind: 'foxhole', hex, hidden: false, capacity: 2 })) }) });
+  },
+});
+/** A squad in the foxhole, beneath its counter (B27.1). */
+const IN_FOX = { pos: { ent: 'foxhole' as const } };
+/** Twins with an entrenchment counter in the stack (A2.9 "all units/SW/Guns/entrenchment-counters in a given Location"). */
+const ENT_TWINS: Record<string, [PieceSpec[], PieceSpec[]]> = {
+  // A2.9: the entrenchment counter is part of the stack; beneath the 9-1 it is one more counter the German may not see.
+  'a squad with its LMG in a foxhole, or three counters and no foxhole': [
+    [TOP, { id: 'r1', def: 'ru.447', side: 'ru', hex: 'zK5', ...IN_FOX }, { id: 'rl', def: 'ru.LMG', side: 'ru', heldBy: 'r1' }],
+    [TOP, { id: 'x1', def: 'ru.458', side: 'ru', hex: 'zK5' }, { id: 'x2', def: 'ru.447', side: 'ru', hex: 'zK5' }, { id: 'x3', def: 'ru.L81', side: 'ru', hex: 'zK5' }],
+  ],
+};
+const bed = (ru: PieceSpec[], phase: string, fox?: boolean) =>
   makeEngine({
     board: 'z',
     scenario: { firstSide: 'ge', sides: [{ side: 'ru', name: 'Russian', nationality: 'ru', elr: 3 }, { side: 'ge', name: 'German', nationality: 'ge', elr: 3 }] },
@@ -40,6 +57,7 @@ const bed = (ru: PieceSpec[], phase: string) =>
     counters: { [CZ_DEF_ID]: CZ_DEF },
     terrain: { zK4: { terrain: 'woods' } },
     pieces: [...ru, ...GERMANS],
+    ...(fox !== undefined ? { extra: [foxholes(fox ? ['zA10', 'zK5'] : ['zA10'])] } : {}),
     seed: 'twins',
   });
 const DECISION_ID = (k: string, x: unknown) => ((k === 'id' && typeof x === 'string' && /^d\d+$/.test(x)) || k === 'stack' ? 'd' : x);
@@ -54,12 +72,12 @@ const legalOf = (engine: Engine, s: GameState) => JSON.stringify(engine.currentD
 const PUBLIC = new Set(['sk4.concealment.lost', 'asl.cz.dummyRemoved', 'asl.cz.shown', 'sk2.hip.unitRevealed']);
 
 describe('Right of Inspection twins: the German seat and the public cannot tell what is beneath the top counter (A12.16)', () => {
-  for (const [name, [a, b]] of Object.entries(TWINS)) {
+  for (const [name, [a, b], foxA] of [...Object.entries(TWINS).map(([n, t]) => [n, t, false] as const), ...Object.entries(ENT_TWINS).map(([n, t]) => [n, t, true] as const)]) {
     for (const phase of ['PFPh', 'MPh']) {
       for (const viewer of ['ge', null] as const) {
         it(`${name}, ${phase}, ${viewer ?? 'public'} view: same view, steps, legal list and refusals until the stack is in a German LOS`, () => {
-          const A = bed(a, phase);
-          const B = bed(b, phase);
+          const A = bed(a, phase, foxA ? true : undefined);
+          const B = bed(b, phase, foxA ? false : undefined);
           expect(inspected(A.engine, A.state, viewer)).toBe(false);
           expect(view(A.engine, A.state, viewer)).toBe(view(B.engine, B.state, viewer));
           let sa = A.state;

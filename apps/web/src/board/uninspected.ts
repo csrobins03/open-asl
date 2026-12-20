@@ -15,6 +15,8 @@ export interface UninspectedTop {
   standIn: Piece;
   /** Every counter of the stack: the top counter's group and those beneath. */
   height: number;
+  /** The top counter is the stack's entrenchment, every unit in it (A2.9, B27.1): the chip goes on the entrenchment's counter. */
+  onEntrenchment?: true;
 }
 
 export function uninspectedTops(state: GameState, isFixedMg: (p: Piece) => boolean = () => false): Map<PieceId, UninspectedTop> {
@@ -23,7 +25,11 @@ export function uninspectedTops(state: GameState, isFixedMg: (p: Piece) => boole
     if (s.defId !== UNKNOWN_DEF_ID || s.tags[UNINSPECTED] !== true || s.loc.kind !== 'hex') continue;
     const loc = locKey(s.loc);
     const top = Object.values(state.pieces).find((p) => p.defId !== UNKNOWN_DEF_ID && p.side === s.side && p.loc.kind === 'hex' && locKey(p.loc) === loc);
-    if (!top) continue;
+    if (!top) {
+      // Every unit in the entrenchment: its counter is the top one, over the stand-in (A2.9).
+      if (s.loc.pos?.ent) out.set(s.id, { top: s.id, standIn: s, height: 1 + (typeof s.tags['counters'] === 'number' ? (s.tags['counters'] as number) : 0), onEntrenchment: true });
+      continue;
+    }
     const held = Object.values(state.pieces).filter((p) => p.loc.kind === 'held' && p.loc.by === top.id && !isFixedMg(p));
     const guarded = Object.values(state.pieces).filter((p) => p.loc.kind === 'guarded' && p.loc.by === top.id);
     const group = [top, ...held, ...guarded];

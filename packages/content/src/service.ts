@@ -16,10 +16,15 @@ export function scenarioYear(s: ScenarioDef): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/**
+ * A training scenario: Open ASL's own demos and the tutorial examples. Played to learn the rules, never for a record: a game
+ * of one is always friendly (no Elo, wins or losses) and counts toward no decoration, against a player or the computer.
+ */
+export const isTraining = (s: Pick<ScenarioDef, 'product'>): boolean => s.product === 'demo' || s.product === 'jay-examples';
+
 /** The scenarios the service decorations count: every scenario players can play that has its place in the war set. */
 export const serviceScenarios = (all: ScenarioDef[] = ALL_SCENARIOS): ScenarioDef[] =>
-  all.filter((s) => s.service && isPlayable(s) && !s.devOnly && s.product !== 'demo'
-    && s.product !== 'jay-examples');
+  all.filter((s) => s.service && isPlayable(s) && !s.devOnly && !isTraining(s));
 
 /**
  * The decorations' catalogue (@asl/platform's ServiceScenario): theatre, campaign, battle, year and each side's army.

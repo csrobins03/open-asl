@@ -34,6 +34,11 @@ declare module '@asl/engine' {
      * ASL adds A1.23's 5 for an underlined MMC, A20.4's Massacre +1 and A16.2's Battlefield Integrity drops.
      */
     'unit.elr': { ctx: { unit: PieceId }; value: number };
+    /**
+     * The counter an MMC failing a MC by more than its ELR is Replaced by: the counter's own `elrReplacement` (the
+     * Nationality Chart's next one, SK1/SK4 5.1). Full ASL adds A19.132's Replacement of an underscored unit by SSR.
+     */
+    'unit.elrReplacement': { ctx: { unit: PieceId }; value: string | null };
     /** A side's current ELR for a nationality (the card's number by default; full ASL as `unit.elr`), for display. */
     'side.elr': { ctx: { side: SideId; nationality: string }; value: number };
     /**
@@ -573,10 +578,11 @@ export function elrReplacement(ctx: Ctx, unit: PieceId, failedBy: number): { nex
   if (failedBy <= elr) return null;
   const m = mmc(ctx, p);
   const l = smc(ctx, p);
-  if (m && (ctx.query('unit.elrExempt', { unit }, m.elrExempt) || !m.elrReplacement)) return null;
+  const mNext = m ? ctx.query('unit.elrReplacement', { unit }, m.elrReplacement ?? null) : null;
+  if (m && (ctx.query('unit.elrExempt', { unit }, m.elrExempt) || !mNext)) return null;
   // A leader is subject to ELR unless an SSR says otherwise (S18's Commissar).
   if (l && ctx.query('unit.elrExempt', { unit }, false)) return null;
-  const next = m?.elrReplacement ?? l?.elrReplacement;
+  const next = mNext ?? l?.elrReplacement;
   return next ? { next, elr } : null;
 }
 

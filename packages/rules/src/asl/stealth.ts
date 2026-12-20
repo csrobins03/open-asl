@@ -3,6 +3,7 @@ import { defOf, statics } from '../common/pieces';
 import { isBroken } from '../sk1/status';
 import { isHwUnit } from './hwStatus';
 import { isAnzac, isGreen, isGurkha, isItalianNonElite } from './nationality';
+import { hasSpecialStatus, isCommandoBySsr } from './specialStatus';
 
 /**
  * Stealth and Lax (ASLRB A11.17, A11.18, A19.36), by SSR.
@@ -10,7 +11,7 @@ import { isAnzac, isGreen, isGurkha, isItalianNonElite } from './nationality';
  * - A11.17: "A SSR may bestow special powers of Stealth on Good Order troops"; such troops "receive a -1 drm to their
  *   Ambush status dr (11.4)", Concealment Growth, Searching and Search Casualties drs. "ANZAC, Gurkhas ... are always
  *   considered Stealthy unless Lax": Gurkhas by the `gurkha` SSR; ANZAC by the `anzac` SSR, "unless Green" (A25.44, which
- *   is narrower). Finns, Partisans, Commandos and the Japanese are not in full ASL play.
+ *   is narrower); Commandos by the `special-status` SSR (H1.24). Finns, Partisans and the Japanese are not in full ASL play.
  * - A11.18: "A SSR may penalize certain units as Lax"; "All Inexperienced Personnel are considered Lax" (A19.36); "Non-elite
  *   Italian units are always Lax" (A25.64); a Lax unit "must add +1 to its Ambush status dr". A Lax unit is never Stealthy
  *   (A11.17 "unless Lax").
@@ -44,11 +45,20 @@ const bySsr = (env: QueryEnv, module: string, side: SideId, defId: string) => pa
 export const isLax = (env: QueryEnv, p: Piece): boolean =>
   p.tags[LAX] === true || p.tags['berserk'] === true || isHwUnit(p) || isItalianNonElite(env, p) || env.query('unit.inexperienced', { unit: p.id }, false);
 /**
- * Stealthy: by SSR (the tag), a hero or heroic leader, "always considered Stealthy" (ASLRB A15.24, A11.17), a Gurkha (A11.17),
- * an ANZAC unless Green (A25.44); Good Order (here: not broken; the dr is made before any Melee) and not Lax (A11.17).
+ * Stealthy: by SSR (the tag, or a `special-status` rule's Stealth or Commando status, A1.5, H1.24), a hero or heroic leader,
+ * "always considered Stealthy" (ASLRB A15.24, A11.17), a Gurkha or a Commando (A11.17), an ANZAC unless Green (A25.44); Good
+ * Order (here: not broken; the dr is made before any Melee) and not Lax (A11.17).
  */
 export const isStealthy = (env: QueryEnv, p: Piece): boolean =>
-  (p.tags[STEALTHY] === true || p.tags['heroic'] === true || !!(defOf(env, p) as { hero?: unknown }).hero || isGurkha(p) || (isAnzac(p) && !isGreen(env, p))) && !isBroken(p) && !isLax(env, p);
+  (p.tags[STEALTHY] === true ||
+    p.tags['heroic'] === true ||
+    !!(defOf(env, p) as { hero?: unknown }).hero ||
+    isGurkha(p) ||
+    (isAnzac(p) && !isGreen(env, p)) ||
+    hasSpecialStatus(env, p, 'stealthy') ||
+    isCommandoBySsr(env, p)) &&
+  !isBroken(p) &&
+  !isLax(env, p);
 
 export const aslStealthModule: RuleModule = {
   id: 'asl.stealth',

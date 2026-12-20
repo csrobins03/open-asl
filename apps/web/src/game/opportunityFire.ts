@@ -1,5 +1,5 @@
 import type { Action, Piece, PieceId, QueryEnv } from '@asl/engine';
-import { defOf, fireMarker, isVehicleDef, pieceLabel, swHeldBy } from '@asl/rules';
+import { defOf, fireMarker, isVehicleDef, ordnanceOf, ordnanceWeaponIllegal, pieceLabel, smcGunWeaponIllegal, swHeldBy } from '@asl/rules';
 import { t } from '../i18n';
 
 /*
@@ -57,9 +57,14 @@ export function oppEntries(env: QueryEnv, owner: string, here: Piece[], check: (
 
 const unitName = (env: QueryEnv, p: Piece) => pieceLabel(env, p).replace(/^\S+ /, '');
 
-/** The entry's hint, naming the weapons that go under the counter with the unit. */
+/**
+ * The entry's hint, naming the weapons the unit may fire in the AFPh as an Opportunity Firer. Every weapon it holds goes
+ * under the counter with it (A7.25), but one it may not fire at all is not named: a BAZ or PSK held by a single SMC (SK4
+ * 4.4.1; SW Chart note C), a crew-served Gun held by a lone SMC who is no hero (ASLRB A21.13), a malfunctioned weapon. The
+ * engine's own fire checks decide, as they grey the weapon's Fire entry.
+ */
 function weaponsNote(env: QueryEnv, p: Piece): string {
-  const w = swHeldBy(env.state, p.id);
+  const w = swHeldBy(env.state, p.id).filter((x) => !ordnanceOf(env, x) || !(ordnanceWeaponIllegal(env, x.id, 'advancing', p.side) ?? smcGunWeaponIllegal(env, x.id, 'advancing', p.side)));
   return w.length ? t('game.opportunityFire.hintWeapons', { weapons: w.map((x) => unitName(env, x)).join(', ') }) : t('game.opportunityFire.hint');
 }
 

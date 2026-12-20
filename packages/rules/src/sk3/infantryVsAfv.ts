@@ -2,7 +2,7 @@ import type { Ctx, HexId, Piece, PieceId, RuleModule } from '@asl/engine';
 import { hexOf, otherSide, statics } from '../common/pieces';
 import { locOf, type LocId } from '../common/location';
 import type { IftResult } from '../common/statics';
-import { FP, FT_LONG_OBSTRUCTED, afphMarker, attackFp, buildAttack, firerLos, ftLongRangeObstructed, iftColumn, leaveResidual, weaponRange, type FireDeclaration, type FireMode, type FireOutcome, type ResolveFireFn } from '../sk1/fire';
+import { FP, afphMarker, attackFp, buildAttack, firerLos, iftColumn, leaveResidual, weaponRange, type FireDeclaration, type FireMode, type FireOutcome, type ResolveFireFn } from '../sk1/fire';
 import { FPP, type ResolveDcFn } from '../sk1/firePhases';
 import { T, drmNotes, mmc, pieceOf, setTags, sw } from '../sk1/status';
 import { facingOf, hitLocation, type Facing } from './facing';
@@ -114,13 +114,6 @@ export function ftVsVehicle(ctx: Ctx, decl: FireDeclaration, mode: FireMode, opt
   if (!los.clear) {
     const roll = ctx.roll(`FT at ${named} (no LOS)`);
     ctx.emit('sk1.fire.noLos', { attack: { mode, target: decl.target, parts: [ft.id] }, from: [fromLoc], blockedBy: [los.blockedBy ?? 'blocked'], dr: roll.dice as [number, number], cowered: false });
-    return ftFired(ctx, ft, holder, mode, x, roll.total, roll.dice as [number, number], {}, 0);
-  }
-  // A FT at Long Range through an obstructed LOS makes no attack (ASLRB A22.32): its DR is still made, for its X#, and it
-  // has fired for all purposes (A6.11; SK1 3.2), as when a LOS proves blocked.
-  if (long && ftLongRangeObstructed(ctx, fromLoc, decl, los)) {
-    const roll = ctx.roll(`FT at ${named} (Long Range, LOS obstructed)`);
-    ctx.emit('sk1.fire.noLos', { attack: { mode, target: decl.target, parts: [ft.id] }, from: [fromLoc], blockedBy: [FT_LONG_OBSTRUCTED], dr: roll.dice as [number, number], cowered: false, obstructed: true });
     return ftFired(ctx, ft, holder, mode, x, roll.total, roll.dice as [number, number], {}, 0);
   }
   // DRM to the TK DR (none in the Starter Kit), judged on what the firer may know.

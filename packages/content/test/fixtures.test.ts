@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ASL_TESTBED_SCENARIO, BPV, COUNTERS, DEV_FIXTURES, SK1_COUNTER_IDS, SK2_COUNTER_IDS, SK3_COUNTER_IDS, TESTBED_FORTIFIED, TESTBED_HILL_HEXES, TESTBED_VC_BUILDINGS, buildingAt, fixtureActions, fixturesFor, newGame, scenarioById, staticsFor } from '../src';
 import type { Action } from '@asl/engine';
-import { hasWa, hullDownToFirer, breachIllegal, ccHexes, controlState, fortificationView, mineTbThrough, redactState, routRequirement, shotContext, trailBreaksAt, fortifiableBuildings, fortifiableLocations, fortifiedKnownTo, fortifiedState, fortifyIllegal, moveState, ordnanceWeaponIllegal } from '@asl/rules';
+import { hasWa, hullDownToFirer, breachIllegal, ccHexes, controlState, fortificationView, mineTbThrough, redactState, routRequirement, shotContext, trailBreaksAt, fortifiableBuildings, fortifiableLocations, fortifiedKnownTo, fortifiedState, fortifyIllegal, moveState, ordnanceWeaponIllegal, taskDrm } from '@asl/rules';
 import { slow } from '../../../testing/slow';
 import { withoutSnipers } from './snipers';
 
@@ -96,15 +96,15 @@ describe('BPV (A./G. National Capabilities Chart)', () => {
 
 describe('Dev fixtures', () => {
   it('lists the test bed fixtures', () => {
-    expect(fixturesFor('asl-testbed').map((f) => f.id)).toEqual(['sniper-place', 'kindling', 'start', 'melee', 'building-assault', 'two-story-house', 'los-heights', 'orchard-road', 'bypass', 'fortified-breach', 'breach-unknown', 'fortified-hidden', 'fort-setup', 'fort-owner', 'fort-placed', 'entrench', 'foxhole-fight', 'trench-move', 'foxhole-hidden', 'snap-shot', 'mines-walk', 'mines-leave', 'mines-own', 'mines-advance', 'mines-clear', 'mines-hip', 'pb-hidden', 'deploy-setup', 'deploy-rph', 'deploy-ru', 'afph-recover', 'overstack-hidden', 'overstack-hidden-unseen', 'opp-fire', 'opp-fire-ft', 'opp-fire-fg', 'opp-fire-hidden', 'opp-fire-hidden-unseen', 'follow-up-left', 'follow-up-assault', 'follow-up-lapse', 'spray-prep', 'spray-long', 'spray-afph', 'spray-dff', 'spray-mixed', 'spray-final', 'spray-levels', 'fire-lane', 'fire-lane-alt', 'fire-lane-two-mg', 'fire-lane-cancel', 'spray-lane', 'lanes-crossing', 'field-of-fire', 'mg-long-range', 'two-smc-mg', 'dm-mmg', 'sw-malfunction', 'encircle-fire', 'encircle-vertex', 'encircle-move', 'encircle-upper', 'cower-select', 'fpf-two-mg', 'rout-levels', 'rout-designate', 'rout-refigure', 'rout-trigger', 'sniper-forfeit-ask', 'sniper-step-location', 'sniper-step-hex', 'sniper-step-pick', 'sniper-mph']);
+    expect(fixturesFor('asl-testbed').map((f) => f.id)).toEqual(['sniper-place', 'kindling', 'start', 'melee', 'building-assault', 'two-story-house', 'los-heights', 'orchard-road', 'bypass', 'fortified-breach', 'breach-unknown', 'fortified-hidden', 'fort-setup', 'fort-owner', 'fort-placed', 'entrench', 'foxhole-fight', 'trench-move', 'foxhole-hidden', 'foxhole-inspect', 'snap-shot', 'mines-walk', 'mines-leave', 'mines-own', 'mines-advance', 'mines-clear', 'mines-hip', 'pb-hidden', 'deploy-setup', 'deploy-rph', 'deploy-ru', 'afph-recover', 'overstack-hidden', 'overstack-hidden-unseen', 'opp-fire', 'opp-fire-ft', 'opp-fire-fg', 'opp-fire-hidden', 'opp-fire-hidden-unseen', 'follow-up-left', 'follow-up-assault', 'follow-up-lapse', 'spray-prep', 'spray-long', 'spray-afph', 'spray-dff', 'spray-mixed', 'spray-final', 'spray-levels', 'fire-lane', 'fire-lane-alt', 'fire-lane-two-mg', 'fire-lane-cancel', 'spray-lane', 'lanes-crossing', 'field-of-fire', 'mg-long-range', 'two-smc-mg', 'dm-mmg', 'sw-malfunction', 'encircle-fire', 'encircle-vertex', 'encircle-move', 'encircle-upper', 'cower-select', 'fpf-two-mg', 'rout-levels', 'rout-designate', 'rout-refigure', 'rout-trigger', 'sniper-forfeit-ask', 'sniper-step-location', 'sniper-step-hex', 'sniper-step-pick', 'sniper-mph']);
     expect(fixturesFor('asl-testbed-british').map((f) => f.id)).toEqual(['cower-british', 'fpf-hs']);
     expect(fixturesFor('asl-testbed-morale').map((f) => f.id)).toEqual(['vol-break', 'disrupted', 'underscored', 'fanatic', 'ammo-shortage', 'ammo-lane', 'plus-one-leader']);
     expect(fixturesFor('asl-testbed-cc').map((f) => f.id)).toEqual(['cc-withdraw', 'cc-broken-melee', 'cc-ambush']);
     expect(fixturesFor('asl-testbed-deploy').map((f) => f.id)).toEqual(['recombine-ru', 'recombine-foxhole', 'deploy-offboard']);
-    expect(fixturesFor('asl-testbed-movement').map((f) => f.id)).toEqual(['min-move', 'double-time-late', 'dash', 'dash-hidden', 'ovr-leader', 'ovr-armed', 'ovr-melee']);
+    expect(fixturesFor('asl-testbed-movement').map((f) => f.id)).toEqual(['min-move', 'double-time-late', 'dash', 'dash-hidden', 'dash-bypass', 'ovr-leader', 'ovr-armed', 'ovr-melee']);
     expect(fixturesFor('asl-testbed-stacking').map((f) => f.id)).toEqual(['overstack-move', 'overstack-five-smc', 'overstack-advance', 'overstack-rout', 'overstack-dm']);
     expect(fixturesFor('asl-testbed-fire').map((f) => f.id)).toEqual(['blaze-spread', 'flame-clearance', 'pb-blaze']);
-    expect(fixturesFor('asl-testbed-mines').map((f) => f.id)).toEqual(['mines-tb', 'mines-armor', 'mines-belt', 'booby-traps', 'mines-rout']);
+    expect(fixturesFor('asl-testbed-mines').map((f) => f.id)).toEqual(['mines-tb', 'mines-sappers', 'mines-armor', 'mines-belt', 'booby-traps', 'mines-rout']);
     expect(fixturesFor('asl-testbed-pillbox').map((f) => f.id)).toEqual(['pb-enter', 'pb-assault', 'pb-armor', 'pb-rout', 'pb-cc', 'pb-control', 'pb-bunker', 'pb-gun', 'spray-pillbox']);
     expect(DEV_FIXTURES.every((f) => f.title && f.description)).toBe(true);
   });
@@ -359,6 +359,18 @@ describe('minefield fixtures (B28, B24.74)', () => {
     const squad = Object.values(state.pieces).find((p) => p.loc.kind === 'hex' && p.loc.hex === 'uM10')!.id;
     const s = engine.submit(state, { type: 'move.start', units: [squad], side: 'ru', decisionId: engine.currentDecision(state)!.id } as never).state;
     expect(engine.legalActions(s, 'ru').some((a) => a.type === 'move.step' && a['to'] === 'uN9' && a['mines'] === 'clear')).toBe(true);
+  });
+
+  it('mines-sappers: the 9-2 stack in N9; the Sapper 8-3-8 gives -2 on the minefield Clearance DR, the 5-4-8 none (B28.8)', () => {
+    const { engine, state, env } = loadOn('mines-sappers');
+    expect([state.phase, state.turn, state.attacker]).toEqual(['MPh', 2, 'ge']);
+    const here = Object.values(state.pieces).filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'uN9');
+    const sapper = here.find((p) => p.defId === 'ge.838')!.id;
+    const plain = here.find((p) => p.defId === 'ge.548')!.id;
+    const offered = engine.legalActions(state, 'ge').filter((a) => a.type === 'clearance.declare' && a['kind'] === 'mines');
+    expect(offered.length).toBeGreaterThan(0);
+    expect(taskDrm(env, { kind: 'mines', loc: 'uN9', units: [sapper, plain] })).toMatchObject({ drm: -5, explain: ['-3 2 squads', '-2 Sappers'] });
+    expect(taskDrm(env, { kind: 'mines', loc: 'uN9', units: [plain] })).toMatchObject({ drm: -1 });
   });
 
   it('mines-armor: the PzKpfw IVF2 and PSW 234/1 at the east edge, open A-T mines on the paved road at P8 for both to see', () => {

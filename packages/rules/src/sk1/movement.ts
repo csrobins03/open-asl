@@ -355,7 +355,7 @@ export interface MoveState {
    * Full ASL: the stack's declared Dash (ASLRB A4.63): from `from` across the road Location `road` to `to`. `void`: its
    * benefits have ceased (stuck in the road, A4.63). Never set in the Starter Kit.
    */
-  dash?: { from: HexId; road: HexId; to: HexId; void?: true };
+  dash?: { from: HexId; road: HexId; to: HexId; bypass?: HexId[]; void?: true };
   /** Full ASL: the step being made is an Infantry OVR whose NTC this choice takes (ASLRB A4.15); never kept in the state. */
   ovrNtc?: OvrNtc;
   /**
@@ -635,6 +635,36 @@ export const mfCtx = (ms: Pick<MoveState, 'doubleTime' | 'dtUnits'>, unit: Piece
   doubleTime: doubleTiming(ms, unit),
   ...(ms.dtUnits ? { dtUnits: ms.dtUnits } : {}),
 });
+
+/** Why moving `a.unit` may not try to Recover `a.sw` now: one MF, one attempt per unit per weapon a MPh (SK1 4.0; ASLRB A4.44). */
+function moveRecoverIllegal(env: QueryEnv, a: { unit: PieceId; sw: PieceId }): string | null {
+  const ms = moveState(env);
+  if (!ms || !ms.hex) return 'No stack is moving on the map';
+  if (!ms.units.includes(a.unit)) return 'Unit is not moving';
+  // ASLRB A4.44: Recovery only by a non-Bypassing unit.
+  if (ms.bypass) return 'A unit in Bypass may not Recover a SW (ASLRB A4.44)';
+  if (!unpossessedSwAt(env, moveLoc(ms)!).some((s) => s.id === a.sw) || env.query('recover.unseen', { unit: a.unit, sw: a.sw }, false)) return 'No such unpossessed SW here';
+  const s = pieceOf(env, a.sw);
+  if (s.tags[RECOVER_TRIED + a.unit]) return 'Already attempted';
+  if (s.tags[PORTAGED]) return 'No SW can be portaged more than once per MPh';
+  const u = pieceOf(env, a.unit);
+  if (gun(env, s) && !isDismantled(s) && !mmc(env, u) && !env.query('gun.smcMans', { gun: s.id, unit: u.id }, false)) return 'Only a MMC may possess a Gun';
+  if (smc(env, u) && ppCarried(env, a.unit) + ppOf(env, s) > 2) return 'A SMC may never carry more than 2 PP';
+  if (remaining(env, ms, a.unit) < 1) return 'Not enough MF';
+  const why = env.query('recover.illegal', { unit: a.unit, sw: a.sw }, null);
+  if (why) return why;
+  return inPlaceIllegal(env, ms, 1);
+}
+
+/** Every MPh Recovery attempt open to the moving stack now (ASLRB A4.44): each of its units with each weapon lying in its Location. */
+function moveRecoveries(env: QueryEnv): (Action & { type: 'move.recover'; unit: PieceId; sw: PieceId })[] {
+  const ms = moveState(env);
+  if (!ms?.hex || ms.bypass) return [];
+  const loose = [...unpossessedSwAt(env, moveLoc(ms)!)].sort(byId);
+  const out: (Action & { type: 'move.recover'; unit: PieceId; sw: PieceId })[] = [];
+  for (const unit of [...ms.units].sort()) for (const w of loose) if (!moveRecoverIllegal(env, { unit, sw: w.id })) out.push({ type: 'move.recover', unit, sw: w.id } as Action & { type: 'move.recover'; unit: PieceId; sw: PieceId });
+  return out;
+}
 
 export const movementModule: RuleModule = {
   id: 'sk1.movement',
@@ -1197,24 +1227,9 @@ export const movementModule: RuleModule = {
     r.action<MoveAction & { type: 'move.recover' }>({
       type: 'move.recover',
       decisionKinds: [PHASE_DECISION],
-      validate(env, a) {
-        const ms = moveState(env);
-        if (!ms || !ms.hex) return 'No stack is moving on the map';
-        if (!ms.units.includes(a.unit)) return 'Unit is not moving';
-        // ASLRB A4.44: Recovery only by a non-Bypassing unit.
-        if (ms.bypass) return 'A unit in Bypass may not Recover a SW (ASLRB A4.44)';
-        if (!unpossessedSwAt(env, moveLoc(ms)!).some((s) => s.id === a.sw) || env.query('recover.unseen', { unit: a.unit, sw: a.sw }, false)) return 'No such unpossessed SW here';
-        const s = pieceOf(env, a.sw);
-        if (s.tags[RECOVER_TRIED + a.unit]) return 'Already attempted';
-        if (s.tags[PORTAGED]) return 'No SW can be portaged more than once per MPh';
-        const u = pieceOf(env, a.unit);
-        if (gun(env, s) && !isDismantled(s) && !mmc(env, u) && !env.query('gun.smcMans', { gun: s.id, unit: u.id }, false)) return 'Only a MMC may possess a Gun';
-        if (smc(env, u) && ppCarried(env, a.unit) + ppOf(env, s) > 2) return 'A SMC may never carry more than 2 PP';
-        if (remaining(env, ms, a.unit) < 1) return 'Not enough MF';
-        const why = env.query('recover.illegal', { unit: a.unit, sw: a.sw }, null);
-        if (why) return why;
-        return inPlaceIllegal(env, ms, 1);
-      },
+      // Full ASL lists each Recovery the rules allow (ASLRB A4.44); the Starter Kit takes one offered, unlisted.
+      legal: (env) => (env.query('recover.listed', {}, false) ? moveRecoveries(env) : []),
+      validate: (env, a) => moveRecoverIllegal(env, a),
       resolve(ctx, a) {
         const ms = moveState(ctx)!;
         const dr = ctx.roll(`Recover ${a.sw}`, 1).total + recoverDrm(ctx, a.unit);

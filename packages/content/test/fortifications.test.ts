@@ -90,13 +90,17 @@ describe('what each side sees', () => {
     expect(locationsOf(f.engine.env(seen), 'uO3')).toEqual(['uO3']);
     // Nor do the units give their counters away: the 4-4-7 beneath the hidden O6 foxhole shows no position; the squad in the
     // hidden pillbox set up hidden with it (B30.7: "If a pillbox sets up hidden, so do its contents"), so it is not in the
-    // German's snapshot at all; the Conscripts beneath the open O7 foxhole keep theirs.
+    // German's snapshot at all. The Conscripts beneath the open O7 trench are beneath its counter (B27.1: "A unit in a
+    // foxhole is placed beneath a foxhole counter"), and no stack may be inspected before play begins (A2.9: "all
+    // units/SW/Guns/entrenchment-counters in a given Location"): the German sees the trench on top and one counter beneath.
     expect(seen.pieces[f.unit('ru', 'ru.447', 1)]!.loc).toEqual({ kind: 'hex', hex: 'uO6' });
     expect(seen.pieces[f.unit('ru', 'ru.458', 1)]).toBeUndefined();
     expect(f.state.pieces[f.unit('ru', 'ru.458', 1)]!.tags['hip']).toBe(true);
     expect(redactState(f.engine, f.state, null).pieces[f.unit('ru', 'ru.458', 1)]).toBeUndefined();
     expect(redactState(f.engine, f.state, 'ru').pieces[f.unit('ru', 'ru.458', 1)]!.loc).toEqual({ kind: 'hex', hex: 'uO3', sub: 'pb' });
-    expect(seen.pieces[f.unit('ru', 'ru.426', 1)]!.loc).toEqual({ kind: 'hex', hex: 'uO7', pos: { ent: 'trench' } });
+    expect(seen.pieces[f.unit('ru', 'ru.426', 1)]).toBeUndefined();
+    expect(seen.pieces['?u:ru:uO7']).toMatchObject({ loc: { kind: 'hex', hex: 'uO7', pos: { ent: 'trench' } }, tags: { uninspected: true, counters: 1 } });
+    expect(redactState(f.engine, f.state, 'ru').pieces[f.unit('ru', 'ru.426', 1)]!.loc).toEqual({ kind: 'hex', hex: 'uO7', pos: { ent: 'trench' } });
     expect(redactState(f.engine, f.state, 'ru').pieces[f.unit('ru', 'ru.447', 1)]!.loc).toEqual({ kind: 'hex', hex: 'uO6', pos: { ent: 'foxhole' } });
     // A hotseat screen between the players shows what the German sees.
     expect(fortificationView(env, null).map((c) => c.hex)).toEqual(['uO7', 'uP6', 'uP9', 'uN9', 'uN10', 'uO10']);

@@ -3,7 +3,7 @@ import { defOf, isVehicleDef, statics } from '../common/pieces';
 import { FP, type FireResolvedFn } from '../sk1/fire';
 import { P as MP, type RandomSelectFn, type UnitFn } from '../sk1/morale';
 import { mmc, pieceOf, sw } from '../sk1/status';
-import { underlined } from './disruption';
+import { replacementOf, underlined } from './disruption';
 
 /**
  * Ammunition Shortage (ASLRB A19.131, A.11), by the scenario's `ammo-shortage` SSR for one side's on-board OB.
@@ -61,9 +61,13 @@ function replace(ctx: Ctx, unit: PieceId): AmmoShortageEvent['results'][number] 
       ctx.emit('piece.created', { piece: { id: second, defId: m.reducesTo, side: p.side, loc: { ...p.loc }, tags: { ...pieceOf(ctx, unit).tags } } });
       return { unit, from: p.defId, to: m.reducesTo, second };
     }
-  } else if (m.kind !== 'crew' && m.elrReplacement && !ctx.query('unit.elrExempt', { unit }, false)) {
-    ctx.emit('piece.replaced', { id: unit, defId: m.elrReplacement, from: p.defId, reason: 'ammo' });
-    return { unit, from: p.defId, to: m.elrReplacement };
+  } else {
+    // The Nationality Chart's next counter, or A19.132's for an underscored unit a SSR subjects to Replacement.
+    const next = m.kind !== 'crew' ? replacementOf(ctx, p) : null;
+    if (next && !ctx.query('unit.elrExempt', { unit }, false)) {
+      ctx.emit('piece.replaced', { id: unit, defId: next, from: p.defId, reason: 'ammo' });
+      return { unit, from: p.defId, to: next };
+    }
   }
   ctx.proc<UnitFn>(MP.breakUnit)(ctx, unit, 'Ammunition Shortage (ASLRB A19.131)');
   return { unit, from: p.defId, broken: true };

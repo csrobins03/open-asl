@@ -1,5 +1,5 @@
 import type { Piece, PieceId, QueryEnv, SideId } from '@asl/engine';
-import { currentElr, defOf, eliteFormationOf, ewdAfvsWaiting, hexName, mmc, printedElr, smc, isAssaultEngineer, isSsUnit, isVolksgrenadier, lateWarSs, opposesRussians, pieceLabel, ssAssaultFire, statics } from '@asl/rules';
+import { SPECIAL_STATUS_LABEL, currentElr, defOf, eliteFormationOf, specialStatusOf, ssrUnderscoredElr, ewdAfvsWaiting, hexName, mmc, printedElr, smc, isAssaultEngineer, isSsUnit, isVolksgrenadier, lateWarSs, opposesRussians, pieceLabel, ssAssaultFire, statics } from '@asl/rules';
 import { t } from '../i18n';
 
 /*
@@ -10,7 +10,7 @@ import { t } from '../i18n';
  *   reason (EWD_AFV_FIRST).
  * - The hover card names what the counter alone does not show: SS never Disrupted facing Russians, SS Assault Fire from
  *   1944, Late War SS Replacement, an Assault Engineer's capped SMOKE exponent, a Volksgrenadier's Fanatic hardening, an
- *   elite formation's Depletion Numbers.
+ *   elite formation's Depletion Numbers; a special status a SSR grants (A1.5) and a SSR ELR for an underscored unit (A19.132).
  */
 
 const short = (env: QueryEnv, p: Piece) => pieceLabel(env, p).replace(/^\S+ /, '');
@@ -46,6 +46,9 @@ export function nationalityCardLines(env: QueryEnv, p: Piece): { label: string }
   if (isVolksgrenadier(p)) out.push({ label: t('game.nationality.volksgrenadier') });
   const formation = eliteFormationOf(env, p);
   if (formation) out.push({ label: formation.formation ? t('game.nationality.formation', { formation: formation.formation }) : t('game.nationality.eliteFormation') });
+  // Special status by SSR (A1.5): what the card grants these counters.
+  for (const st of specialStatusOf(env, p)) out.push({ label: t('game.nationality.bySsr', { status: SPECIAL_STATUS_LABEL[st] }) });
+  if (ssrUnderscoredElr(env, p) !== null) out.push({ label: t('game.nationality.ssrElrUnderscored') });
   return out;
 }
 

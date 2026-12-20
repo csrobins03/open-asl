@@ -173,6 +173,14 @@ export const game = {
   /** `formation` is the elite formation's name, from the scenario. */
   'game.nationality.formation': '{formation}: Depletion Numbers +1 (ASLRB A25.11, A25.2)',
   'game.nationality.eliteFormation': 'Elite formation: Depletion Numbers +1 (ASLRB A25.11, A25.2)',
+  /** The hex hover's Control line in full ASL (ASLRB A26.1); `side` is a side's name, or nobody. */
+  'game.victory.controlled': 'Controlled by: {side} (A26.1)',
+  /** Its ground Location held apart from the hex (ASLRB A26.11): `ground` is the side holding it. */
+  'game.victory.controlledApart': 'Controlled by: {side}; its ground level by {ground} (A26.11)',
+  'game.victory.nobody': 'nobody',
+  /** A special status a SSR grants (ASLRB A1.5); `status` is the rules package's name for it. */
+  'game.nationality.bySsr': 'By SSR: {status}',
+  'game.nationality.ssrElrUnderscored': 'Underscored, but its ELR is by SSR: Replaced normally, not by two HS (ASLRB A19.132)',
   /** Hover card: a unit's own ELR (`own`) against its side's (`side`). */
   'game.nationality.elrOwn': "ELR {own}, its own: the side's is {side}",
   /** As elrOwn; `refs` are rule references joined by ", ". */
@@ -278,7 +286,24 @@ export const game = {
     'NTC: DR {drm} ≤ Morale {morale}. Pass or fail, the squad and the {leader} take no other action this RPh (ASLRB A1.31); it detonates a Set DC, and the HS on this counter keeps that ability, the other none (Q&A to ASLRB A23.7)',
   'game.deployEntries.hintKeepSecond':
     'NTC: DR {drm} ≤ Morale {morale}. Pass or fail, the squad and the {leader} take no other action this RPh (ASLRB A1.31); it detonates a Set DC, and the new HS keeps that ability, the other none (Q&A to ASLRB A23.7)',
-  'game.deployEntries.pickLeader': 'Pick the leader who directs the NTC (ASLRB A1.31)',
+  /** Leaderless Deployment of an unarmed squad (ASLRB A1.31 EXC): a director text in place of a leader's. */
+  'game.deployEntries.noLeader': 'No leader needed (unarmed): NTC ≤ {ntc}',
+  'game.deployEntries.noLeaderKeepFirst': 'No leader needed (unarmed): NTC ≤ {ntc} · this counter keeps the Set DC detonation',
+  'game.deployEntries.noLeaderKeepSecond': 'No leader needed (unarmed): NTC ≤ {ntc} · the new HS keeps the Set DC detonation',
+  'game.deployEntries.noLeaderHint':
+    'NTC: DR ≤ Morale {morale}, no leader to modify it. Pass or fail, the squad takes no other action this RPh (ASLRB A1.31 EXC, A20.5)',
+  'game.deployEntries.noLeaderHintKeepFirst':
+    'NTC: DR ≤ Morale {morale}, no leader to modify it. Pass or fail, the squad takes no other action this RPh (ASLRB A1.31 EXC, A20.5); it detonates a Set DC, and the HS on this counter keeps that ability, the other none (Q&A to ASLRB A23.7)',
+  'game.deployEntries.noLeaderHintKeepSecond':
+    'NTC: DR ≤ Morale {morale}, no leader to modify it. Pass or fail, the squad takes no other action this RPh (ASLRB A1.31 EXC, A20.5); it detonates a Set DC, and the new HS keeps that ability, the other none (Q&A to ASLRB A23.7)',
+  /** A Guard squad's automatic Deployment (ASLRB A20.5): a director text in place of a leader's. */
+  'game.deployEntries.guard': 'Guard: automatic, no leader or NTC',
+  'game.deployEntries.guardHint':
+    'An unbroken Guard squad Deploys into HS at any time with no leader or NTC; the prisoners stay above the first HS while it has room (ASLRB A20.5, A1.31 EXC)',
+  /** An Unarmed counter has no Strength Factor (ASLRB A20.5): named in place of "4-6-7". */
+  'game.deployEntries.unarmedSquad': 'Unarmed squad',
+  'game.deployEntries.unarmedHs': 'Unarmed HS',
+  'game.deployEntries.pickLeader': 'Pick the leader who directs the NTC, or none where none is needed (ASLRB A1.31)',
   'game.deployEntries.notNow': 'Not now',
   /** RPh wheel entry; `a` and `b` are two HS, `squad` the squad they form. */
   'game.deployEntries.recombine': 'Recombine {a} + {b}',
@@ -287,6 +312,12 @@ export const game = {
   'game.deployEntries.recombineIntoPermits':
     'Recombine {a} + {b} into a {squad} ({leader} permits)',
   'game.deployEntries.permits': '{leader} permits',
+  /** Two unarmed HS or two Guards Recombine with no leader present (ASLRB A1.32 EXC). */
+  'game.deployEntries.recombineNoLeader': 'Recombine {a} + {b} (no leader needed)',
+  'game.deployEntries.recombineIntoNoLeader': 'Recombine {a} + {b} into a {squad} (no leader needed)',
+  'game.deployEntries.noLeaderNeeded': 'No leader needed',
+  'game.deployEntries.recombineNoLeaderHint':
+    'Their sole action this RPh; no leader is needed for two unarmed half-squads or two Guards (ASLRB A1.32 EXC). No casualty.',
   'game.deployEntries.recombineHint':
     'Their sole action this RPh; the {leader} may do nothing else this RPh but permit other Recombinations here (ASLRB A1.32). No casualty.',
 
@@ -876,6 +907,8 @@ export const game = {
   'game.logEntries.showInterdictionLos': 'Show the Interdiction LOS on the map',
 
   'game.fireSelection.leaderFinal': 'A leader marked Final Fire cannot use a SW (SK1 4.0)',
+  'game.fireSelection.destroyHintAsl':
+    'Wreck it so the enemy cannot use it: it counts as use of a SW, so a hero then forfeits his own FP this phase (ASLRB A9.73, A15.23; SK1 4.0)',
   'game.fireSelection.offboardNoFire':
     'Units offboard may not fire: they may do nothing but move, in the MPh, until they enter the map (SK4 3.3)',
   'game.fireSelection.notAdjacent':
@@ -1684,10 +1717,16 @@ export const game = {
   /** A Dash end hex's badge; `cost` is its MF, or their range ("3–4"); `roads` the number of road hexes leading to it. */
   'game.movementEntries.dashBadge': 'Dash {cost} MF',
   'game.movementEntries.dashBadgeRoads': 'Dash {cost} MF · {roads} roads',
+  /** As dashBadgeRoads when two ways cross the same road hex (one of them in Bypass, Q&A to A4.63). */
+  'game.movementEntries.dashBadgeWays': 'Dash {cost} MF · {roads} ways',
   'game.movementEntries.openGround':
     '{hex} is Open Ground: Dash benefits apply only against units that cannot see it (A4.63, A10.531)',
   /** A Dash route's badge; `hex` is the road hex crossed. */
   'game.movementEntries.via': 'via {hex} · {cost} MF',
+  /** A Dash in Bypass of the road hex's woods or building (Q&A to A4.63); `along` lists its hexsides, joined by ", ". */
+  /** A stack in Bypass of its Dash's road hex (ASLRB A4.63; Q&A to A4.63): `hex` is the end hex. */
+  'game.movementEntries.dashBypassLine': 'its next step can only be {hex}, the end hex of its Dash (ASLRB A4.63)',
+  'game.movementEntries.viaBypass': 'Bypass {hex} along {along} · {cost} MF',
   'game.movementEntries.stays': 'The {smc} stays and fights',
   'game.movementEntries.slips': 'The {smc} slips away (the ATTACKER picks the hex)',
   /** A leader who must fire with one of several SW; `sw` lists them, joined by " or ". */
@@ -3589,6 +3628,15 @@ export const game = {
     '{unit} (offboard) deploys under {leader}: NTC {dr} vs {morale} — passed: two {halves} (ASLRB A1.31)',
   'game.describe.deployOffboardFailed':
     '{unit} (offboard) deploys under {leader}: NTC {dr} vs {morale} — failed: {squad} and {leader} take no other action this RPh (ASLRB A1.31)',
+  /** An unarmed squad Deploys with no leader (ASLRB A1.31 EXC). */
+  'game.describe.deployNoLeaderPassed':
+    '{unit} deploys with no leader: NTC {dr} vs {morale} — passed: two {halves} (ASLRB A1.31 EXC)',
+  'game.describe.deployNoLeaderFailed':
+    '{unit} deploys with no leader: NTC {dr} vs {morale} — failed: {squad} takes no other action this RPh (ASLRB A1.31 EXC)',
+  'game.describe.deployOffboardNoLeaderPassed':
+    '{unit} (offboard) deploys with no leader: NTC {dr} vs {morale} — passed: two {halves} (ASLRB A1.31 EXC)',
+  'game.describe.deployOffboardNoLeaderFailed':
+    '{unit} (offboard) deploys with no leader: NTC {dr} vs {morale} — failed: {squad} takes no other action this RPh (ASLRB A1.31 EXC)',
   'game.describe.deployHalfSquads': 'half-squads',
   'game.describe.deployTheSquad': 'the squad',
 
@@ -3601,6 +3649,11 @@ export const game = {
   /** `units` names the units, joined by ", ". */
   'game.describe.moveDoubleTime': '{units}: Double Time (+1 MF): CX (ASLRB A4.5)',
   /** `units` names the units, joined by ", "; `count` is their number; `road` is the road hex crossed. */
+  /** A Dash in Bypass of the road hex's obstacle (Q&A to A4.63); `along` lists the hexes across its hexsides gone along. */
+  'game.describe.moveDashBypass': {
+    one: '{units} Dashes from {from} in Bypass of {road} (along its hexsides with {along}) to {to} (ASLRB A4.63, A4.3)',
+    other: '{units} Dash from {from} in Bypass of {road} (along its hexsides with {along}) to {to} (ASLRB A4.63, A4.3)',
+  },
   'game.describe.moveDash': {
     one: '{units} Dashes from {from} across {road} to {to} (ASLRB A4.63)',
     other: '{units} Dash from {from} across {road} to {to} (ASLRB A4.63)',
@@ -3623,6 +3676,10 @@ export const game = {
     'CC in the MPh in {hex}: {smc} is eliminated; {units} may move on with the MF left (ASLRB A4.152)',
   'game.describe.ovrCcEliminated':
     'CC in the MPh in {hex}: {smc} is eliminated; nobody moves on (ASLRB A4.152)',
+  /** `units` names the units that may move on, joined by ", ". */
+  'game.describe.ovrCcCapturedGoOn':
+    'CC in the MPh in {hex}: {smc} is captured; {units} may move on with the MF left (ASLRB A4.152)',
+  'game.describe.ovrCcCaptured': 'CC in the MPh in {hex}: {smc} is captured; nobody moves on (ASLRB A4.152)',
   'game.describe.ovrCcMelee':
     'CC in the MPh in {hex}: {smc} survives: Melee, CC again in the CCPh (ASLRB A4.152)',
   'game.describe.ovrCcSurvives': 'CC in the MPh in {hex}: {smc} survives (ASLRB A4.152)',
@@ -3631,6 +3688,11 @@ export const game = {
     'two {halves} recombine into {squad} under {leader}: no casualty (ASLRB A1.32)',
   'game.describe.recombinedHalfSquads':
     'two half-squads recombine into {squad} under {leader}: no casualty (ASLRB A1.32)',
+  /** Two unarmed HS or two Guards Recombine with no leader (ASLRB A1.32 EXC). */
+  'game.describe.recombinedNoLeader':
+    'two {halves} recombine into {squad} with no leader needed: no casualty (ASLRB A1.32 EXC)',
+  'game.describe.recombinedHalfSquadsNoLeader':
+    'two half-squads recombine into {squad} with no leader needed: no casualty (ASLRB A1.32 EXC)',
   'game.describe.usmcRecombined': '{squad}: two half-squads recombine under {leader} (SK4 8.4.1)',
   'game.describe.banzaiDeclaredVehicle':
     'Banzai! {leader} charges alone at {vehicle} in {hex} with its DC (SSR 2: in its hex after Defensive First Fire, a CC attack at CCV 5, -3)',

@@ -68,6 +68,16 @@ describe('A19.131: an Original 12 on the IFT with Inherent FP', () => {
     expect(t.state.pieces['b']!.defId).toBe('ge.447');
   });
 
+  it('an underscored 8-3-8 a SSR gives an ELR ≤ 4 suffers Unit Replacement normally: a 4-3-6, unbroken, not two HS (A19.132)', () => {
+    const scenario = { ...GE_RU, ssr: [...SSR, { module: 'elr-underscored', params: { side: 'ge', elr: 3 }, text: 'German MMC have an ELR of 3.' }] } as Partial<ScenarioDef>;
+    const u = game([{ id: 's', def: 'ge.838', side: 'ge', hex: 'uJ6' }, target], { dice: [6, 6], scenario });
+    const t = act(u.engine, u.state, fire(['s']));
+    // Lesser Class, no part higher: the 4-6-7 (Range 6) and 4-4-7 (Range 4) are out; the Class G 4-3-6 qualifies.
+    expect(t.state.pieces['s']!.defId).toBe('ge.436');
+    expect(t.state.pieces['s.e']).toBeUndefined();
+    expect(t.state.pieces['s']!.tags['broken']).toBeUndefined();
+  });
+
   it('an underscored squad is Replaced by its two unbroken HS (official Q&A); a MMC that cannot lose quality is broken', () => {
     const u = game([{ id: 's', def: 'ge.838', side: 'ge', hex: 'uJ6' }, target], { dice: [6, 6] });
     const t = act(u.engine, u.state, fire(['s']));

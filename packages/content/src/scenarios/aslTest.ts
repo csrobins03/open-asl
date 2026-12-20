@@ -131,7 +131,8 @@ export const ASL_TESTBED_FIRE_SCENARIO: ScenarioDef = {
 /**
  * The test bed for minefields (full ASL B28): the Germans add a PzKpfw IVF2 and a PSW 234/1; the Russians have more
  * minefield factors (18 recorded, 24 Known: room for a Known belt, B28.46) and Booby Trap capability Level A on board u
- * (B28.9), Russians set up in P10 or O10 begin broken (for rout through and round minefields); the Known minefield the Russians put in N9 has a Trail Break from its O9 hexside to its M10 one, as if cleared.
+ * (B28.9), Russians set up in P10 or O10 begin broken (for rout through and round minefields); the Known minefield the Russians put in N9 has a Trail Break from its O9 hexside to its M10 one, as if cleared. The German 8-3-8s are Sappers
+ * (B28.8, A1.5).
  */
 export const ASL_TESTBED_MINES_SCENARIO: ScenarioDef = {
   ...ASL_TESTBED_SCENARIO,
@@ -139,7 +140,7 @@ export const ASL_TESTBED_MINES_SCENARIO: ScenarioDef = {
   number: 'T3',
   title: 'T3 Full ASL Test Bed: Minefields',
   forces: ASL_TESTBED_SCENARIO.forces.map((f) => (f.side === 'ge' ? { ...f, units: [...f.units, { def: 'ge.pzivf2', count: 1 }, { def: 'ge.psw2341', count: 1 }] } : f)),
-  notes: [...ASL_TESTBED_SCENARIO.notes!, 'Minefields: the Germans add two AFV; the Russians have more mines, Booby Traps on board u and a Trail Break through N9.'],
+  notes: [...ASL_TESTBED_SCENARIO.notes!, 'Minefields: the Germans add two AFV; the Russians have more mines, Booby Traps on board u and a Trail Break through N9; the German 8-3-8s are Sappers.'],
   ssr: [
     ...ASL_TESTBED_SCENARIO.ssr.map((r) =>
       r.module === 'fortifications'
@@ -164,6 +165,11 @@ export const ASL_TESTBED_MINES_SCENARIO: ScenarioDef = {
       module: 'set-up-broken',
       params: { side: 'ru', hexes: ['uP10', 'uO10'] },
       text: 'Russian units set up in P10 or O10 begin play broken, under DM.',
+    },
+    {
+      module: 'special-status',
+      params: { side: 'ge', defs: ['ge.838'], status: ['sapper'] },
+      text: 'German 8-3-8 squads (and their 3-3-8 HS) are Sappers (B28.8): -2 to a mine, Set DC or Wire Clearance DR for each such squad, -1 for each such HS.',
     },
   ],
 };
@@ -485,7 +491,8 @@ export const ASL_TESTBED_PRISONERS_SCENARIO: ScenarioDef = {
 /**
  * The test bed for Heat of Battle (full ASL A15, A17): T1's board and forces with T11's touching setup areas, so fire,
  * charges and CC come in the first Player Turns. The Russians (Heat of Battle DRM +2) add a 4-2-6 Conscript and a 9-1;
- * the Germans an 8-1, a hero (1-4-9), an SS 6-5-8 (berserk instead of surrendering to Russians, A15.5) and a 4-3-6. The
+ * the Germans an 8-1, a hero (1-4-9), an SS 6-5-8 (berserk instead of surrendering to Russians, A15.5) and a 4-3-6 with
+ * two PSK (a hero may fire one alone, A15.23). The
  * Russian 4-5-8s are Fanatic (a Surrender result is Berserk for them, A15.1). Units set up in given hexes begin berserk,
  * heroic or wounded, so a charge (A15.43), the heroic leader's DRM (A15.24) and carrying a wounded man (A17.2) can be
  * played from the first Player Turn; P2 and P3 are a Fortified Building for a berserk charge to stop beside (B23.922).
@@ -498,14 +505,14 @@ export const ASL_TESTBED_HOB_SCENARIO: ScenarioDef = {
   title: 'T13 Full ASL Test Bed: Heat of Battle',
   notes: [
     'Development test bed for the Full ASL rules: not a historical scenario, and not balanced.',
-    'Heat of Battle: the DR after an Original 2 on a MC or a leader\'s Rally DR (A15.1), heroes and heroic leaders (A15.2-A15.24), Battle Hardening (A15.3), berserk units and their charge (A15.4-A15.46), Heat of Battle Surrender (A15.5), wounds and carrying a wounded man (A17).',
+    'Heat of Battle: the DR after an Original 2 on a MC or a leader\'s Rally DR (A15.1), heroes and heroic leaders (A15.2-A15.24; two German PSK for a hero firing one alone, A15.23), Battle Hardening (A15.3), berserk units and their charge (A15.4-A15.46), Heat of Battle Surrender (A15.5), wounds and carrying a wounded man (A17).',
   ],
   forces: ASL_TESTBED_SCENARIO.forces.map((f) =>
     f.side === 'ru'
       ? { ...f, units: [...f.units, { def: 'ru.426', count: 1 }, { def: 'ru.L91', count: 1 }], setup: { kind: 'area', description: 'set up on/between hexrows C and P', hexes: hexesWhere('u', { rows: ['C', 'P'] }) } }
       : {
           ...f,
-          units: [...f.units, { def: 'ge.L81', count: 1 }, { def: 'ge.hero', count: 1 }, { def: 'ge.658.s', count: 1 }, { def: 'ge.436', count: 1 }],
+          units: [...f.units, { def: 'ge.L81', count: 1 }, { def: 'ge.hero', count: 1 }, { def: 'ge.658.s', count: 1 }, { def: 'ge.436', count: 1, withSw: ['ge.PSK', 'ge.PSK'] }],
           setup: { kind: 'area', description: 'set up on/between hexrows Q and GG', hexes: hexesWhere('u', { rows: ['Q', 'GG'] }) },
         },
   ),

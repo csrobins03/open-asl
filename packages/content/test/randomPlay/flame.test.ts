@@ -13,7 +13,7 @@ import { withoutSnipers } from '../snipers';
  * attacks come up.
  *
  * Counts MOL Checks by unit type and result, coloured 1s and 6s, Flames from a MOL, MOL and FT To Kill results, FT
- * Collateral Attacks, FT Long Range attacks voided by an obstructed LOS. After every action: every unit that made a MOL
+ * Collateral Attacks. After every action: no FT attack is voided by a LOS Hindrance; every unit that made a MOL
  * Check for an attack has used its SW (`firedSw`), no unit holds `molUsed` as a new phase begins; at every turn boundary
  * the usual checks (no `molDff`, `molUsed` or `ftDcUsed` left: each is `playerTurn`).
  */
@@ -92,7 +92,8 @@ describe('Flamethrowers and Molotov Cocktails in random play (ASLRB A22)', () =>
               if (e.type === 'asl.mol.tkNegated') bump('molTkNegated');
               if (e.type === 'sk3.toKill' && (p['ammo'] === 'MOL' || p['ammo'] === 'FT')) bump(`tk:${p['ammo']}:${p['result']}${p['result'] === 'kill' && (p['dr'] as number[])[0]! + (p['dr'] as number[])[1]! === p['finalTk'] ? ':equal' : ''}`);
               if (e.type === 'sk3.collateral') bump('collateral');
-              if (e.type === 'sk1.fire.noLos' && p['obstructed']) bump('ftObstructed');
+              // A LOS Hindrance never voids a FT's Long Range attack (ASLRB A22.1, A6.7): only a blocked LOS does.
+              if (e.type === 'sk1.fire.noLos') expect(p['obstructed'], `${where}: a FT attack voided by a Hindrance`).toBeUndefined();
               if (e.type === 'asl.ft.unseen') bump(`ftUnseen:${p['kind']}`);
               if (e.type === 'fire.kindle.attempt' || e.type === 'asl.fire.kindle') bump('kindle');
               // No unit keeps its MOL use past its phase (A22.611: "that phase").
@@ -117,7 +118,6 @@ describe('Flamethrowers and Molotov Cocktails in random play (ASLRB A22)', () =>
       expect(sum(/^coloured:/), JSON.stringify(counts)).toBeGreaterThan(0);
       expect(sum(/^tk:MOL:/), JSON.stringify(counts)).toBeGreaterThan(0);
       expect(sum(/^tk:FT:/), JSON.stringify(counts)).toBeGreaterThan(0);
-      expect(counts['ftObstructed'] ?? 0, JSON.stringify(counts)).toBeGreaterThan(0);
       expect(sum(/^ftUnseen:/), JSON.stringify(counts)).toBeGreaterThan(0);
     },
     slow(300_000),

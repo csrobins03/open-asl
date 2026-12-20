@@ -20,6 +20,8 @@ const COUNTERS: Record<string, CounterDef> = {
   'ge.838.ae': sq('ge.838.ae', 8, 3, 8, { assaultFire: true, smoke: 5 }),
   'ge.537': sq('ge.537', 5, 3, 7, { quality: '2', battleHardening: 'fanatic' }),
   'ge.237h.s': { ...sq('ge.237h.s', 2, 3, 7), kind: 'hs' } as CounterDef,
+  'ge.838': sq('ge.838', 8, 3, 8, { reducesTo: 'ge.338h' }),
+  'ge.338h': { ...sq('ge.338h', 3, 3, 8), kind: 'hs' } as CounterDef,
 };
 const check = (engine: Engine, s: GameState, a: Record<string, unknown>) => {
   const d = engine.currentDecision(s)!;
@@ -104,6 +106,21 @@ describe('the hover card', () => {
     } as Partial<ScenarioDef>);
     expect(lw['s']).toEqual(['Late War SS: not underscored, Replaced on an ELR failure (ASLRB A25.111)']);
     expect(lw['g']).toEqual(['12th SS Panzer Division: Depletion Numbers +1 (ASLRB A25.11, A25.2)']);
+  });
+
+  it('a special status by SSR (A1.5) and a SSR ELR for an underscored unit (A19.132) are named', () => {
+    const got = lines([{ id: 'e', def: 'ge.838', side: 'ge', hex: 'uB2' }, { id: 'h', def: 'ge.338h', side: 'ge', hex: 'uB3' }, { id: 'p', def: 'ge.467', side: 'ge', hex: 'uB4' }], {
+      ...sides('am'),
+      ssr: [
+        { module: 'special-status', params: { side: 'ge', defs: ['ge.838'], status: ['sapper'] } },
+        { module: 'elr-underscored', params: { side: 'ge', elr: 3 } },
+      ],
+    } as Partial<ScenarioDef>);
+    const sapper = 'By SSR: Sapper: -2 to a mine, Set DC or Wire Clearance DR, -1 as a HS (ASLRB B28.8, B24.7)';
+    const elr = 'Underscored, but its ELR is by SSR: Replaced normally, not by two HS (ASLRB A19.132)';
+    expect(got['e']).toEqual([sapper, elr]);
+    expect(got['h']).toEqual([sapper, elr]);
+    expect(got['p']).toEqual([]);
   });
 
   it('none in the Starter Kit ruleset', () => {

@@ -76,12 +76,18 @@ describe('redacted views on random play', () => {
             for (const e of stream) if (e.type === 'asl.breach.he' && (e.payload as { breached: boolean }).breached) expect(fortifiedKnownTo(env, (e.payload as { loc: string }).loc, viewer)).toBe(true);
           }
           // Fortification counters (full ASL A12.33, B28.1): a viewer sees exactly what `shownCounter` allows, nothing of a hidden one's hex, factors or arc.
+          // An entrenchment counter is part of its stack (A2.9), beneath a unit outside it (B27.1): beneath the top counter
+          // of a stack the viewer may not inspect, it is not shown either (A12.16).
           const forts = (snapshot.ext['asl.fortifications'] as { counters: FortRecord[] } | undefined)?.counters;
-          const realForts = fortCounters(engine.env(t.state));
+          const tEnv = engine.env(t.state);
+          const realForts = fortCounters(tEnv);
           if (forts && realForts.length) {
             const allowed = realForts.map((c) => shownCounter(c, viewer)).filter((c): c is FortRecord => !!c);
-            expect(forts, `${viewer} sees other fortification counters than allowed`).toEqual(allowed);
-            for (const e of stream) if (e.type === 'asl.fort.placed') expect((e.payload as { counters: FortRecord[] }).counters.every((c) => allowed.some((a) => a.id === c.id))).toBe(true);
+            const uninspected = (c: FortRecord) => tEnv.query('fort.uninspected', { counter: c, viewer }, false);
+            const shown = allowed.filter((c) => !uninspected(c));
+            if (shown.length < allowed.length) secretsSeen++;
+            expect(forts, `${viewer} sees other fortification counters than allowed`).toEqual(shown);
+            for (const e of stream) if (e.type === 'asl.fort.placed') expect((e.payload as { counters: FortRecord[] }).counters.every((c) => shown.some((a) => a.id === c.id))).toBe(true);
             if (realForts.some((c) => c.side !== viewer)) {
               // A Known and a Dummy minefield are alike to the enemy, with no strength; the Dummy Secret dr is its owner's.
               // Only the other side's counters: the viewer's own Dummy is his to see (a foxhole he dug makes him an owner too).

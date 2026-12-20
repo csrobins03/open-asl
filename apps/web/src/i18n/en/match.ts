@@ -149,7 +149,7 @@ export const match = {
     'This was a private game. Public games get a shareable report with casualties, dice luck and highlights.',
   /** On the victory screen: `reason` is the server's refusal, without its final full stop. */
   'match.matchRoute.notRecorded': 'The result was not recorded: {reason}.',
-  /** After `notRecorded`: `support` is where players reach the site's team (a Discord server). */
+  /** After `notRecorded`: `support` is the link to where players reach the site's team (its chat server). */
   'match.matchRoute.tellUs': 'Tell us on {support} and we can restore it.',
   'match.matchRoute.siteCanRestore': 'The people who run this site can restore it.',
   'match.matchRoute.olderRules': 'Recorded under older rules',

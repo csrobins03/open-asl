@@ -110,7 +110,7 @@ type Dispenser = NonNullable<VehicleDef['smoke']>[number];
  * superscripted date, as Special Ammo does: "sD5^4+^" is sD5 from 1944 (SK4 Japanese Vehicle Notes: "sD becomes
  * available in 1944—as signified by the superscript '4+'"), "sN7^4^/8^5^" sN7 from 1944 and sN8 from 1945.
  */
-export function parseVehicleInfo(info: string): { cs?: number; smoke: Dispenser[]; specialAmmo: SpecialAmmoDef[] } {
+export function parseVehicleInfo(info: string): { cs?: number; smoke: Dispenser[]; specialAmmo: SpecialAmmoDef[]; noIntensive: boolean } {
   const smoke: Dispenser[] = [];
   let cs: number | undefined;
   const rest: string[] = [];
@@ -142,7 +142,10 @@ export function parseVehicleInfo(info: string): { cs?: number; smoke: Dispenser[
     }
     rest.push(tok);
   }
-  return { ...(cs !== undefined ? { cs } : {}), smoke, specialAmmo: parseGunInfo(rest.join(',')).specialAmmo };
+  // "No IF" on the counter back: the MA may not use Intensive Fire (ASLRB C5.6; SK4 3.2.4). A qualified note ("No IF 45L",
+  // "No IF^75^") limits only a secondary armament or a period, and is not read.
+  const { specialAmmo, noIntensive } = parseGunInfo(rest.join(','));
+  return { ...(cs !== undefined ? { cs } : {}), smoke, specialAmmo, noIntensive };
 }
 
 export type ParsedVehicle = Omit<VehicleDef, 'id' | 'nationality' | 'name' | 'crewMorale' | 'cvp' | 'ceDrm'>;
@@ -232,6 +235,7 @@ export function parseVehicleSvg(front: string, info: string): ParsedVehicle | nu
             ...(ife ? { ife: Number(ife) } : {}),
             ammo: { he: !/<!-- underline -->/.test(maBlock), ap: !/<!-- overline -->/.test(maBlock) },
             ...(notes.specialAmmo.length ? { specialAmmo: notes.specialAmmo } : {}),
+            ...(notes.noIntensive ? { noIntensive: true } : {}),
           },
         }
       : {}),

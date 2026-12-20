@@ -67,6 +67,16 @@ describe('T12 Prisoners fixtures', () => {
     expect(u).toMatchObject({ loc: { kind: 'hex', hex: 'uQ6' }, tags: { wasDef: 'ge.447', abandonedBy: 'ru' } });
   }, 60_000);
 
+  it('pw-unarmed-deploy: the German RPh; the free Unarmed squad in Q6 is offered a Deploy with no leader, the NTC plain against Morale 6 (A1.31 EXC)', () => {
+    const b = build('pw-unarmed-deploy');
+    expect([b.s.phase, b.s.attacker]).toEqual(['RPh', 'ge']);
+    const u = Object.values(b.s.pieces).find((p) => p.defId === 'x.unarmed' && p.side === 'ge')!;
+    expect(u.loc).toMatchObject({ kind: 'hex', hex: 'uQ6' });
+    const offer = b.engine.legalActions(b.s, 'ge').filter((a) => a.type === 'rally.deploy' && a['unit'] === u.id);
+    expect(offer).toEqual([expect.objectContaining({ unit: u.id, second: [] })]);
+    expect(offer[0]!['leader']).toBeUndefined();
+  }, 60_000);
+
   it('pw-guard: the Russian RPh; transfer, abandon, split and Deploy offered', () => {
     const b = build('pw-guard');
     expect(b.s.phase).toBe('RPh');

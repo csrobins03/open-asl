@@ -14,6 +14,7 @@ describe('curated leader names', () => {
           ['am.L80', 'American 8-0 leader (Franklund)'],
           ['am.L81', 'American 8-1 leader (Sgt Ulen)'],
           ['am.L91', 'American 9-1 leader (Stewart)'],
+          ['am.L92', 'American 9-2 leader (Hagan)'],
           ['br.L80', `${scenario.nationalityNames?.br ?? 'British'} 8-0 leader (Ambrose)`],
           ['ge.L70', 'German 7-0 leader (Wily)'],
           ['ge.L91', 'German 9-1 leader (Marell)'],
@@ -34,6 +35,7 @@ describe('curated leader names', () => {
     { defId: 'am.L80', name: 'Franklund', changedDef: 'am.L81', changedRating: '8-1' },
     { defId: 'am.L81', name: 'Sgt Ulen', changedDef: 'am.L91', changedRating: '9-1' },
     { defId: 'am.L91', name: 'Stewart', changedDef: 'am.L81', changedRating: '8-1' },
+    { defId: 'am.L92', name: 'Hagan', changedDef: 'am.L91', changedRating: '9-1' },
   ])('keeps $name on its original leader through rating changes, breaking and elimination', ({ defId, name, changedDef, changedRating }) => {
     const scenario: ScenarioDef = { ...DEMO_SCENARIO, forces: [
       { side: 'am', units: [{ def: defId, count: 2 }], setup: { kind: 'enter', turn: 2, edge: 'S' } },

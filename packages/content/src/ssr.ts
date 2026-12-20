@@ -139,6 +139,10 @@ import {
   aslPrisonersModule,
   LAX_MODULE,
   STEALTHY_MODULE,
+  SPECIAL_STATUS_MODULE,
+  aslSpecialStatusModule,
+  ELR_UNDERSCORED_MODULE,
+  aslDisruptionModule,
   NO_CONCEALMENT_MODULE,
   aslNoConcealmentModule,
   aslAmmoShortageModule,
@@ -899,6 +903,13 @@ export const SSR_MODULES: Record<string, RuleModule> = {
   [NO_CONCEALMENT_MODULE]: aslNoConcealmentModule,
   /** Full ASL: units of a side (by counter type) are Lax (ASLRB A11.18); params `StealthParams`. */
   [LAX_MODULE]: aslStealthModule,
+  /**
+   * Full ASL: named counters of a side have special status (ASLRB A1.5, H1.22-H1.24): Assault Fire, Spraying Fire,
+   * underscored Morale, Stealth, Sappers (B28.8), Commandos, Assault Engineers; params `SpecialStatusParams`.
+   */
+  [SPECIAL_STATUS_MODULE]: aslSpecialStatusModule,
+  /** Full ASL: a SSR's ELR ≤ 4 for a side's underscored units, who then suffer Unit Replacement normally (ASLRB A19.132); params `ElrUnderscoredParams`. */
+  [ELR_UNDERSCORED_MODULE]: aslDisruptionModule,
   /** Full ASL: the German OB is "Late War SS" (ASLRB A25.111): the scenario's SS counters take its progression (`lateWarSsCounters`); params `NationalitySsrParams`. */
   [LATE_WAR_SS_MODULE]: aslNationalityModule,
   /** Full ASL: Russian Early War Doctrine (ASLRB A25.212): -1 CC vs 4-2-6/2-2-6, AFV move before Infantry; params `NationalitySsrParams`. */

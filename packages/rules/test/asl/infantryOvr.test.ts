@@ -172,6 +172,37 @@ describe('A4.152 CC in the MPh', () => {
     expect(next.pieces['g']!.loc).toMatchObject({ hex: 'uQ4' });
   });
 
+  it('a capture attempt in the MPh CC takes the leader prisoner: the 4-6-7 is his Guard and moves on with him, the MF left in hand (A4.152 "eliminated or captured", A20.22, A20.53)', () => {
+    // NTC 1+1; CC: the squad's capture attempt 1+2 +1 = 4 < 9; the leader 6+6.
+    const { engine, state } = game([ge('g', 'uQ6'), ru('l', 'uQ5'), ru('far', 'uA1', 'ru.447')], { dice: [1, 1, 1, 2, 6, 6] });
+    let s = act(engine, start(engine, state, ['g']), { type: 'move.step', to: 'uQ5' }).state;
+    s = act(engine, s, { type: 'ovr.stay' }).state;
+    // The CC panel offers the attack as a capture attempt too (the existing CC capture variant).
+    expect(engine.legalActions(s, 'ge')).toContainEqual(expect.objectContaining({ type: 'cc.declare', attacks: [{ attackers: ['g'], targets: ['l'], capture: true }] }));
+    let r = act(engine, s, { type: 'cc.declare', attacks: [{ attackers: ['g'], targets: ['l'], capture: true }] });
+    const events: Ev = [...r.events];
+    r = act(engine, r.state, { type: 'cc.declare', attacks: [{ attackers: ['l'], targets: ['g'] }] });
+    events.push(...r.events);
+    s = r.state;
+    expect(s.pieces['l']!.loc).toEqual({ kind: 'guarded', by: 'g' });
+    expect(ev(events, 'asl.ovr.cc')).toMatchObject({ outcome: 'captured', goOn: ['g'] });
+    expect(moveState(engine.env(s))).toMatchObject({ units: ['g'], spent: { g: 2 } });
+    expect(engine.currentDecision(s)).toMatchObject({ kind: 'phase', owner: 'ge' });
+    s = act(engine, s, { type: 'move.step', to: 'uQ4' }).state;
+    expect(s.pieces['g']!.loc).toMatchObject({ hex: 'uQ4' });
+    expect(s.pieces['l']!.loc).toEqual({ kind: 'guarded', by: 'g' });
+    // Into the next Player Turn: no OVR record left, the Guard and prisoner as they were, the squad free to act.
+    for (let i = 0; i < 60 && s.attacker === 'ge'; i++) {
+      const d = engine.currentDecision(s)!;
+      const legal = engine.legalActions(s, d.owner);
+      s = act(engine, s, legal.find((x) => x.type === 'endPhase') ?? legal.find((x) => x.type === 'move.end') ?? legal.find((x) => x.type === 'defPass') ?? legal[0]!).state;
+    }
+    expect(s.attacker).toBe('ru');
+    expect(s.ext['asl.ovr.attacked']).toBeUndefined();
+    expect(s.pieces['l']!.loc).toEqual({ kind: 'guarded', by: 'g' });
+    expect(Object.values(s.pieces).some((p) => p.tags['ovrFailed'] !== undefined)).toBe(false);
+  });
+
   it('the leader survives: Melee, the squad\'s MPh over; CC again in the CCPh, and by the next Player Turn the markers are gone (A4.152, A11.12)', () => {
     // MPh CC: 6+6 each. CCPh CC: the squad 1+2 (eliminates), the leader 6+6.
     const { engine, state } = game([ge('g', 'uQ6'), ru('l', 'uQ5'), ru('far', 'uA1', 'ru.447')], { dice: [1, 1, 6, 6, 6, 6, 1, 2, 6, 6] });

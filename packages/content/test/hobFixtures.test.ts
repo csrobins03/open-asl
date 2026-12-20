@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, GameState, LoggedEvent } from '@asl/engine';
-import { encirclementState, fortifiedState, isEncircled, knownEnemiesFrom, statics } from '@asl/rules';
+import { controlState, encirclementState, fortifiedState, groundControlOf, isEncircled, knownEnemiesFrom, ordnanceWeaponIllegal, shotContext, statics } from '@asl/rules';
 import { ASL_SCENARIOS, FixtureBuilder, fixtureActions, fixturesFor, newGame, scenarioById } from '../src';
 import { turnBoundaryCheck } from './randomPlayChecks';
+import { slow } from '../../../testing/slow';
 
 /*
  * The Heat of Battle test bed (T13) and its fixtures (ASLRB A15.1, A15.21, A15.23, A15.24, A15.3, A15.4, A15.43, A15.432,
@@ -38,6 +39,10 @@ const hexOf = (s: GameState, id: string) => (s.pieces[id]!.loc as { hex: string 
 const decide = (b: Built, a: Record<string, unknown>) => {
   const d = b.engine.currentDecision(b.s)!;
   return b.engine.submit(b.s, { ...a, side: d.owner, decisionId: d.id } as Action);
+};
+const fireOkAct = (b: Built, a: Record<string, unknown>) => {
+  const d = b.engine.currentDecision(b.s)!;
+  return b.engine.validate(b.s, { ...a, side: d.owner, decisionId: d.id } as Action);
 };
 const fireOk = (b: Built, decl: Record<string, unknown>) =>
   b.engine.validate(b.s, {
@@ -78,12 +83,14 @@ describe('T13 Heat of Battle test bed', () => {
       'hob-berserk-fortified',
       'encircled-berserk',
       'hob-hero',
+      'hob-hero-psk',
       'hob-heroic',
       'hob-carry',
       'hob-surrender',
       'sniper-check-pin',
       'sniper-check-kill',
       'sniper-pinned',
+      'hob-ground-control',
     ]);
   });
 });
@@ -284,6 +291,29 @@ describe('T13 Heat of Battle fixtures', () => {
     ).not.toBeNull();
   }, 60_000);
 
+  it('hob-hero-psk: the hero alone in Q3 fires his PSK at P3 at +1 (alone) -1 (hero); the 8-0 alone in R4 may not fire his (A15.23; SW Chart notes C, D)', () => {
+    const b = build('hob-hero-psk');
+    expect([b.s.turn, b.s.attacker, b.s.phase]).toEqual([1, 'ge', 'PFPh']);
+    const hero = unit(b.s, 'ge', 'ge.hero');
+    const l80 = unit(b.s, 'ge', 'ge.L80');
+    const [psk1, psk2] = [unit(b.s, 'ge', 'ge.PSK', 1), unit(b.s, 'ge', 'ge.PSK', 2)];
+    expect([hexOf(b.s, hero), hexOf(b.s, l80), hexOf(b.s, unit(b.s, 'ru', 'ru.447', 3))]).toEqual(['uQ3', 'uR4', 'uP3']);
+    expect([b.s.pieces[psk1]!.loc, b.s.pieces[psk2]!.loc]).toEqual([{ kind: 'held', by: hero }, { kind: 'held', by: l80 }]);
+    // No other SMC with either of them.
+    for (const [who, hex] of [[hero, 'uQ3'], [l80, 'uR4']] as const)
+      expect(Object.values(b.s.pieces).filter((p) => p.side === 'ge' && p.loc.kind === 'hex' && p.loc.hex === hex).map((p) => p.id)).toEqual([who]);
+    const env = b.engine.env(b.s);
+    expect(statics(env).map.distance('uR4', 'uP3')).toBeLessThanOrEqual(4);
+    const shot = (weapon: string) => ({ type: 'fire.ordnance', shot: { weapon, target: 'uP3', targetType: 'ITT' } });
+    expect(fireOkAct(b, shot(psk1))).toBeNull();
+    const th = env.explain('ordnance.thDrm', shotContext(env, { weapon: psk1, target: 'uP3', targetType: 'ITT' }, 'prep', 'ge'), 0).trace.filter((t) => !t.suppressedBy).map((t) => [t.id, t.label]);
+    expect(th).toEqual(expect.arrayContaining([['asl.hero.twoManTh', '+1 hero firing a PSK alone'], ['asl.hero.swThDrm', '-1 hero using a non-MG SW']]));
+    // The lone leader: refused at any target, so the wheel's "Fire PSK" is greyed with it.
+    expect(fireOkAct(b, shot(psk2))).toBe('A single SMC may not fire a PSK');
+    expect(ordnanceWeaponIllegal(env, psk2, 'prep', 'ge')).toBe('A single SMC may not fire a PSK');
+    expect(ordnanceWeaponIllegal(env, psk1, 'prep', 'ge')).toBeNull();
+  }, slow(60_000));
+
   it('hob-heroic: the heroic 9-2 with a 4-6-7 in R7: he directs, or fires with his heroic DRM, not both (A15.21)', () => {
     const b = build('hob-heroic');
     expect([b.s.turn, b.s.attacker, b.s.phase]).toEqual([1, 'ge', 'PFPh']);
@@ -338,4 +368,19 @@ describe('T13 Heat of Battle fixtures', () => {
     expect([s.attacker, s.phase]).toEqual(['ru', 'PFPh']);
     expect(s.pieces[l81]!.tags['wounds']).toBe(1);
   }, 60_000);
+});
+
+describe('T13 ground Location Control fixture', () => {
+  it('hob-ground-control: the 4-6-7 advanced into the P3 ground level beneath the Russian 4-4-7 upstairs: the ground Location is German, the hex Russian (A26.11)', () => {
+    const b = build('hob-ground-control');
+    expect([b.s.turn, b.s.attacker, b.s.phase]).toEqual([1, 'ge', 'APh']);
+    const ru = unit(b.s, 'ru', 'ru.447', 3);
+    const ge = unit(b.s, 'ge', 'ge.467', 1);
+    expect(b.s.pieces[ru]!.loc).toEqual({ kind: 'hex', hex: 'uP3', level: 1 });
+    expect(b.s.pieces[ge]!.loc).toEqual({ kind: 'hex', hex: 'uP3' });
+    const ctl = controlState(b.engine.env(b.s));
+    expect(ctl.hexes['uP3']).toBe('ru');
+    expect(groundControlOf(ctl, 'uP3')).toBe('ge');
+    expect(ctl.locations?.['uP3:1']).toBe('ru');
+  }, slow(60_000));
 });

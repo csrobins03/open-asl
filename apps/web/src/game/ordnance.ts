@@ -54,6 +54,7 @@ import {
 } from '@asl/rules';
 import { t, type MessageKey } from '../i18n';
 import { latwToHit } from './counterNotes';
+import { mayDirect } from './heatOfBattle';
 import { targetDrmRange, targetOwnDrms } from './targetDrm';
 
 /** What an original To Hit DR can cost a LATW: a BAZ/PSK is removed on its X# (SK4 4.4.1), a PIAT malfunctions on its B10 (4.4.5), a PF fires once (4.4.2). */
@@ -157,13 +158,15 @@ export interface ShotOption {
 /**
  * The shots again, each directed by every leader in the weapon's hex: ordnance SW only (a Light Mortar, SK4 4.5 "with normal
  * leadership To Hit modification"; a LATW, SK4 4.4; ASLRB A7.531), or a Gun a special rule lets a leader direct. A leader who
- * may not direct now is listed greyed with the reason; a Gun's leaders and IFE (never leader-modified) add nothing.
+ * may not direct now is listed greyed with the reason; a Gun's leaders, a hero (no leader, A15.2) and IFE (never
+ * leader-modified) add nothing.
  */
 export function directedShotOptions(env: QueryEnv, gunId: PieceId, options: ShotOption[]): ShotOption[] {
   const g = env.state.pieces[gunId];
   const at = gunHexOf(env, gunId);
   if (!g || !at) return options;
-  const leaders = personnelAt(env, at, g.side).filter((p) => defOf(env, p).kind === 'leader');
+  // A hero counter is no leader and directs nothing (ASLRB A15.2; Q&A to A7.531 & A15.24): no entry of his.
+  const leaders = personnelAt(env, at, g.side).filter((p) => defOf(env, p).kind === 'leader' && mayDirect(env, p));
   const out: ShotOption[] = [];
   for (const o of options) {
     out.push(o);
@@ -182,6 +185,12 @@ export function directedShotOptions(env: QueryEnv, gunId: PieceId, options: Shot
     }
   }
   return out;
+}
+
+/** The hint of a weapon's "Fire …" menu: a SW fired as ordnance (a LATW, a Light Mortar, a MG at a vehicle) by its name, else a Gun. */
+export function fireMenuHint(env: QueryEnv, weapon: PieceId): string {
+  const w = env.state.pieces[weapon];
+  return w && defOf(env, w).kind === 'sw' ? t('screen.gunFire.fireHintSw', { sw: pieceLabel(env, w).replace(/^\S+ /, '') }) : t('screen.gunFire.fireHint');
 }
 
 const TYPE_NAME = { ITT: 'game.ordnance.infantry', ATT: 'game.ordnance.area', IFE: 'game.ordnance.ife', VTT: 'game.ordnance.vehicle' } as const satisfies Record<TargetType, MessageKey>;
@@ -432,7 +441,8 @@ export function gunShotDirectors(env: QueryEnv, hex: HexId, shot: { gun: PieceId
   const helper = shot.helpers?.length ? shot.helpers[0] : undefined;
   const noDirector = (l: PieceId) =>
     helper !== undefined || shot.asHero ? smcGunShotIllegal(env, { weapon: shot.gun, targetType: shot.targetType, director: l, ...(helper !== undefined ? { helper } : {}), ...(shot.asHero ? { asHero: true as const } : {}) }, mode, side) : null;
+  // A hero counter is no leader (ASLRB A15.2): not listed.
   return personnelAt(env, hex, side)
-    .filter((p) => defOf(env, p).kind === 'leader')
+    .filter((p) => defOf(env, p).kind === 'leader' && mayDirect(env, p))
     .map((l) => ({ id: l.id, label: pieceLabel(env, l).replace(/^\S+ /, ''), why: noDirector(l.id) ?? ordnanceDirectorIllegal(env, shot.gun, l.id, side, shot.targetType) }));
 }

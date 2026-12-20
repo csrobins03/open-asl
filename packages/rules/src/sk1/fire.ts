@@ -262,25 +262,6 @@ const NO_LOS_DATA: LosTrace = { clear: true, hindrance: 0, parts: [] };
 export const firerLos = (env: QueryEnv, from: LocId, decl: Pick<FireDeclaration, 'target' | 'at' | 'snap'>): LosTrace =>
   env.query('fire.los', { from, decl }, env.query('los.trace', { from, to: decl.target }, NO_LOS_DATA));
 
-/** Why a FT attack at Long Range is no attack after all (ASLRB A22.32), as the log and the toast give it. */
-export const FT_LONG_OBSTRUCTED = 'an obstructed LOS: a FT cannot attack at Long Range through it (ASLRB A22.32)';
-
-/**
- * Whether a LOS traced from `from` for a FT attack at Long Range is obstructed: "a FT ... cannot attack at Long Range if the
- * LOS is obstructed" (ASLRB A22.32; SK4 4.2 is silent). Not a blocked LOS (that forbids any attack, A6.1), but one that is
- * not clear: a LOS Hindrance in a hex between the firer's and the target's (A6.7: terrain, Smoke, a vehicle or wreck). A LOS
- * that grazes an obstacle depiction is clear (A6.1: an obstacle obstructs only "visible on both sides of the thread"), and
- * the Hindrances of the firer's and the target's own hexes lie on no line of fire between them. The trace is the one the
- * attack is resolved with, which leaves out a hidden or concealed AFV's Hindrance (ASLRB D9.4), so a secret never voids
- * it. Like any LOS it is checked only once the attack is declared (A6.11; SK1 3.2), and the FT has then fired for all
- * purposes: its DR is still made for its X#.
- */
-export function ftLongRangeObstructed(env: QueryEnv, from: LocId, decl: Pick<FireDeclaration, 'target' | 'at' | 'snap'>, los: LosTrace = firerLos(env, from, decl)): boolean {
-  if (!los.clear) return false;
-  const ends = new Set([hexOfLoc(from), hexOfLoc(decl.target)]);
-  return los.parts.some((p) => p.drm > 0 && !ends.has(p.hex));
-}
-
 /** The directing leaders of a declaration (accepts the old single-director form). */
 export const directorsOf = (decl: Pick<FireDeclaration, 'directors' | 'director'>): PieceId[] =>
   decl.directors ?? (decl.director ? [decl.director] : []);
@@ -1179,7 +1160,11 @@ export const fireModule: RuleModule = {
       /** When nothing in the attack had LOS, the DR still made for breakdown and ROF (ASLRB A6.11). */
       dr?: [number, number];
       cowered?: boolean;
-      /** The LOS exists but is obstructed, so a FT made no Long Range attack along it (ASLRB A22.32). */
+      /**
+       * Set only in games recorded under earlier rules, which voided a FT's Long Range attack through a LOS Hindrance.
+       * A FT now attacks at Long Range through a Hindrance with its DRM (ASLRB A22.1, A6.7; SK1/SK4 4.2): A22.32's
+       * "obstructed" LOS is a blocked one, an obstacle, never a Hindrance (A6.2, A6.7).
+       */
       obstructed?: true;
     }>({ type: 'sk1.fire.noLos', apply() {} });
     /**
@@ -1993,10 +1978,6 @@ function resolveFire(
     for (const from of new Set(attack.parts.map((p) => partLoc(ctx, p)))) {
       const los = firerLos(ctx, from, declAt(decl, attack));
       if (!los.clear) blocked.set(from, los.blockedBy ?? 'blocked');
-      // A FT at Long Range through an obstructed LOS makes no attack, and has fired all the same (ASLRB A22.32, A6.11).
-      else if (attack.parts.some((p) => partLoc(ctx, p) === from && p.kind === 'sw' && isFt(ctx, p.piece) && p.dist > p.range) && ftLongRangeObstructed(ctx, from, declAt(decl, attack), los)) {
-        blocked.set(from, FT_LONG_OBSTRUCTED);
-      }
     }
     if (!blocked.size) {
       sightedAttacks.push(attack);
@@ -2016,7 +1997,6 @@ function resolveFire(
       attack: attackOf(e.a, e.blind, e.blindDirectors),
       from: [...e.blocked.keys()].sort(),
       blockedBy: [...e.blocked.values()],
-      ...([...e.blocked.values()].every((b) => b === FT_LONG_OBSTRUCTED) ? { obstructed: true } : {}),
       ...extra,
     });
   if (sightedAttacks.length === 0) {

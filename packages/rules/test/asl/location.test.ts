@@ -8,6 +8,8 @@ import {
   ccHexes,
   hasLos,
   controlState,
+  groundControlOf,
+  updateControl,
   inMelee,
   isGoodOrder,
   hexOfLoc,
@@ -60,13 +62,28 @@ const testKill: RuleModule = {
   },
 };
 
+/** Test-only action: put a unit at a Location (as if it had moved there). */
+const testPlace: RuleModule = {
+  id: 'test.place',
+  install(r) {
+    r.action<Action & { unit: string; loc: { kind: 'hex'; hex: string; level?: number } }>({
+      type: 'test.place',
+      decisionKinds: ['phase'],
+      resolve: (ctx, a) => {
+        ctx.emit('piece.moved', { id: a.unit, loc: a.loc });
+        updateControl(ctx);
+      },
+    });
+  },
+};
+
 const game = (pieces: PieceSpec[], opts: { asl?: boolean; dice?: number[]; startPhase?: string; hexMarkers?: Record<string, Record<string, unknown>> } = {}) =>
   makeEngine({
     board: 'u',
     terrain: HOUSE,
     scenario: RU_VS_GE,
     modules: opts.asl === false ? SK : ASL,
-    extra: [testKill, testFire],
+    extra: [testKill, testFire, testPlace],
     ...(opts.hexMarkers ? { hexMarkers: opts.hexMarkers } : {}),
     pieces,
     ...(opts.dice ? { dice: opts.dice } : {}),
@@ -439,6 +456,67 @@ describe('Control: Location, hex and building tiers (ASLRB A26.11-26.14)', () =>
     expect(ctl.buildings['b1']).toBe('ge');
     expect(ctl.hexes['uK4']).toBe('ru');
     expect(ctl.locations).toEqual({ 'uK5:1': 'ge' });
+  });
+});
+
+describe('Control of a ground Location apart from its hex (ASLRB A26.11, A26.13)', () => {
+  // A26.11 EX: the 5-4-8 "continues to the ground level of V2, gaining Control of that Location ... but not of the hex due
+  // to the 4-4-7 in the upper level. If the 4-4-7 is eliminated, the German player would then immediately gain Control of
+  // the building and hex V2."
+  it('a German MMC on the ground under a Russian MMC upstairs takes the ground Location, not the hex; the hex once the Russian is gone', () => {
+    const { engine, state } = game([
+      { id: 'up', def: 'ru.447', side: 'ru', hex: 'uK4', level: 1 },
+      { id: 'down', def: 'ge.467', side: 'ge', hex: 'uK4' },
+      { id: 'g', def: 'ge.467', side: 'ge', hex: 'uY1' },
+    ]);
+    let s = act(engine, state, { type: 'test.kill', unit: 'g' }).state;
+    let ctl = controlState(engine.env(s));
+    expect(ctl.hexes['uK4']).toBeUndefined();
+    expect(ctl.ground).toEqual({ uK4: 'ge' });
+    expect(groundControlOf(ctl, 'uK4')).toBe('ge');
+    expect(ctl.locations).toEqual({ 'uK4:1': 'ru' });
+    // The building stays the Russians' (an armed enemy unit in it keeps the German from it, A26.14).
+    expect(ctl.buildings['b1']).toBe('ru');
+    // The Russian eliminated: the hex and the building are the German's, and the ground Location is the hex's again.
+    s = act(engine, s, { type: 'test.kill', unit: 'up' }).state;
+    ctl = controlState(engine.env(s));
+    expect(ctl.hexes['uK4']).toBe('ge');
+    expect(ctl.buildings['b1']).toBe('ge');
+    expect('ground' in ctl).toBe(false);
+    expect(groundControlOf(ctl, 'uK4')).toBe('ge');
+  });
+
+  it('a hex the Russians Control stays theirs while a German holds its ground Location beneath their upper level; the German\'s own view shows it, the Russian\'s not while the German is concealed', () => {
+    const { engine, state } = game([
+      { id: 'r', def: 'ru.447', side: 'ru', hex: 'uK4' },
+      { id: 'gd', def: 'ge.467', side: 'ge', hex: 'uK6', tags: { concealed: true } },
+      { id: 'g', def: 'ge.467', side: 'ge', hex: 'uY1' },
+    ]);
+    let s = act(engine, state, { type: 'test.kill', unit: 'g' }).state;
+    expect(controlState(engine.env(s)).hexes['uK4']).toBe('ru');
+    // The Russian goes up the stairwell; a concealed German comes into the ground level.
+    s = act(engine, s, { type: 'test.place', unit: 'r', loc: { kind: 'hex', hex: 'uK4', level: 1 } }).state;
+    s = act(engine, s, { type: 'test.place', unit: 'gd', loc: { kind: 'hex', hex: 'uK4' } }).state;
+    const env = engine.env(s);
+    const ctl = controlState(env);
+    expect(ctl.hexes['uK4']).toBe('ru');
+    expect(groundControlOf(ctl, 'uK4')).toBe('ge');
+    // A26.15: Control by a concealed unit need not be declared; the German knows his own.
+    expect(groundControlOf(env.query('control.view', { stored: ctl, viewer: 'ge' }, null)!, 'uK4')).toBe('ge');
+    expect(groundControlOf(env.query('control.view', { stored: ctl, viewer: 'ru' }, null)!, 'uK4')).toBe('ru');
+    expect(groundControlOf(env.query('control.view', { stored: ctl, viewer: null }, null)!, 'uK4')).toBe('ru');
+  });
+
+  it('the Starter Kit writes no ground entry', () => {
+    const { engine, state } = game([
+      { id: 'down', def: 'ge.467', side: 'ge', hex: 'uK4' },
+      { id: 'r', def: 'ru.447', side: 'ru', hex: 'uK5' },
+      { id: 'g', def: 'ge.467', side: 'ge', hex: 'uY1' },
+    ], { asl: false });
+    const s = act(engine, state, { type: 'test.kill', unit: 'g' }).state;
+    const ctl = controlState(engine.env(s));
+    expect(ctl.hexes['uK4']).toBe('ge');
+    expect('ground' in ctl).toBe(false);
   });
 });
 

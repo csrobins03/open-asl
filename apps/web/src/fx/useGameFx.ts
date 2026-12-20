@@ -836,6 +836,7 @@ export function useGameFx(env: QueryEnv, log: LoggedEvent[], decision: Decision 
           const target = (p['attack'] as { target: HexId }).target;
           const from = p['from'] as HexId[];
           fx.push({ id: nextId.current++, kind: 'tracer', from, to: target, color: 0xff4040, ...sideOf((p['attack'] as { parts: PieceId[] }).parts) });
+// `obstructed`: a FT Long Range attack voided by a Hindrance, in games recorded under earlier rules.
           for (const h of from) fx.push({ id: nextId.current++, kind: 'text', hex: h, text: p['obstructed'] ? t('fx.useGameFx.losObstructedFt') : t('fx.useGameFx.noLos'), color: 0xff6a6a, delay: 350, big: true });
           // The toast says what the board says (ASLRB A22.32), not the roll's "(no LOS)".
           if (lastToast && p['obstructed']) {

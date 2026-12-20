@@ -1,5 +1,6 @@
 import type { HexId, Piece, QueryEnv, SideId } from '@asl/engine';
 import { capturedFrom, controlState, defOf, heldCvp, isGuarded, isPrisoner, isWreck, otherSide, sideNameOf, statics, vehicleVpParts, type VehicleDef } from '@asl/rules';
+import { t } from '../i18n';
 
 /*
  * The hover card's victory lines in full ASL (ASLRB A26.212, A26.213, A26.222, A20.1): what a vehicle or Gun is worth,
@@ -43,7 +44,8 @@ export function victoryLines(env: QueryEnv, p: Piece): string[] {
 /**
  * Who Controls a hex, for the hex hover in full ASL (ASLRB A26.1, A26.11-A26.14): its own Control, else its building's.
  * Read from the state in hand, which is the seat's own view (A26.15: Control by a hidden or concealed unit is not
- * declared), never the truth: "Controlled by: German", "Controlled by: nobody". Null off the map or outside full ASL.
+ * declared), never the truth: "Controlled by: German", "Controlled by: nobody", and where its ground Location is held apart
+ * "Controlled by: Russian; its ground level by German". Null off the map or outside full ASL.
  */
 export function controlLine(env: QueryEnv, hex: HexId): string | null {
   if (statics(env).scenario.ruleset !== 'full-asl') return null;
@@ -51,5 +53,8 @@ export function controlLine(env: QueryEnv, hex: HexId): string | null {
   if (!h) return null;
   const ctl = controlState(env);
   const side = ctl.hexes[h.id] ?? (h.buildingId ? ctl.buildings[h.buildingId] : undefined);
-  return `Controlled by: ${side ? sideNameOf(env, side) : 'nobody'} (A26.1)`;
+  // A ground Location held apart from its hex (A26.11, A26.13: an enemy unit elsewhere in the hex keeps the hex).
+  const ground = ctl.ground?.[h.id];
+  const who = side ? sideNameOf(env, side) : t('game.victory.nobody');
+  return ground && ground !== side ? t('game.victory.controlledApart', { side: who, ground: sideNameOf(env, ground) }) : t('game.victory.controlled', { side: who });
 }

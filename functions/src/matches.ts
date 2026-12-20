@@ -9,7 +9,7 @@ import { firstDeadline, requirePace } from './lib/clock';
 import { REPLAYS, db, FieldValue, now, stamp } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { drawSide, otherSide, prepareMatchScenario, prepareScenario, replay, requireRuleset, requireSideChoice, rulesetOf, summaryOf } from './lib/scenarios';
-import { balanceSidesOf, hiddenPossible, decodeRecordedAction } from '@asl/content';
+import { balanceSidesOf, hiddenPossible, decodeRecordedAction, isTraining } from '@asl/content';
 import { readUser, requireFree } from './lib/users';
 import { usesViews } from './lib/views';
 import { seedNewOnlineMatch, seedOf } from './lib/viewStore';
@@ -28,7 +28,8 @@ export async function baseMatch(tx: Transaction, scenario: ScenarioDef, balance:
   await runtimes.ensure(runtimeId);
   return {
     rulesetId: rulesetOf(scenario),
-    competition,
+    // A training scenario is always a friendly game (`isTraining`), whatever the client asked for.
+    competition: isTraining(scenario) ? 'friendly' : competition,
     visibility,
     official: true,
     scenarioId: scenario.id,
@@ -82,7 +83,7 @@ export const createMatch = onCall(REPLAYS, async (req) => {
   const { scenario, balance, versionHash } = prepareScenario(req.data?.scenarioId, req.data?.balance);
   const ruleset = requireRuleset(auth, scenario, req.data?.rulesetId);
   if (mode !== 'hotseat' && mode !== 'online' && mode !== 'computer') throw new HttpsError('invalid-argument', 'Unknown game mode.');
-  const competition: Competition = req.data?.competition === 'friendly' || mode !== 'online' ? 'friendly' : 'ranked';
+  const competition: Competition = req.data?.competition === 'friendly' || mode !== 'online' || isTraining(scenario) ? 'friendly' : 'ranked';
   const visibility = matchVisibility(mode, competition, req.data?.visibility);
 
   const ref = matchRef(db.collection(COL.matches).doc().id);
@@ -280,7 +281,7 @@ export const leaveMatch = onCall(REPLAYS, async (req) => {
       tx.update(ref, { ...abandonedPatch(match, { by: uid, reason: 'concession' }, now()), ...seedBack });
       for (const player of [me, opponent]) if (player.data.activeMatchId === ref.id) tx.update(player.ref, { activeMatchId: null, updatedAt: now() });
       // Conceding a ranked match early starts the Good Conduct count again.
-      if ((match.competition ?? 'ranked') === 'ranked') tx.update(me.ref, { service: recordEarlyQuit(me.data.service), updatedAt: now() });
+      if ((match.competition ?? 'ranked') === 'ranked' && !isTraining(scenario)) tx.update(me.ref, { service: recordEarlyQuit(me.data.service), updatedAt: now() });
       return 'abandoned' as const;
     }
     const winner = Object.keys(match.seats).find((s) => s !== mySide) ?? null;
@@ -333,8 +334,9 @@ export const completeHotseatMatch = onCall({ timeoutSeconds: 300, memory: '1GiB'
       const fresh = (await tx.get(ref)).data();
       if (fresh?.status !== 'active') throw new HttpsError('failed-precondition', 'That game is already over.');
       const me = await readUser(tx, uid);
-      // A win over the computer counts toward its decorations; nothing else does (no experience, rating or record).
-      const service = mySide
+      // A win over the computer counts toward its decorations; nothing else does (no experience, rating or record). A
+      // training scenario counts toward none (`isTraining`).
+      const service = mySide && !isTraining(scenario)
         ? serviceAfter(me.data, { pool: 'bot', scenarioId: match.scenarioId, side: mySide, outcome, reason: result.reason, opponentBalance: !!match.computer && match.balance.includes(match.computer.side) }, stamp())
         : null;
       // The campaign reads the decorations as the result left them, and writes them after it.
@@ -395,15 +397,17 @@ export function applyMatchResult(
   const [p1, p2] = match.playerIds as [string, string];
   const a = players[p1]!.data;
   const b = players[p2]!.data;
-  const ranked = (match.competition ?? 'ranked') === 'ranked';
+  // The scenario as played, since a balance option can change the game length (the beta ribbons below).
+  const { scenario } = prepareMatchScenario(match);
+  // A training scenario is never ranked (`isTraining`), even in a match created ranked before that rule.
+  const ranked = (match.competition ?? 'ranked') === 'ranked' && !isTraining(scenario);
   const isPublic = (match.visibility ?? 'public') === 'public';
   const scoreA: 1 | 0.5 | 0 = winnerUid === null ? 0.5 : winnerUid === p1 ? 1 : 0;
   const rating = eloUpdate(a.elo, b.elo, scoreA);
   const result: MatchResult = { winner: outcome.winner, reason: outcome.reason, winnerUid, loserUid, ...(ranked ? { eloDelta: rating.delta } : {}) };
   markCompleted(tx, ref, isPublic);
-  tx.update(ref, { ...matchPatch, status: 'complete', official: true, result, updatedAt: now(), completedAt: now() });
-  // The beta ribbons: the scenario as played, since a balance option can change the game length.
-  const { scenario } = prepareMatchScenario(match);
+  tx.update(ref, { ...matchPatch, ...(ranked ? {} : { competition: 'friendly' as const }), status: 'complete', official: true, result, updatedAt: now(), completedAt: now() });
+  // The beta ribbons.
   const summary = matchPatch.summary ?? match.summary;
   const beta = ranked && countsForBeta({ mode: match.mode, reason: outcome.reason, turn: summary.turn, attacker: summary.attacker, firstSide: scenario.firstSide, turns: scenario.turns, halfFinalTurn: scenario.halfFinalTurn });
 
@@ -420,7 +424,7 @@ export function applyMatchResult(
   }
 
   // Every public game goes on both players' public battle history, a friendly as well (marked so, without Elo).
-  const publicResult = publicResultOf(ref.id, match, rulesetOf(scenario), isPublic, result, now());
+  const publicResult = publicResultOf(ref.id, ranked ? match : { ...match, competition: 'friendly' }, rulesetOf(scenario), isPublic, result, now());
   if (publicResult) tx.set(db.collection(COL.publicResults).doc(ref.id), publicResult);
 
   const awards: Record<string, MatchAwards> = {};

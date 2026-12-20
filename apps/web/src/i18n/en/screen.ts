@@ -83,6 +83,9 @@ export const screen = {
     'A weapon must be set up with a unit of its group: place one in that hex first',
   /** `why` is the rules' reason. */
   'screen.setup.autoPlaceRefused': 'Cannot auto-place the rest: {why}',
+  'screen.setup.localSaved': 'Setup is saved in this browser until confirmed.',
+  'screen.setup.localConflict': 'Setup changed in another tab. Edits here are not saved. Reload to see the saved setup.',
+  'screen.setup.localUnavailable': 'This browser cannot save setup. Keep this tab open until you confirm.',
   'screen.setup.autoPlaceNoFit': 'Cannot fit the remaining units around the ones already placed',
   'screen.setup.confirm': 'Confirm setup',
   'screen.setup.setDcFirst':
@@ -306,11 +309,12 @@ export const screen = {
   'screen.firePreview.snap':
     'Snap Shot at {hexside}: ½ FP (Area Fire), no TEM, FFNAM or FFMO; traced to both corners of the hexside',
   'screen.firePreview.losLater': 'LOS and hindrances are checked when you fire',
-  'screen.firePreview.ftLongRange':
-    'A FT at Long Range makes no attack if the LOS proves obstructed by a Hindrance, and has still fired (ASLRB A22.32)',
   'screen.firePreview.firesWeapon': '{unit} fires its weapon, not its own FP (SK1 4.0)',
+  'screen.firePreview.heroFiresWeapon': '{unit} fires its weapon, not its own FP (ASLRB A15.23)',
   /** `why` is the rules' reason a weapon stays out of the shot. */
   'screen.firePreview.leftOut': 'Left out: {why}',
+  /** A unit left out of the attack; `why` is the rules' reason (a hero who used a SW this phase, ASLRB A15.23). */
+  'screen.firePreview.leftOutUnit': 'Left out: {unit} ({why})',
   /** `units` lists units already marked First Fire; `why` is the rules' reason. */
   'screen.firePreview.leftOutMarked': 'Left out: {units} (already marked First Fire: {why})',
   'screen.firePreview.leftOutRange': 'Left out: {units} (out of range)',
@@ -391,7 +395,7 @@ export const screen = {
   'screen.cz.smc': 'SMC',
   'screen.cz.overrun': 'Overrun the {who} ({mf} MF)',
   'screen.cz.overrunHint':
-    'Infantry OVR at double the entry MF (ASLRB A4.15): the OVR NTC, then the {who} may slip away or must fight; any other real unit here must be revealed first, and then the stack is forced back as usual (ASLRB A12.15)',
+    "Infantry OVR with no MF beyond the entry's (ASLRB A4.15; Q&A to A4.15 & A12.15): the OVR NTC here; failing it, the stack is returned and done. Passing it, the {who} may slip away or must fight; any other real unit here must be revealed first, and then the stack is forced back as usual (ASLRB A12.15)",
   'screen.cz.goBack': 'Go back',
   'screen.cz.goBackHint':
     'Forced back to {hex}: the MF are spent there and the MPh ends; the stack loses its "?" (ASLRB A12.15)',
@@ -607,8 +611,15 @@ export const screen = {
   'screen.dash.dashing': 'Dashing → {hex}',
   'screen.dash.to': 'Dash to {hex}',
   'screen.dash.clickRoad':
-    'Click the road hex to cross to {hex}, or another amber hex beyond the road (ASLRB A4.63)',
+    'Click the road hex to cross to {hex}, a numbered corner to Dash in Bypass, or another amber hex beyond the road (ASLRB A4.63)',
   'screen.dash.clickAmber': 'Click an amber hex beyond the road to Dash there (ASLRB A4.63)',
+  /** A Dash in Bypass of a Woods-Road or Building-Road hex (ASLRB A4.63; Q&A to A4.63): a numbered corner of the road hex. */
+  'screen.dash.bypassText': 'Dash in Bypass of {road} along {along}, crossing the road, to {to} · {mf} MF',
+  /** `n` is the corner's number on the map. */
+  'screen.dash.bypassTag': '{n} · Bypass {mf} MF',
+  /** `text` is a bypassText. */
+  'screen.dash.bypassHint':
+    '{text}. In the road Location at that corner: First Fire at it there is Area Fire (Case J for ordnance), no obstacle TEM (ASLRB A4.63, A4.34)',
 
   /** Full ASL Infantry OVR (ASLRB A4.15). */
   'screen.ovr.placeSmc':
@@ -1469,6 +1480,9 @@ export const screen = {
   'screen.gunFire.intensive': 'Intensive Fire: {name}',
   'screen.gunFire.intensiveHint': 'One more shot after losing ROF: +2 To Hit, B# -2 (SK4 3.2.4)',
   'screen.gunFire.intensiveHintAsl': 'One more shot after losing ROF: +2 To Hit, B# -2 (ASLRB C5.6)',
+  /** A Gun or AFV main armament with "No IF" on its counter (the IS-2, KV-2). */
+  'screen.gunFire.noIntensive': 'It may not use Intensive Fire: "No IF" on the counter (SK4 3.2.4)',
+  'screen.gunFire.noIntensiveAsl': 'It may not use Intensive Fire: "No IF" on the counter (ASLRB C5.6)',
   'screen.gunFire.intensiveCrewHint':
     'Its crew is marked First Fire: one shot as Intensive Fire at an adjacent hex, +2 To Hit, B# -2 (SK4 3.2.4, 3.3.3)',
   'screen.gunFire.intensiveCrewHintAsl':
@@ -1483,6 +1497,8 @@ export const screen = {
   'screen.gunFire.ifeSffHint':
     'Subsequent First Fire like a MG: half FP, B# -2; not Intensive Fire (SK4 6.8)',
   'screen.gunFire.fireHint': 'Choose how the Gun fires, then pick the target',
+  /** As fireHint, for a SW fired as ordnance (a LATW, a Light Mortar, a MG at a vehicle); `sw` is its name ("PSK"). */
+  'screen.gunFire.fireHintSw': 'Choose how the {sw} fires, then pick the target',
 
   /** Full ASL Street Fighting CC Reaction Fire (ASLRB A11.8, D7.211). */
   'screen.street.label': '{unit}: Street Fight in {hex} (A11.8)',
@@ -1674,6 +1690,8 @@ export const screen = {
 
   'screen.bypassConfirm.label': 'Confirm Bypass',
   'screen.bypassConfirm.bypass': 'Bypass',
+  /** The row of a stack in Bypass on its Dash (ASLRB A4.63); its text is game.movementEntries.dashBypassLine. */
+  'screen.bypassConfirm.dash': 'Dash',
 
   /** Full ASL: the point of a hex the LOS is traced to (ASLRB A4.34). */
   'screen.pointPick.label': 'Choose the point',
@@ -2323,7 +2341,7 @@ export const screen = {
   'screen.moveComposer.noLaborCx': 'no Labor or CX',
   'screen.moveComposer.pushRoadblock': 'A known roadblock hexside crossed adds +2 (ASLRB C10.3).',
   'screen.moveComposer.dashTo':
-    'Dash to {hex} (ASLRB A4.63): two road hexes lead there; click the amber road hex to cross. The stack steps into it at once, and its next step can only be {hex}. Another amber hex changes the end hex; Esc goes back.',
+    'Dash to {hex} (ASLRB A4.63): more than one way leads there; click the amber road hex to cross it, or a numbered corner of a Woods-Road or Building-Road hex to Dash round its obstacle in Bypass (Q&A to A4.63). The stack steps into the road Location at once, and its next step can only be {hex}. Another amber hex changes the end hex; Esc goes back.',
   'screen.moveComposer.dash':
     'Dash (ASLRB A4.63): click an amber hex beyond the road to declare the Dash there; the stack steps into the road at once, and its next step can only be that hex. Esc to cancel.',
   'screen.moveComposer.click': 'Click green hexes to move.',

@@ -258,6 +258,8 @@ export interface PieceSpec {
   level?: number;
   heldBy?: string;
   tags?: Piece['tags'];
+  /** A position within the Location: beneath an entrenchment or Wire counter (ASLRB B27.1, B26.4). */
+  pos?: { ent?: 'foxhole' | 'trench' | 'ditch'; wire?: 'on' | 'beneath' };
 }
 
 /** Test module: places pieces and answers every phase with a generic decision. */
@@ -274,7 +276,7 @@ export function harness(pieces: PieceSpec[], startPhase = 'PFPh', hexMarkers: Re
                 id: p.id,
                 defId: p.def,
                 side: p.side,
-                loc: p.heldBy ? { kind: 'held', by: p.heldBy } : p.hex ? { kind: 'hex', hex: p.hex, ...(p.level ? { level: p.level } : {}) } : { kind: 'offboard' },
+                loc: p.heldBy ? { kind: 'held', by: p.heldBy } : p.hex ? { kind: 'hex', hex: p.hex, ...(p.level ? { level: p.level } : {}), ...(p.pos ? { pos: p.pos } : {}) } : { kind: 'offboard' },
                 tags: p.tags ?? {},
               },
             });

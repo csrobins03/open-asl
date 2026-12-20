@@ -1028,6 +1028,25 @@ export const DEV_FIXTURES: DevFixture[] = [
     },
   },
   {
+    id: 'foxhole-inspect',
+    scenarioId: 'asl-testbed',
+    title: 'Right of Inspection: a foxhole beneath a stack out of sight (A2.9, A12.16, B27.1)',
+    description:
+      'German Turn 1 Prep Fire Phase. Two Russian stacks sit in foxholes out of the LOS of every German (the Germans on hexrows S-V), set up without a "?" so only Right of Inspection hides them (A12.16). In L1 the 7-0 stands outside a 1S foxhole on top of the 4-4-7 beneath it: the German screen shows the 7-0 as the top counter with the closed-eye chip, and the stack card reads "3 counters beneath the top one" (the 4-4-7, its LMG and the foxhole, none of which the German is shown). In L4 a 4-4-7 and the 4-2-6 are both beneath a 2S foxhole: the foxhole counter is the top one, shown, with the closed-eye chip on it and no unit named; the card reads "2 counters beneath the top one (the foxhole)". From the Russian seat both stacks and both foxholes show in full. A German that gains a LOS to either hex sees everything there.',
+    build(f) {
+      const ru = (def: string, n = 1) => f.unit('ru', def, n);
+      f.fortify(TESTBED_FORTIFIED);
+      f.fortPlace([
+        { kind: 'foxhole', hex: 'uL1', hidden: false, capacity: 1 },
+        { kind: 'foxhole', hex: 'uL4', hidden: false, capacity: 2 },
+      ]);
+      const units = { [ru('ru.L70')]: 'uL1', [ru('ru.447', 2)]: 'uL1', [ru('ru.447', 3)]: 'uL4', [ru('ru.426', 1)]: 'uL4' };
+      f.setup('ru', units, {}, { beneath: [ru('ru.447', 2), ru('ru.447', 3), ru('ru.426', 1)], noCz: Object.keys(units).sort() });
+      f.setup('ge', {});
+      f.until('PFPh', { turn: 1, attacker: 'ge' });
+    },
+  },
+  {
     id: 'snap-shot',
     scenarioId: 'asl-testbed',
     title: 'Snap Shot',
@@ -1139,6 +1158,19 @@ export const DEV_FIXTURES: DevFixture[] = [
       minesSetup(f, { 'ge.L92': 'uS8', 'ge.838': 'uS8', 'ge.548': 'uS8' });
       f.until('MPh', { turn: 1, attacker: 'ge' });
       f.move(NINE_TWO.map((d) => f.unit('ge', d)), ['uR8', 'uQ8', 'uP8', 'uO9']);
+      f.until('MPh', { turn: 2, attacker: 'ge' });
+    },
+  },
+  {
+    id: 'mines-sappers',
+    scenarioId: 'asl-testbed-mines',
+    title: 'Minefields: Sappers clear',
+    description:
+      'German Turn 2 Movement Phase on the minefield test bed, whose German 8-3-8s are Sappers (SSR). The 9-2, the 8-3-8 and the 5-4-8 came into the Known minefield in N9 along its Trail Break last turn. Before any stack moves, right-click N9: Clear the minefield (Trail Break)… with the 8-3-8 and the 5-4-8: the Clearance DRM reads -1 one squad, -2 the second, -2 Sappers, -2 the 9-2 directing; the DR comes at the end of the CCPh (ASLRB B28.8, B24.74, B24.7).',
+    build(f) {
+      minesSetup(f, { 'ge.L92': 'uS8', 'ge.838': 'uS8', 'ge.548': 'uS8' });
+      f.until('MPh', { turn: 1, attacker: 'ge' });
+      f.move(NINE_TWO.map((d) => f.unit('ge', d)), ['uR8', 'uQ8', 'uP8', 'uO9', 'uN9']);
       f.until('MPh', { turn: 2, attacker: 'ge' });
     },
   },
@@ -1566,6 +1598,17 @@ export const DEV_FIXTURES: DevFixture[] = [
       movementSetup(f, { 'ru.447#3': 'uN10', 'ru.426#1': 'uM9' }, { 'ge.L80': 'uS8', 'ge.447#1': 'uS8' }, ['ru.426']);
       roadApproach(f, [f.unit('ge', 'ge.L80'), f.unit('ge', 'ge.447', 1)], 'uO8');
       f.until('MPh', { turn: 2, attacker: 'ge' });
+    },
+  },
+  {
+    id: 'dash-bypass',
+    scenarioId: 'asl-testbed-movement',
+    title: 'Movement: Dash in Bypass of a Woods-Road hex (A4.63, A4.3)',
+    description:
+      'German Turn 1 Movement Phase. A 4-4-7 stands in the BB4 woods beside CC4, a Woods-Road hex. Start it and choose "Dash…": CC3 and DD3 beyond the road light up. Click CC3, then the numbered corner of CC4: the squad goes round the woods along the CC4-BB3 hexside, crossing the road, to the corner CC3 meets, then into CC3: 1 + 2 MF (a Dash may be combined with Bypass where the unit can bypass the obstacle while crossing the road: ASLRB A4.63, A4.31). The plain Dash through the woods costs 2 + 2. In Bypass it is in the road Location: no other step but CC3.',
+    build(f) {
+      movementSetup(f, {}, { 'ge.447#1': 'uBB4' });
+      f.until('MPh', { turn: 1, attacker: 'ge' });
     },
   },
   {
@@ -2654,6 +2697,17 @@ DEV_FIXTURES.push(
     },
   },
   {
+    id: 'pw-unarmed-deploy',
+    scenarioId: 'asl-testbed-prisoners',
+    title: 'An Unarmed squad Deploys with no leader (A1.31 EXC, A20.5)',
+    description:
+      'German Turn 1 Rally Phase. The German 4-4-7 set up in Q6 began as an Unarmed squad abandoned by the Russians (SSR 6), no enemy with it, so no prisoner. The hex wheel offers "Deploy" with no leader: unarmed units "do not require leader direction to Deploy" (A1.31 EXC), so its NTC is the plain DR against its Morale 6. The two Unarmed HS may Recombine in a later RPh with no leader present (A1.32 EXC).',
+    build(f) {
+      pwSetup(f, {}, { 'ge.447#1': 'uQ6' });
+      f.until('RPh', { turn: 1, attacker: 'ge' });
+    },
+  },
+  {
     id: 'pw-guard',
     scenarioId: 'asl-testbed-prisoners',
     title: 'The Guard: transfer, abandon, split, Deploy (A20.5, A20.51)',
@@ -2808,6 +2862,17 @@ DEV_FIXTURES.push(
       'German Turn 1 Prep Fire Phase. The German hero (1-4-9) with an LMG in Q6 is beside the 4-6-7 and the 8-1 in R6; a Russian 4-4-7 stands in the open in P6. A FG he is part of takes his -1 on its IFT DR wherever he is, cumulative with leadership; but the 8-1 may not direct a FG with the ADJACENT hero in it (official Q&A to A7.531 & A15.24). Alone he fires the LMG at full FP with +1, negated by his -1 (SW Chart note D). Advance him into P6 in the APh: in the CCPh he is Stealthy (-1 on the Ambush dr, A11.17) and gives his -1 to the CC DR (A15.24).',
     build(f) {
       hobSetup(f, { 'ru.447#3': 'uP6' }, { 'ge.hero': 'uQ6', 'ge.467#1': 'uR6', 'ge.L81': 'uR6' }, { 'ge.LMG': 'ge.hero' });
+      f.until('PFPh', { turn: 1, attacker: 'ge' });
+    },
+  },
+  {
+    id: 'hob-hero-psk',
+    scenarioId: 'asl-testbed-hob',
+    title: 'A hero fires a PSK alone; a lone leader may not (A15.23, SW Chart notes C, D)',
+    description:
+      'German Turn 1 Prep Fire Phase. The German hero (1-4-9) stands alone in the Q3 orchard with a PSK, beside the Russian 4-4-7 on the ground level of the P3 stone building (HEAT fires at Infantry only in a building, C8.31); the German 8-0 stands alone in R4 with the other PSK, two hexes from P3. Right-click the hero (or his PSK): "Fire PSK", then P3. The To Hit preview lists +1 for a PSK fired by one man (a weapon "normally requiring two men", SW Chart note D) and -1 for a hero using a non-MG SW (ASLRB A15.23). The 8-0\'s PSK is refused: "A single SMC may not fire a PSK" (a leader is no hero; with a second Good Order SMC in his hex he could fire it).',
+    build(f) {
+      hobSetup(f, { 'ru.447#3': 'uP3' }, { 'ge.hero': 'uQ3', 'ge.L80': 'uR4' }, { 'ge.PSK#1': 'ge.hero', 'ge.PSK#2': 'ge.L80' });
       f.until('PFPh', { turn: 1, attacker: 'ge' });
     },
   },
@@ -3088,6 +3153,21 @@ DEV_FIXTURES.push(
       f.until('APh', { turn: 1, attacker: 'ge' });
       f.advance([f.unit('ge', 'ge.467', 3)], 'uP4');
       f.until('CCPh', { turn: 1, attacker: 'ge' });
+    },
+  },
+  {
+    id: 'cz-ovr',
+    scenarioId: 'asl-testbed-concealment',
+    title: 'Infantry OVR of a concealed lone leader (A4.15, A12.15)',
+    description:
+      'German Turn 2 MPh. The 4-6-7 that moved up to the Q4 orchard in Turn 1 stands beside the Russian "?" in the P4 orchard: a lone 9-1 beneath it (nothing else there, no Dummies). Start the 4-6-7 and step into P4 (1 MF). Detection reveals the 9-1 (A12.15), and as he is a SMC alone the German is asked whether to overrun him (A12.15 "if possible"). Yes: the 4-6-7 takes the OVR NTC in P4 itself (A4.15 "in the enemy Location in the case of entry of a Location containing only a concealed SMC"), +1 for the orchard\'s Hindrance; the entry costs its own 1 MF, no more (Q&A to A4.15 & A12.15: "Additional MF NA"). On a pass it enters, the 9-1 chooses to stay or slip away to a hex you pick (A4.151), and if he stays the CC follows at once, where he may be captured (A4.152, A20.22). On a failure "the MMC is returned and done" (Q&A to A4.15): back in Q4, its MPh over, open to Defensive First Fire there. No: it is returned to Q4 as by Detection (A12.15).',
+    build(f) {
+      const r91 = f.unit('ru', 'ru.L91');
+      f.setup('ru', { [r91]: 'uP4' }, {}, { concealed: [r91] });
+      f.setup('ge', { [f.unit('ge', 'ge.467', 3)]: 'uS3' });
+      f.until('MPh', { turn: 1, attacker: 'ge' });
+      f.move([f.unit('ge', 'ge.467', 3)], ['uR3', 'uQ4']);
+      f.until('MPh', { turn: 2, attacker: 'ge' });
     },
   },
   {
@@ -3788,6 +3868,18 @@ DEV_FIXTURES.push(
     },
   },
   {
+    id: 'hob-ground-control',
+    scenarioId: 'asl-testbed-hob',
+    title: 'Control of a ground Location apart from its hex (A26.11)',
+    description:
+      'German Turn 1 Advance Phase, just after the advance. A Russian 4-4-7 holds level 1 of the P3 stone building; its ground level was empty, and the Russians Controlled the hex. The German 4-6-7 has advanced from the Q3 orchard into the ground level of P3 (no CC follows: the 4-4-7 is in another Location of the hex). Hover P3: "Controlled by: Russian; its ground level by German (A26.11)": the German has gained Control of the ground Location but not of the hex while an enemy unit stays upstairs ("but not of the hex due to the 4-4-7 in the upper level", A26.11 EX). Eliminate or drive off the 4-4-7 and the hex (and the building, A26.14) is the German\'s at once.',
+    build(f) {
+      hobSetup(f, { 'ru.447#3': 'uP3:1' }, { 'ge.467#1': 'uQ3' });
+      f.until('APh', { turn: 1, attacker: 'ge' });
+      f.advance([f.unit('ge', 'ge.467', 1)], 'uP3');
+    },
+  },
+  {
     id: 'sniper-step-location',
     scenarioId: 'asl-testbed',
     title: 'Snipers: the Sniper player chooses the Location (A14.2)',
@@ -3942,9 +4034,9 @@ DEV_FIXTURES.push(
   {
     id: 'ft-long',
     scenarioId: 'asl-testbed-flame',
-    title: 'Flamethrowers: Long Range through a Hindrance (A22.32)',
+    title: 'Flamethrowers: Long Range through a Hindrance (A22.1, A22.32)',
     description:
-      'German Turn 2 Prep Fire Phase. The 8-3-8 with its FT walked to R4 in Turn 1: P3, P4 and P5 are two hexes off, the FT\'s Long Range (12 FP). Its LOS to P3 crosses the Q3 and Q4 orchards, a Hindrance between them: "Long Range fire is not allowed through an obstructed LOS" (A22.32), so the FT is declared, its LOS traced, and it attacks nothing (the DR still made, for its X#). Its LOS to P5 is clear. A FT used this Player Turn is the unit\'s one FT or DC use (A22.3).',
+      'German Turn 2 Prep Fire Phase. The 8-3-8 with its FT walked to R4 in Turn 1: P3, P4 and P5 are two hexes off, the FT\'s Long Range (12 FP). Its LOS to P3 crosses the Q3 and Q4 orchards, a Hindrance between them: the FT attacks at 12 FP with the Hindrance DRM, since "FT FP is affected by LOS Hindrances" (A22.1) and only a blocked LOS stops a Long Range attack (A22.32). Its LOS to P5 is clear. A FT used this Player Turn is the unit\'s one FT or DC use (A22.3).',
     build(f) {
       flameSetup(f, { 'ru.447#3': 'uP3', 'ru.447#2': 'uP5' }, { 'ge.838': 'uS4' });
       f.until('MPh', { turn: 1, attacker: 'ge' });

@@ -19,11 +19,12 @@ export interface DeployEntry {
   options: DeployOption[];
 }
 
-const sf = (d: { fp: number; range: number; morale: number }) => `${d.fp}-${d.range}-${d.morale}`;
+/** A MMC's Strength Factor, "4-6-7"; an Unarmed counter by name, its "(1)" being no Strength Factor (ASLRB A20.5). */
+const sf = (d: { fp: number; range: number; morale: number; kind?: string; unarmed?: true }) => (d.unarmed ? t(d.kind === 'hs' ? 'game.deployEntries.unarmedHs' : 'game.deployEntries.unarmedSquad') : `${d.fp}-${d.range}-${d.morale}`);
 /** "4-6-7", "2-2-6" for a MMC, "9-2" for a leader: the counter's numbers, no nationality. */
 const short = (env: QueryEnv, p: Piece) => {
   const d = defOf(env, p) as { kind: string; fp?: number; range?: number; morale?: number };
-  if ((d.kind === 'squad' || d.kind === 'hs') && d.fp !== undefined) return sf(d as { fp: number; range: number; morale: number });
+  if ((d.kind === 'squad' || d.kind === 'hs') && d.fp !== undefined) return sf(d as { fp: number; range: number; morale: number; kind: string });
   return pieceLabel(env, p).replace(/^\S+ /, '').replace(/ leader$/, '');
 };
 const byId = (a: Piece, b: Piece) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -31,7 +32,8 @@ const byId = (a: Piece, b: Piece) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 /**
  * The full ASL Deploy and Recombine entries for the units of `side` in one stack, in the RPh (ASLRB A1.31, A1.32, A2.52).
  * Deploy: one entry per squad, only for the ATTACKER (the DEFENDER never Deploys, ASOP 1.21A, so nothing is shown him); an
- * option per leader who may direct it, with the NTC number; refused squads greyed with the engine's reason. Recombine: one
+ * option per leader who may direct it, with the NTC number, one with no leader for an unarmed squad (A1.31 EXC) and the
+ * automatic Deploy of a Guard squad (A20.5); refused squads greyed with the engine's reason. Recombine: one
  * entry per pair of the side's HS on the map here, either side; refused pairs greyed with the reason. `check` is the
  * engine's validation of an action for the player who would send it.
  */
@@ -42,18 +44,29 @@ export function deployEntries(env: QueryEnv, state: GameState, legal: Action[], 
     for (const sq of unitsHere.filter((p) => p.side === side && defOf(env, p).kind === 'squad').sort(byId)) {
       const m = defOf(env, sq) as { morale: number; reducesTo?: string };
       const morale = env.query('unit.morale', { unit: sq.id }, m.morale);
-      const hs = m.reducesTo ? (counters[m.reducesTo] as { fp: number; range: number; morale: number } | undefined) : undefined;
+      const hs = m.reducesTo ? (counters[m.reducesTo] as { fp: number; range: number; morale: number; kind: string } | undefined) : undefined;
       const label = hs ? t('game.deployEntries.deployInto', { squad: short(env, sq), hs: sf(hs) }) : t('game.deployEntries.deploy', { squad: short(env, sq) });
-      /** The leader directing each option, as the entry names him when he is the only one. */
+      /** The leader directing each option (or its leaderless form), as the entry names it when it is the only one. */
       const directors: string[] = [];
       const options = legal
         .filter((a) => a.type === 'rally.deploy' && a['unit'] === sq.id)
         .map((a): DeployOption => {
+          // The squad detonates a Set DC: the owner records which HS keeps the ability (Q&A [An92] to A23.7).
+          const keep = a['dcKeep'] as 'first' | 'second' | undefined;
+          // An unarmed squad needs no leader (ASLRB A1.31 EXC): its NTC unmodified.
+          if (!a['leader']) {
+            const director = t(keep === 'first' ? 'game.deployEntries.noLeaderKeepFirst' : keep === 'second' ? 'game.deployEntries.noLeaderKeepSecond' : 'game.deployEntries.noLeader', { ntc: morale });
+            directors.push(director);
+            return {
+              label: director,
+              hint: t(keep === 'first' ? 'game.deployEntries.noLeaderHintKeepFirst' : keep === 'second' ? 'game.deployEntries.noLeaderHintKeepSecond' : 'game.deployEntries.noLeaderHint', { morale }),
+              action: { type: 'rally.deploy', unit: sq.id, second: (a['second'] as string[] | undefined) ?? [], ...(keep ? { dcKeep: keep } : {}) },
+              askSplit: swHeldBy(state, sq.id).length >= 2,
+            };
+          }
           const l = state.pieces[a['leader'] as string]!;
           const drm = env.query('unit.leadership', { unit: l.id, for: sq.id }, (defOf(env, l) as { leadership: number }).leadership);
           const signed = `${drm >= 0 ? '+' : ''}${drm}`;
-          // The squad detonates a Set DC: the owner records which HS keeps the ability (Q&A [An92] to A23.7).
-          const keep = a['dcKeep'] as 'first' | 'second' | undefined;
           const leader = short(env, l);
           const director = t(keep === 'first' ? 'game.deployEntries.directorKeepFirst' : keep === 'second' ? 'game.deployEntries.directorKeepSecond' : 'game.deployEntries.director', { leader, drm: signed, ntc: morale - drm });
           directors.push(director);
@@ -64,6 +77,12 @@ export function deployEntries(env: QueryEnv, state: GameState, legal: Action[], 
             askSplit: swHeldBy(state, sq.id).length >= 2,
           };
         });
+      // A Guard squad Deploys automatically, no leader or NTC (ASLRB A20.5): its Guard Deploy is this entry's option.
+      const guard = legal.find((a) => a.type === 'prisoners.guardDeploy' && a['guard'] === sq.id);
+      if (guard) {
+        directors.push(t('game.deployEntries.guard'));
+        options.push({ label: t('game.deployEntries.guard'), hint: t('game.deployEntries.guardHint'), action: { type: 'prisoners.guardDeploy', guard: sq.id }, askSplit: false });
+      }
       if (options.length) {
         const one = hs ? t('game.deployEntries.deployIntoBy', { squad: short(env, sq), hs: sf(hs), director: directors[0]! }) : t('game.deployEntries.deployBy', { squad: short(env, sq), director: directors[0]! });
         out.push({ kind: 'deploy', label: options.length === 1 ? one : `${label}…`, hint: options.length === 1 ? options[0]!.hint : t('game.deployEntries.pickLeader'), disabled: false, options });
@@ -83,6 +102,13 @@ export function deployEntries(env: QueryEnv, state: GameState, legal: Action[], 
       const pair = { a: short(env, a), b: short(env, b) };
       const label = into ? t('game.deployEntries.recombineInto', { ...pair, squad: into }) : t('game.deployEntries.recombine', pair);
       const offer = legal.find((x) => x.type === 'rally.recombine' && (x['units'] as string[]).join() === [a.id, b.id].join());
+      if (offer && !offer['leader']) {
+        // Two unarmed HS or two Guards: no leader present needed (ASLRB A1.32 EXC).
+        const hint = t('game.deployEntries.recombineNoLeaderHint');
+        const noLeader = into ? t('game.deployEntries.recombineIntoNoLeader', { ...pair, squad: into }) : t('game.deployEntries.recombineNoLeader', pair);
+        out.push({ kind: 'recombine', label: noLeader, hint, disabled: false, options: [{ label: t('game.deployEntries.noLeaderNeeded'), hint, action: { type: 'rally.recombine', units: [a.id, b.id] }, askSplit: false }] });
+        continue;
+      }
       if (offer) {
         const l = state.pieces[offer['leader'] as string]!;
         const leader = short(env, l);

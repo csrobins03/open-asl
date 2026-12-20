@@ -40,6 +40,24 @@ describe('the Control line of the hex hover', () => {
     expect(controlLine(engine.env(redactState(engine, s, 'ge')), 'zA10')).toBe('Controlled by: nobody (A26.1)');
   });
 
+  it('a ground Location held apart from its hex: a German beneath a Russian upper level, the hex still Russian (A26.11, A26.13)', () => {
+    const scenario = { ruleset: 'full-asl', firstSide: 'ru', sides: [{ side: 'ru', name: 'Russian', nationality: 'ru', elr: 3 }, { side: 'ge', name: 'German', nationality: 'ge', elr: 3 }] };
+    const { engine, state } = makeEngine({ board: 'z', scenario: scenario as never, modules: ASL, startPhase: 'MPh', pieces: [{ id: 'g1', def: 'ge.467', side: 'ge', hex: 'zM8' }] });
+    const ctl = { hexes: { zK5: 'ru' }, buildings: {}, ground: { zK5: 'ge' } };
+    const s = engine.applyEvents(state, [
+      { type: 'sk1.control', payload: { state: ctl } },
+      { type: 'asl.control.declared', payload: { state: ctl, known: { ge: ctl, ru: ctl } } },
+    ]);
+    expect(controlLine(engine.env(redactState(engine, s, 'ge')), 'zK5')).toBe('Controlled by: Russian; its ground level by German (A26.11)');
+  });
+
+  it('hob-ground-control: the hover of P3 after the German advance beneath the Russian upstairs, from either seat (A26.11)', () => {
+    const g = newGame(scenarioById('asl-testbed-hob')!, 'control-line');
+    let s = g.state;
+    for (const a of fixtureActions(g.engine, s, 'hob-ground-control')) s = g.engine.submit(s, a).state;
+    for (const seat of ['ge', 'ru'] as const) expect(controlLine(g.engine.env(redactState(g.engine, s, seat)), 'uP3'), seat).toBe('Controlled by: Russian; its ground level by German (A26.11)');
+  });
+
   it('the Starter Kit has no Control line', () => {
     const { engine, state } = makeEngine({ board: 'z', scenario: { firstSide: 'ru', sides: [{ side: 'ru', name: 'Russian', nationality: 'ru', elr: 3 }, { side: 'ge', name: 'German', nationality: 'ge', elr: 3 }] } as never, modules: ASL, startPhase: 'MPh', pieces: [{ id: 'g1', def: 'ge.467', side: 'ge', hex: 'zM8' }] });
     expect(controlLine(engine.env(state), 'zM8')).toBeNull();

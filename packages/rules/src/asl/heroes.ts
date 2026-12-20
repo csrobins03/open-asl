@@ -4,14 +4,16 @@ import { Layer } from '@asl/engine';
 import { defOf, statics } from '../common/pieces';
 import type { SmcDef } from '../common/statics';
 import { FP, firedOwnFpThisPhase, type FireAttackCtx, type FireDeclaration, type FireResolvedFn } from '../sk1/fire';
-import { OP, type OrdnanceFireFn } from '../sk2/ordnance';
-import { coveredArc } from '../sk2/status';
+import { OP, type OrdnanceFireFn, type ShotCtx } from '../sk2/ordnance';
+import { coveredArc, isMgOrdnance } from '../sk2/status';
+import type { GunDef } from '../common/statics';
 import { swHeldBy } from '../common/pieces';
 import { locOf } from '../common/location';
 import { P as MP, eliminate, type CasualtyFn, type FailMcFn, type UnitFn } from '../sk1/morale';
 import { moveState } from '../sk1/moveState';
 import { doubleTiming, type MoveState } from '../sk1/movement';
-import { T, gun, isBroken, mmc, pieceOf, setTags, smc, sw, wounds } from '../sk1/status';
+import { T, gun, isBroken, isGoodOrder, isPinned, mmc, pieceOf, setTags, smc, sw, wounds } from '../sk1/status';
+import { personnelAt } from '../common/pieces';
 import { FANATIC, isFanatic } from './fanatic';
 import { DISRUPTED } from './disruption';
 import { HEROIC, HOB_EFFECT, isHeroDef, isHeroLike, isHeroic, type HobEffectFn, type HobEvent } from './heatOfBattle';
@@ -40,7 +42,14 @@ import { ccLeadership } from '../sk1/closeCombat';
  * - His DRM (A15.24): -1 to the IFT/CC DR of any FG he is part of while firing at Normal Range, not contingent on the
  *   Location, cumulative with leadership and other heroes; NA for FT/DC (A22.2) and Fire Lanes (A9.22). A heroic leader
  *   "may not combine his heroic DRM with his leadership DRM": he directs, or he fires.
- * - Weapons (A15.23, Support Weapons Chart note D): a MG at full FP with +1 to the DR, negated by the heroic -1.
+ * - Weapons (A15.23, Support Weapons Chart note D): a MG at full FP with +1 to the DR, negated by the heroic -1. "A hero may
+ *   use a non-MG SW as if he were a leader but applies a -1 DRM to its To Hit or IFT DR": a LATW (BAZ, PSK, PIAT, PF), an ATR
+ *   or a light mortar fired on its To Hit Table takes -1 on the To Hit DR. Reading: it is the heroic DRM itself, put on the
+ *   To Hit DR that A15.24 (an "IFT/CC resolution DR") does not reach; a non-MG SW resolved on the IFT has A15.24's -1 already,
+ *   and a FT or DC none (A15.24 "NA for FT/DC attacks"; A22.2 "no DRM due to leadership/heroism"). A BAZ or PSK, a SW
+ *   "normally requiring two men" (SW Chart: SMC "C, D"), he fires alone "by adding +1 to its To Hit ... DR (which is negated
+ *   by the heroic DRM)": +1 and -1. With a second Good Order SMC there it is fired at full effect (note C): the -1 alone. A
+ *   mortar ≤ 82mm fired as if it were a light mortar is a Gun (A21.13 EXC): "his heroic DRM does not apply".
  * - A15.23 "A hero forfeits his own inherent FP during any phase in which he uses a SW": his SW use of the phase (an IFT
  *   attack, helping fire a MG, an ordnance shot, a PF check) is the `heroSw` tag, off as the phase ends; his inherent FP of
  *   the phase is in the fire log (`firedOwnFpThisPhase`). A Gun he fires "as if ... fired by an enemy crew" forfeits it
@@ -156,6 +165,15 @@ const holderOf = (env: Parameters<typeof isHeroLike>[0], weapon: PieceId): Piece
   return w?.loc.kind === 'held' ? w.loc.by : undefined;
 };
 
+/**
+ * A15.23: why `unit`, a hero who has used a SW this phase (fired or helped fire one, a PF or MOL check, or destroyed one,
+ * A9.73), may not fire his own inherent FP in it, whatever the target; null when he may (or he is no hero). The fire wheel
+ * greys "Fire" with it when no other unit of the stack may fire, and leaves him out of a stack's attack otherwise.
+ */
+export function heroOwnFpForfeit(env: Parameters<typeof isHeroLike>[0], unit: PieceId): string | null {
+  return heroAt(env, unit)?.tags[HERO_SW] === true ? FORFEIT : null;
+}
+
 /** A15.23: why this IFT declaration both uses a hero's SW and fires his inherent FP in one phase, or null. */
 function heroForfeitIllegal(env: Parameters<typeof isHeroLike>[0], decl: FireDeclaration): string | null {
   const swUsers = new Set<PieceId>([...decl.sw.map((w) => holderOf(env, w)).filter((h): h is PieceId => !!h), ...Object.values(decl.mgHelpers ?? {})]);
@@ -192,6 +210,19 @@ function heroCaIllegal(env: Parameters<typeof isHeroLike>[0], weapon: PieceId): 
   const d = heroGun(env, weapon);
   if (!d || !heroAt(env, holderOf(env, weapon)) || d.mount !== 'NT' || d.m >= 9) return null;
   return 'A hero cannot change the Covered Arc of a NT Gun unless its M# is 9 or more (ASLRB A15.23)';
+}
+
+/** A non-MG SW fired on a To Hit Table (A15.23): a LATW, an ATR or a light mortar SW; never a Gun or a MG. */
+const nonMgSw = (def: GunDef) => !def.vehicle && !def.maMg && !isMgOrdnance(def) && (!!def.light || !!def.latw || def.type === 'ATR');
+/** A SW "normally requiring two men to fire" on its To Hit Table (A15.23; SW Chart: SMC "C, D"): a BAZ or PSK. */
+const twoManLatw = (def: GunDef) => !!def.latw && (def.type === 'BAZ' || def.type === 'PSK');
+/** The hero firing a non-MG SW in this shot (A15.23), or undefined. */
+const heroSwShot = (env: Parameters<typeof isHeroLike>[0], sc: ShotCtx) => (nonMgSw(sc.def) && !sc.asLightMortar ? heroAt(env, sc.firer) : undefined);
+/** A hero firing a BAZ or PSK with no second Good Order, unpinned SMC in his Location (A15.23; SW Chart notes C, D). */
+function heroAloneTwoMan(env: Parameters<typeof isHeroLike>[0], sc: ShotCtx): boolean {
+  const h = heroSwShot(env, sc);
+  if (!h || !twoManLatw(sc.def) || h.loc.kind !== 'hex') return false;
+  return !personnelAt(env, locOf(env.state, h)!, h.side).some((p) => p.id !== h.id && smc(env, p) && isGoodOrder(env, p) && !isPinned(p));
 }
 
 /** Records a hero's SW use of the phase (A15.23). */
@@ -349,6 +380,11 @@ export const aslHeroesModule: RuleModule = {
       apply: (v, { attack }, env) => v + heroMgParts(env, attack),
     });
 
+    // A15.23: a non-MG SW "as if he were a leader but applies a -1 DRM to its To Hit ... DR"; a BAZ/PSK alone +1 (SW Chart D).
+    r.contribute({ id: 'asl.hero.swThDrm', query: 'ordnance.thDrm', ref: 'ASLRB A15.23', label: '-1 hero using a non-MG SW', when: (sc, env) => !!heroSwShot(env, sc), apply: (v) => v - 1 });
+    r.contribute({ id: 'asl.hero.twoManTh', query: 'ordnance.thDrm', ref: 'ASLRB A15.23; SW Chart note D', label: (sc) => `+1 hero firing a ${sc.def.type} alone`, when: (sc, env) => heroAloneTwoMan(env, sc), apply: (v) => v + 1 });
+    r.contribute({ id: 'asl.hero.loneLatw', query: 'ordnance.loneSmcLatw', ref: 'ASLRB A15.23; SW Chart note D', apply: (v, { unit }, env) => v || !!heroAt(env, unit) });
+
     // A15.23: his inherent FP or a SW in a phase, never both.
     r.contribute({ id: 'asl.hero.swForfeit', query: 'fire.illegal', ref: 'ASLRB A15.23', apply: (v, { decl }, env) => v ?? heroForfeitIllegal(env, decl) });
     r.contribute({
@@ -369,6 +405,18 @@ export const aslHeroesModule: RuleModule = {
       markHeroSw(ctx, holder);
       if (big && ctx.state.pieces[shot.weapon]) setTags(ctx, shot.weapon, { [HERO_GUN]: ctx.state.turn });
       return out;
+    });
+    // A9.73: a SW or Gun destroyed by its possessor "counts as use of a SW": a hero who destroys one forfeits his inherent FP
+    // for the phase (A15.23). One who has fired it may not destroy one: the weapon could no longer be fired by him then (A9.73
+    // "would otherwise still be allowed to fire it"). A deliberate malfunction is no use (A9.73).
+    // The possessor's count of such uses (`swDestroyed`) is the record: a hero's going up marks his SW use.
+    r.on<{ id: PieceId; tags: Record<string, unknown> }>({
+      id: 'asl.hero.swDestroyed',
+      event: 'piece.tagged',
+      handler(ctx, ev) {
+        const n = ev.payload.tags[T.swDestroyed];
+        if (typeof n === 'number' && n > 0) markHeroSw(ctx, ev.payload.id);
+      },
     });
     // "Each PF check constitutes the use of a SW" (SK4 4.4.2), whether or not it yields a shot.
     r.on<{ unit: PieceId }>({ id: 'asl.hero.pfCheck', event: 'sk3.pf.check', handler: (ctx, ev) => markHeroSw(ctx, ev.payload.unit) });

@@ -184,7 +184,7 @@ describe('A12.15 a SMC revealed alone may be overrun (A4.15)', () => {
   const leaderOnly: PieceSpec[] = [{ id: 'l1', def: 'ru.L91', side: 'ru', hex: 'zK5', tags: { concealed: true } }, cz('q1', 'ru', 'zK5'), cz('q2', 'ru', 'zK5')];
   const leaderAndSquad: PieceSpec[] = [{ id: 'l1', def: 'ru.L91', side: 'ru', hex: 'zK5', tags: { concealed: true } }, { id: 'r1', def: 'ru.447', side: 'ru', hex: 'zK5', tags: { concealed: true } }, cz('q1', 'ru', 'zK5')];
 
-  it('the ATTACKER is asked, on the map at the Location, at double the entry MF; overrunning with nothing else real there removes the Dummies and makes the OVR', () => {
+  it('the ATTACKER is asked, on the map at the Location, at the entry\'s MF only; overrunning with nothing else real there removes the Dummies and makes the OVR (A4.15; Q&A to A4.15 & A12.15: "Additional MF NA")', () => {
     // Detection: the Dummy beneath the top rolls 2, the leader 5 (revealed alone); the OVR NTC 2+1 (woods TEM) vs Morale 7.
     const { engine, t } = enter(leaderOnly, [2, 5, 1, 1, 6, 6, 6, 6]);
     const d = engine.currentDecision(t.state)!;
@@ -192,15 +192,35 @@ describe('A12.15 a SMC revealed alone may be overrun (A4.15)', () => {
     expect(d.owner).toBe('ge');
     // The question shows what the Random Selection revealed (the counter, not its id); the step is suspended until it is
     // answered, and no view holds the suspended resolution.
-    expect(d.data).toMatchObject({ loc: 'zK5', def: 'ru.L91', from: 'zK4', mf: 4 });
-    for (const v of ['ge', 'ru', null] as const) expect(redactState(engine, t.state, v).decisions.at(-1)!.data, String(v)).toEqual({ loc: 'zK5', def: 'ru.L91', from: 'zK4', mf: 4 });
+    expect(d.data).toMatchObject({ loc: 'zK5', def: 'ru.L91', from: 'zK4', mf: 2 });
+    for (const v of ['ge', 'ru', null] as const) expect(redactState(engine, t.state, v).decisions.at(-1)!.data, String(v)).toEqual({ loc: 'zK5', def: 'ru.L91', from: 'zK4', mf: 2 });
     const t2 = act(engine, t.state, { type: 'cz.ovr', ovr: true } as never);
     expect(events(t2, 'asl.cz.ovr')).toHaveLength(1);
     expect(t2.state.pieces['l1']!.tags['concealed']).toBeUndefined();
     expect(events(t2, 'asl.ovr.ntc')).toHaveLength(1);
     expect(czAt(engine.env(t2.state), 'zK5', 'ru')).toHaveLength(0);
     expect(t2.state.pieces['g1']!.loc).toMatchObject({ hex: 'zK5' });
-    expect((t2.state.ext['sk1.move'] as { spent: Record<string, number> }).spent['g1']).toBe(4);
+    expect((t2.state.ext['sk1.move'] as { spent: Record<string, number> }).spent['g1']).toBe(2);
+  });
+
+  it('a failed OVR NTC after the Detection: the squad is returned and done, the entry\'s MF spent where it returns; next MPh it moves normally (Q&A [K33] to A4.15, A12.15)', () => {
+    // Detection: the Dummy 2, the leader 5; the OVR NTC 6+6 +1 (woods) > 7.
+    const { engine, t } = enter(leaderOnly, [2, 5, 6, 6, 6, 6, 6, 6]);
+    let s = act(engine, t.state, { type: 'cz.ovr', ovr: true } as never).state;
+    expect(s.pieces['g1']!.loc).toMatchObject({ hex: 'zK4' });
+    expect(s.pieces['g1']!.tags).toMatchObject({ moved: true, ovrFailed: true });
+    expect(s.pieces['l1']!.loc).toMatchObject({ hex: 'zK5' });
+    // The stack's MPh is over: nothing more for it, the turn goes on.
+    const ms = s.ext['sk1.move'] as { units: string[]; spent: Record<string, number> } | undefined;
+    expect(!ms || ms.units.length === 0 || ms.spent['g1'] === 2).toBe(true);
+    for (let i = 0; i < 60 && !(s.attacker === 'ge' && s.phase === 'MPh' && s.turn === 2); i++) {
+      const d = engine.currentDecision(s)!;
+      const legal = engine.legalActions(s, d.owner);
+      s = act(engine, s, legal.find((x) => x.type === 'endPhase') ?? legal.find((x) => x.type === 'move.end') ?? legal.find((x) => x.type === 'defPass') ?? legal.find((x) => String(x.type).endsWith('pass')) ?? legal[0]!).state;
+    }
+    expect([s.attacker, s.phase]).toEqual(['ge', 'MPh']);
+    expect(s.pieces['g1']!.tags['ovrFailed']).toBeUndefined();
+    expect(engine.legalActions(s, 'ge')).toContainEqual(expect.objectContaining({ type: 'move.start', units: ['g1'] }));
   });
 
   it('overrunning where another real unit is under the "?" reveals it, and the mover is forced back as usual', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, GameState } from '@asl/engine';
-import { ASL_TESTBED_DEPLOY_SCENARIO, ASL_TESTBED_SCENARIO, fixtureActions, newGame } from '@asl/content';
+import { ASL_TESTBED_DEPLOY_SCENARIO, ASL_TESTBED_PRISONERS_SCENARIO, ASL_TESTBED_SCENARIO, fixtureActions, newGame } from '@asl/content';
 import { deployEntries } from '../src/game/deployEntries';
 
 /*
@@ -38,6 +38,18 @@ describe('RPh wheel: Deploy and Recombine entries', () => {
     expect(after.find((e) => e.label.startsWith('Deploy 5-4-8'))).toMatchObject({ disabled: true, hint: expect.stringMatching(/directed a Deployment this RPh.*\(A1\.31, A10\.7\)/) });
     // The 8-0 stack in S5 still offers its own squads.
     expect(at(s).entries('uS5').filter((e) => !e.disabled).map((e) => e.label).sort()).toEqual(['Deploy 4-4-7 into two 2-3-7 (8-0 (+0): NTC ≤ 7)', 'Deploy 4-6-7 into two 2-4-7 (8-0 (+0): NTC ≤ 7)']);
+  });
+
+  it('no leader needed: the free Unarmed squad\'s Deploy (A1.31 EXC); the Guard squad\'s Deploy is its automatic one (A20.5)', () => {
+    const u = load(ASL_TESTBED_PRISONERS_SCENARIO, 'pw-unarmed-deploy');
+    const unarmedHex = u.at(u.state).entries('uQ6');
+    expect(unarmedHex).toEqual([expect.objectContaining({ kind: 'deploy', label: 'Deploy Unarmed squad into two Unarmed HS (No leader needed (unarmed): NTC ≤ 6)', disabled: false })]);
+    expect(unarmedHex[0]!.options[0]!.action).toEqual({ type: 'rally.deploy', unit: expect.any(String), second: [] });
+    const g = load(ASL_TESTBED_PRISONERS_SCENARIO, 'pw-guard');
+    const p2 = g.at(g.state).entries('uP2');
+    const guard = p2.find((e) => e.kind === 'deploy' && !e.disabled && e.options.some((o) => o.action['type'] === 'prisoners.guardDeploy'));
+    expect(guard).toBeDefined();
+    expect(guard!.options).toEqual([expect.objectContaining({ label: 'Guard: automatic, no leader or NTC', action: { type: 'prisoners.guardDeploy', guard: expect.any(String) } })]);
   });
 
   it('a Russian squad is greyed with A25.2 in the Russian RPh', () => {

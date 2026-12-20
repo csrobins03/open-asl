@@ -2,7 +2,7 @@ import type { Action, Ctx, Decision, HexId, Piece, PieceId, QueryEnv, RuleModule
 import { byId, defOf, isVehicleDef, otherSide, statics } from '../common/pieces';
 import { hexOfLoc, locKey, locationsOf, parseLoc, type LocId } from '../common/location';
 import { PHASE_DECISION } from '../common/turn';
-import { storedControl } from '../sk1/scenario';
+import { groundControlOf, storedControl } from '../sk1/scenario';
 import { T, fireMarker, isBroken, isGoodOrder, isPinned, mmc, setTags, smc } from '../sk1/status';
 import { fortifiedState, isFortified, revealFortified } from '../sk1/fortified';
 import { isHidden } from '../sk2/status';
@@ -140,7 +140,7 @@ function knownUnbrokenEnemy(env: QueryEnv, building: string, side: SideId): Piec
 export function uncontrolledHexes(env: QueryEnv, building: string, side: SideId): HexId[] {
   const view = controlViewOf(env, storedControl(env), side);
   const ground = new Set(mopUpLocs(env, building).filter((l) => parseLoc(l).level === 0));
-  return buildingHexes(env, building).filter((h) => ground.has(h) && view.hexes[h] !== side);
+  return buildingHexes(env, building).filter((h) => ground.has(h) && groundControlOf(view, h) !== side);
 }
 
 /** The uncontrolled ground Locations of the building none of `units` is within two hexes of (A12.153). */

@@ -4,6 +4,7 @@ import { simpleDeclarations, type FireDeclaration, type FireMode } from '../src/
 import { sk2CoreModules } from '../src/sk2';
 import { sk3CoreModules } from '../src/sk3';
 import { RU_VS_GE, act, makeEngine, type PieceSpec } from './fixtures';
+import { aslFlamethrowerModule } from '../src/asl/flamethrower';
 
 /*
  * The Flamethrower's line of fire and its use per Player Turn (ASLRB A22.32, A22.3; SK4 4.2 is silent on both):
@@ -29,37 +30,61 @@ function playUntil(engine: Engine, state: GameState, until: (s: GameState) => bo
   return s;
 }
 
-describe('no FT Long Range attack through an obstructed LOS (ASLRB A22.32)', () => {
-  /** German PFPh: an elite crew (X# 10) with a FT in yM8, Russians in yM6; `between` is yM7's terrain. */
-  const game = (terrain: Record<string, string>, dice: number[], more: PieceSpec[] = []) =>
+describe('a FT at Long Range through a LOS Hindrance: an attack at its DRM, in the Starter Kit (SK1 4.2, SK4 4.2) and in full ASL (ASLRB A22.1, A6.7)', () => {
+  /*
+   * A22.32's "cannot attack at Long Range if the LOS is obstructed" means a blocked LOS (an obstacle, A6.2): a LOS
+   * Hindrance "hinders such fire ... but not sufficiently to prevent it entirely" (A6.7), and "FT FP is affected by LOS
+   * Hindrances" (A22.1). German PFPh: an elite crew (X# 10) with a FT in yM8, Russians in yM6; `between` is yM7's terrain.
+   * `asl`: the full ASL FT.
+   */
+  const game = (terrain: Record<string, string>, dice: number[], more: PieceSpec[] = [], asl = false) =>
     makeEngine({
       terrain: Object.fromEntries(Object.entries(terrain).map(([h, t]) => [h, { terrain: t }])) as never,
       pieces: [{ id: 'r', def: 'ru.447', side: 'ru', hex: 'yM6' }, { id: 'sq', def: 'ge.228c', side: 'ge', hex: 'yM8' }, { id: 'ft', def: 'ge.FT', side: 'ge', heldBy: 'sq' }, ...more],
       scenario: { ...RU_VS_GE, firstSide: 'ge' },
-      extra,
+      extra: asl ? [...extra, aslFlamethrowerModule] : extra,
       startPhase: 'PFPh',
       dice,
     });
   const fire = (engine: Engine, s: GameState, vsVehicle?: string) => act(engine, s, { type: 'fire', decl: { units: [], sw: ['ft'], target: 'yM6', ...(vsVehicle ? { vsVehicle } : {}) } });
 
-  it('an orchard between: declared, then no attack; the FT has fired and its DR is made for its X#', () => {
-    const { engine, state } = game({ yM7: 'orchard' }, [2, 3]);
+  for (const asl of [false, true]) {
+    const rules = asl ? 'full ASL' : 'Starter Kit';
+    it(`${rules}: an orchard between is a +1 Hindrance DRM on the Long Range attack at 12 FP`, () => {
+      const { engine, state } = game({ yM7: 'orchard' }, [2, 3, 6, 6], [], asl);
+      const r = fire(engine, state);
+      expect(ev(r, 'sk1.fire.noLos')).toEqual([]);
+      const attack = ev(r, 'sk1.fire.attack')[0] as { fp: number; drm: number; explain: { label: string }[] };
+      expect(attack).toMatchObject({ fp: 12, drm: 1 });
+      expect(attack.explain.map((e) => e.label).join(' ')).toMatch(/Hindrance/);
+      expect(r.state.pieces['ft']!.tags['fire']).toBe('prep');
+    });
+
+    it(`${rules}: a wreck between hinders it too (a vehicle or wreck Hindrance, SK4 7.4.1): an attack, at +1`, () => {
+      const { engine, state } = game({}, [2, 3, 6, 6], [{ id: 'w', def: 'ru.T34M43', side: 'ru', hex: 'yM7', tags: { vca: 0, ca: 0, wreck: true } }], asl);
+      const r = fire(engine, state);
+      expect(ev(r, 'sk1.fire.noLos')).toEqual([]);
+      expect(ev(r, 'sk1.fire.attack')[0]).toMatchObject({ fp: 12, drm: 1 });
+    });
+
+    it(`${rules}: a FT predesignating an AFV at Long Range makes its To Kill attempt through an orchard`, () => {
+      const { engine, state } = game({ yM7: 'orchard' }, [2, 1], [{ id: 't34', def: 'ru.T34M43', side: 'ru', hex: 'yM6', tags: { vca: 0, ca: 0 } }], asl);
+      const r = fire(engine, state, 't34');
+      expect(ev(r, 'sk1.fire.noLos')).toEqual([]);
+      expect(ev(r, 'sk3.toKill')).toHaveLength(1);
+      expect(r.state.pieces['ft']!.tags['fire']).toBe('prep');
+    });
+  }
+
+  it('full ASL: a blocked LOS still allows no attack; the FT has fired and its DR is made for its X# (A6.11)', () => {
+    const { engine, state } = game({ yM7: 'woods' }, [2, 3], [], true);
     // Declared as any attack (no LOS check before it, A6.11).
     expect(illegal(engine, state, { units: [], sw: ['ft'], target: 'yM6' }, 'prep')).toBeNull();
     const r = fire(engine, state);
     expect(ev(r, 'sk1.fire.attack')).toEqual([]);
-    expect(ev(r, 'sk1.fire.noLos')[0]).toMatchObject({ attack: { parts: ['ft'] }, obstructed: true, dr: [2, 3] });
-    expect(ev(r, 'sk1.fire.result')).toEqual([]);
+    expect(ev(r, 'sk1.fire.noLos')[0]).toMatchObject({ attack: { parts: ['ft'] }, dr: [2, 3] });
+    expect(ev(r, 'sk1.fire.noLos')[0]).not.toHaveProperty('obstructed');
     expect(r.state.pieces['ft']!.tags['fire']).toBe('prep');
-    expect(r.state.pieces['r']!.tags['broken']).toBeUndefined();
-    // An Original DR ≥ its X# still removes it.
-    const x = game({ yM7: 'orchard' }, [5, 5]);
-    expect(fire(x.engine, x.state).state.pieces['ft']!.loc.kind).toBe('eliminated');
-  });
-
-  it('a wreck between obstructs it too (a vehicle or wreck Hindrance, SK4 7.4.1)', () => {
-    const { engine, state } = game({}, [2, 3], [{ id: 'w', def: 'ru.T34M43', side: 'ru', hex: 'yM7', tags: { vca: 0, ca: 0, wreck: true } }]);
-    expect(ev(fire(engine, state), 'sk1.fire.noLos')[0]).toMatchObject({ obstructed: true });
   });
 
   it('a clear LOS: the Long Range attack at 12 FP; a Hindrance in the target hex itself obstructs nothing between', () => {
@@ -82,18 +107,6 @@ describe('no FT Long Range attack through an obstructed LOS (ASLRB A22.32)', () 
     });
     const r = act(engine, state, { type: 'fire', decl: { units: [], sw: ['ft'], target: 'yM6' } });
     expect(ev(r, 'sk1.fire.attack')[0]).toMatchObject({ fp: 24 });
-  });
-
-  it('a FT predesignating an AFV at Long Range: no To Kill attempt through an orchard', () => {
-    const { engine, state } = game({ yM7: 'orchard' }, [2, 3], [{ id: 't34', def: 'ru.T34M43', side: 'ru', hex: 'yM6', tags: { vca: 0, ca: 0 } }]);
-    const r = fire(engine, state, 't34');
-    expect(ev(r, 'sk3.toKill')).toEqual([]);
-    expect(ev(r, 'sk1.fire.noLos')[0]).toMatchObject({ obstructed: true, dr: [2, 3] });
-    expect(r.state.pieces['t34']!.tags['wreck']).toBeUndefined();
-    expect(r.state.pieces['ft']!.tags['fire']).toBe('prep');
-    // Through a clear LOS it rolls (TK 4 at Long Range; DR 2+1 = 3 kills).
-    const clear = game({}, [2, 1], [{ id: 't34', def: 'ru.T34M43', side: 'ru', hex: 'yM6', tags: { vca: 0, ca: 0 } }]);
-    expect(ev(fire(clear.engine, clear.state, 't34'), 'sk3.toKill')[0]).toMatchObject({ result: 'kill' });
   });
 
   it('asked with its own hex as a stand-in target, a FT that has fired is refused for having fired, not for the hex', () => {

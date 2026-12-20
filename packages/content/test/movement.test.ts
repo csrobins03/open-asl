@@ -77,6 +77,23 @@ describe('T7 movement fixtures', () => {
     expect(f.state.pieces[f.unit('ru', 'ru.426', 1)]!.tags['hip']).toBeUndefined();
   });
 
+  it('dash-bypass: the 4-4-7 in BB4 may Dash round the woods of the CC4 Woods-Road hex to CC3 for 1 + 2 MF, or through them for 2 + 2 (A4.63, A4.31; Q&A to A4.63)', () => {
+    const f = fixture(ASL_TESTBED_MOVEMENT_SCENARIO, 'dash-bypass');
+    const sq = f.unit('ge', 'ge.447', 1);
+    expect(f.state.pieces[sq]!.loc).toMatchObject({ hex: 'uBB4' });
+    f.act({ type: 'move.start', units: [sq] });
+    expect(dashOptions(f.engine.env(f.state)).filter((o) => o.road === 'uCC4' && o.to === 'uCC3')).toEqual([
+      { road: 'uCC4', to: 'uCC3', cost: 4, openGround: false },
+      { road: 'uCC4', to: 'uCC3', cost: 3, openGround: false, bypass: ['uBB3'] },
+    ]);
+    f.act({ type: 'move.dash', road: 'uCC4', to: 'uCC3', bypass: ['uBB3'] });
+    f.settle('ge');
+    expect(moveState(f.engine.env(f.state))).toMatchObject({ hex: 'uCC4', bypass: { hex: 'uCC4' }, dash: { road: 'uCC4', to: 'uCC3', bypass: ['uBB3'] } });
+    expect(offered(f, 'move.step').map((a) => a['to'])).toEqual(['uCC3']);
+    f.act({ type: 'move.step', to: 'uCC3' });
+    expect(f.state.pieces[sq]!.loc).toMatchObject({ hex: 'uCC3' });
+  });
+
   it('ovr-leader: the 9-2 stack may overrun the 7-0 in N10 by the leader\'s NTC or each squad\'s; passing, the Russian answers first (A4.15, A4.151)', () => {
     const stack = (f: FixtureBuilder) => [f.unit('ge', 'ge.L92'), f.unit('ge', 'ge.838'), f.unit('ge', 'ge.548')].sort();
     const f = seeded(

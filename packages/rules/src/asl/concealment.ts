@@ -2512,11 +2512,15 @@ function detectionOnEntry(ctx: Ctx, ms: MoveState, to: LocId, cost: number): 'on
 export const CZ_OVR_DECISION = 'czOvr';
 export type CzOvrAction = Action & { type: 'cz.ovr'; ovr: boolean };
 
-/** Whether the moving stack could overrun the lone SMC just revealed in `to` at double the entry's MF (A12.15 "if possible", A4.15). */
+/**
+ * Whether the moving stack could overrun the lone SMC just revealed in `to` (A12.15 "if possible", A4.15). No MF beyond the
+ * entry's are needed: "Does a unit that reveals an SMC through Detection that wishes to do an Infantry OVR need to spend the
+ * additional MF ...? A. Additional MF NA." (Q&A [K33] to A4.15 & A12.15), so the stack needs only the entry's own MF.
+ */
 function ovrAfterDetection(env: QueryEnv, ms: MoveState, to: LocId, cost: number): boolean {
   if (ovrIllegal(env, { ...ms, units: ms.units.filter((u) => !isCz(env.state.pieces[u])) }, to) || !ovrTarget(env, to)) return false;
   const mmcs = ms.units.filter((u) => !!mmc(env, pieceOf(env, u)));
-  return mmcs.every((u) => (ms.allowance[u] ?? 0) - (ms.spent[u] ?? 0) >= 2 * cost);
+  return mmcs.every((u) => (ms.allowance[u] ?? 0) - (ms.spent[u] ?? 0) >= cost);
 }
 
 /**
@@ -2558,7 +2562,7 @@ function detectAt(ctx: Ctx, ms: MoveState, to: LocId, cost = 0): 'on' | 'gone' |
   // question carries what the Random Selection showed (the SMC's counter, never its id), and the step resumes with it.
   let ovr = false;
   if (cost > 0 && revealed.length === 1 && smc(ctx, pieceOf(ctx, revealed[0]!)) && ovrAfterDetection(ctx, moveState(ctx) ?? ms, to, cost)) {
-    const a = (ctx.answer() ?? ctx.suspend({ kind: CZ_OVR_DECISION, owner: ctx.state.attacker, deadlineClass: 'interrupt', data: { loc: to, def: pieceOf(ctx, revealed[0]!).defId, from: ms.hex ?? null, mf: 2 * cost } })) as CzOvrAction;
+    const a = (ctx.answer() ?? ctx.suspend({ kind: CZ_OVR_DECISION, owner: ctx.state.attacker, deadlineClass: 'interrupt', data: { loc: to, def: pieceOf(ctx, revealed[0]!).defId, from: ms.hex ?? null, mf: cost } })) as CzOvrAction;
     if (a.ovr) {
       ctx.emit('asl.cz.ovr', { loc: to, smc: revealed[0]! });
       if (realConcealedAt(ctx, to, enemy).length) {
@@ -2842,8 +2846,14 @@ export const aslCzDetectModule: RuleModule = {
     r.procedure<MoveEnterFn>(MOVE_ENTER, (next) => (ctx, ms, to, cost, woods, extra) => {
       const r = concealmentActive(ctx) ? detectionOnEntry(ctx, ms, to, cost) : 'on';
       if (r === 'done') return;
-      // The SMC revealed alone is overrun: the OVR NTC and the entry at double the MF (A12.15, A4.15).
-      if (r === 'ovr') return ovrEnter(ctx, alive(ctx, moveState(ctx) ?? ms), to, 2 * cost, woods, extra, ovrTarget(ctx, to)!, (c, m, t, k, w, x) => next?.(c, m, t, k, w, x));
+      // The SMC revealed alone is overrun: the OVR NTC taken in the enemy Location (A4.15 "or in the enemy Location in the
+      // case of entry of a Location containing only a concealed SMC") and the entry at its own MF, no more (Q&A [K33] to
+      // A4.15 & A12.15). On a failed NTC "The MMC is returned and done" (Q&A [K33] to A4.15): forced back as by Detection,
+      // the MF spent in the Location it returns to, its MPh over, open to Defensive First Fire there (A12.15).
+      if (r === 'ovr') {
+        const cur = alive(ctx, moveState(ctx) ?? ms);
+        return ovrEnter(ctx, cur, to, cost, woods, extra, ovrTarget(ctx, to)!, (c, m, t, k, w, x) => next?.(c, m, t, k, w, x), (c) => bounce(c, cur, to, cost));
+      }
       next?.(ctx, ms, to, cost, woods, extra);
     });
     r.event<{ loc: LocId; smc: PieceId }>({ type: 'asl.cz.ovr', apply() {} });

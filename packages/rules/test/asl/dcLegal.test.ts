@@ -47,6 +47,18 @@ describe('the Throw in the lists of legal attacks (ASLRB A23.6)', () => {
   });
 });
 
+describe('a berserk unit\'s Throw in the lists (ASLRB A23.6 "(or berserk)", A15.431 "DC can only be Thrown")', () => {
+  it('offered in the AFPh, never in the PFPh (A15.432); never Set', () => {
+    const pieces: PieceSpec[] = [ru('r1', 'uM6', 'ru.447', { berserk: true }), dc('d1', 'r1'), ge('g', 'uM5'), ge('gfar', 'uA1')];
+    const afph = game({ pieces, phase: 'AFPh' });
+    expect(throws(afph.engine, afph.state, 'ru')).toEqual([{ type: 'fire', decl: { units: [], sw: ['d1'], target: 'uM5', dcThrow: 'r1' } }]);
+    const pfph = game({ pieces, phase: 'PFPh' });
+    expect(throws(pfph.engine, pfph.state, 'ru')).toEqual([]);
+    const mph = game({ pieces: [ru('r1', 'uK5', 'ru.447', { berserk: true }), dc('d1', 'r1'), ...FAR], phase: 'MPh' });
+    expect(legal(mph.engine, mph.state, 'ru').filter((a) => a['type'] === 'move.setDc')).toEqual([]);
+  });
+});
+
 describe('Setting and detonating in the lists (ASLRB A23.7)', () => {
   it('the MPh before any stack moves: each DC a unit may Set, alone and with a leader assisting', () => {
     const { engine, state } = game({ pieces: [ru('r1', 'uK5'), dc('d1', 'r1'), ru('l', 'uK5', 'ru.L81'), ...FAR] });

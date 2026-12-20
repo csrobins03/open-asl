@@ -4,7 +4,7 @@ import { ASL_TESTBED_MOVEMENT_SCENARIO, fixtureActions, newGame } from '@asl/con
 import { aslCoreModules, sk2CoreModules, sk3CoreModules, moveState } from '@asl/rules';
 import { act, makeEngine, RU_VS_GE } from '../../../packages/rules/test/fixtures';
 import { describeEvents } from '../src/game/describe';
-import { previewMovingSelection, dashEndHexes, dashEntry, dashTargets, evadeEntries, lateDoubleTimeEntries, minimumMoveNote, moveEndsItself, moveGoesOn, moveIntoEntry, ovrStep, tpbfPanel } from '../src/game/movementEntries';
+import { previewMovingSelection, dashBypassLine, dashEndHexes, dashEntry, dashTargets, evadeEntries, lateDoubleTimeEntries, minimumMoveNote, moveEndsItself, moveGoesOn, moveIntoEntry, ovrStep, tpbfPanel } from '../src/game/movementEntries';
 import { EXIT_ENTRY, EXIT_HINT } from '../src/game/movementEntries';
 
 /*
@@ -89,6 +89,27 @@ describe('movement wheel entries', () => {
     expect(moveState(g.engine.env(after))).toMatchObject({ hex: 'uO9', dash: { road: 'uO9', to: 'uN9' } });
     // Routes of different cost give the end hex the range.
     expect(dashEndHexes([2, 3].map((cost, i) => ({ road: ['uN8', 'uO9'][i]!, to: 'uN9', cost, badge: '', warning: null })))[0]!.badge).toBe('Dash 2–3 MF · 2 roads');
+  });
+
+  it('dash-bypass: CC3 is reached through the CC4 woods or round them in Bypass; the map lists both ways, and the log names the Bypass (A4.63, A4.31; Q&A to A4.63)', () => {
+    const { g, state, submit, unit } = load('dash-bypass');
+    const s = submit(state, { type: 'move.start', units: [unit(state, 'ge', 'ge.447', 1)] });
+    const env = g.engine.env(s);
+    const cc3 = dashEndHexes(dashTargets(env)).find((e) => e.to === 'uCC3')!;
+    expect([cc3.badge, cc3.routes.map((r) => [r.via, r.bypass ?? null])]).toEqual(['Dash 3–4 MF · 3 ways', [['via BB3 · 3 MF', null], ['via CC4 · 4 MF', null], ['Bypass CC4 along CC4-BB3 · 3 MF', ['uBB3']]]]);
+    const d = g.engine.currentDecision(s)!;
+    const t = g.engine.submit(s, { type: 'move.dash', road: 'uCC4', to: 'uCC3', bypass: ['uBB3'], side: d.owner, decisionId: d.id } as Action);
+    expect(describeEvents(g.engine.env(t.state), t.events).map((l) => l.text).join('\n')).toMatch(/Dash(es)? from BB4 in Bypass of CC4 \(along its hexsides with BB3\) to CC3 \(ASLRB A4\.63, A4\.3\)/);
+    expect(dashEntry(g.engine.env(t.state))).toMatchObject({ label: 'Dashing to CC3' });
+    // In Bypass of CC4 the Dash's only next step is CC3: the panel says so and never offers the woods (A4.63).
+    const ms = moveState(g.engine.env(t.state))!;
+    expect(ms.bypass?.hex).toBe('uCC4');
+    expect(dashBypassLine(ms)).toBe('its next step can only be CC3, the end hex of its Dash (ASLRB A4.63)');
+    const d2 = g.engine.currentDecision(t.state)!;
+    expect(g.engine.validate(t.state, { type: 'move.step', to: 'uCC4', side: d2.owner, decisionId: d2.id } as Action)).toBeTruthy();
+    expect(g.engine.validate(t.state, { type: 'move.step', to: 'uCC3', side: d2.owner, decisionId: d2.id } as Action)).toBeNull();
+    // A stack in Bypass without a Dash keeps the A4.32 line.
+    expect(dashBypassLine({ ...ms, dash: undefined } as typeof ms)).toBeNull();
   });
 
   it.each([false, true])('allows ordinary movement into disrupted enemies (with squad: %s) (#338)', (withSquad) => {

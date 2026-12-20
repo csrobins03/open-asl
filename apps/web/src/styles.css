@@ -1004,6 +1004,15 @@ input[type='checkbox'] { accent-color: var(--brass); width: 16px; height: 16px; 
 .cc-unit i { background: #333a33; font: 600 9px var(--font-head); display: grid; place-items: center; text-align: center; overflow: hidden; }
 .cc-unit small { font: 700 9px var(--font-head); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .cc-unit.small img, .cc-unit.small i { width: 40px; height: 40px; }
+.cc-face { position: relative; display: block; line-height: 0; }
+/* A pinned unit: a red tab on the counter's top edge, like a label extension, leaving the counter uncovered. */
+.cc-pinned {
+  position: absolute; left: 0; right: 0; bottom: 100%; padding: 2px 0 1px; line-height: 1; text-align: center; pointer-events: none;
+  font: 700 8px var(--font-head) !important; letter-spacing: 0.08em; text-transform: uppercase; color: #fff;
+  background: var(--red-hi); border-radius: 3px 3px 0 0; box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.5);
+}
+/* Room above a row that holds a pinned unit, so its tab stays inside the zone and the row's counters stay level. */
+.cc-zone:has(.cc-pinned), .cc-stack:has(.cc-pinned), .cc-wd-unit:has(.cc-pinned) { padding-top: 15px; }
 .cc-unit.grab { cursor: grab; }
 .cc-unit.grab:hover img { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--brass-hi), 0 4px 8px rgba(0, 0, 0, 0.7); }
 .cc-unit.lifted { opacity: 0.35; }

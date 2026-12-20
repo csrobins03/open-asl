@@ -15,6 +15,7 @@ import { roadblockObstacles } from './roadblocks';
 import { rubbleClearable, trailBreaksAt } from './rubble';
 import { isHeroDef, isHeroLike } from './heatOfBattle';
 import { removeSetDc, setDcRecordOf, setDcRecords, shownRecord } from './dcSet';
+import { sapperDrm } from './specialStatus';
 
 /*
  * Clearance Tasks (ASLRB B24.7, B24.71, B24.73, B24.76, B24.8; full ASL only) for Wire, roadblocks and rubble. Flames keep their own
@@ -47,6 +48,9 @@ import { removeSetDc, setDcRecordOf, setDcRecords, shownRecord } from './dcSet';
  *   MMC (B24.7: "at least one MMC"), -1 each; he is TI with them, and an Original 12 on a minefield wounds him (B24.74). A
  *   hero is no leader: he directs none (A15.2). A heroic leader either directs (his leadership) or takes part as a hero
  *   (-1), never both (A15.21: he "may not combine his heroic DRM with his leadership DRM").
+ * - Sappers (B28.8: "squads designated by SSR or DYO purchase as Sappers may deduct two (one per Sapper HS) from their
+ *   Clearance DR (24.74)"; B24.7 "*"): -2 for each participating Sapper squad, -1 for each Sapper HS, on a mine, Set DC or
+ *   Wire Task, beside the squad/HS DRM every MMC gives. The `special-status` SSR names them (`asl/specialStatus.ts`).
  * - Set DC (B24.75; A23.72): unpinned, Good Order Infantry that has not moved or fired this Player Turn, in a Location
  *   holding a Set DC, declared in its MPh (before any stack moves) or DFPh: TI, no Hazardous Movement; the DR at the end of
  *   the CCPh, Final ≤ 2 removes the Set DC. Either side may clear one (B24.75 names Infantry, of no side), but only one it
@@ -118,7 +122,7 @@ export function clearanceTargets(env: QueryEnv, loc: LocId, side: SideId): { kin
   return out;
 }
 
-/** B24.7 "-1 *for each participating Hero", "* Applicable only to mine, Set DC, or Wire Clearance attempts". */
+/** B24.7 "-1 *for each participating Hero", "-2 *for each Sapper (28.8) squad (-1 for Sapper HS)", "* Applicable only to mine, Set DC, or Wire Clearance attempts". */
 const heroClears = (kind: ClearanceKind) => kind === 'wire' || kind === 'mines' || kind === 'setDc';
 /** The heroes taking part in a Task of `kind` (A15.24, B24.7): -1 each. */
 const heroesIn = (env: QueryEnv, kind: ClearanceKind, units: PieceId[]) => (heroClears(kind) ? units.filter((u) => !!env.state.pieces[u] && !mmc(env, env.state.pieces[u]!) && isHeroLike(env, env.state.pieces[u]!)) : []);
@@ -240,7 +244,13 @@ export function taskDrm(env: QueryEnv, t: Pick<ClearanceTask, 'kind' | 'loc' | '
   const base = clearanceDrm(env, t.loc, t.units, t.director, { task: clearanceLaborKey(t.kind, t.loc), ec: false });
   // A15.24, B24.7: -1 for each participating hero (mine, Set DC and Wire Clearance only).
   const heroes = heroesIn(env, t.kind, t.units).length;
-  return heroes ? { ...base, drm: base.drm - heroes, explain: [...base.explain, `-${heroes} hero${heroes === 1 ? '' : 'es'}`] } : base;
+  let out = heroes ? { ...base, drm: base.drm - heroes, explain: [...base.explain, `-${heroes} hero${heroes === 1 ? '' : 'es'}`] } : base;
+  // B28.8, B24.7: Sappers "may deduct two (one per Sapper HS) from their Clearance DR", "*" mine, Set DC or Wire only.
+  if (heroClears(t.kind)) {
+    const sappers = t.units.reduce((a, u) => a + sapperDrm(env, env.state.pieces[u]), 0);
+    if (sappers) out = { ...out, drm: out.drm + sappers, explain: [...out.explain, `${sappers} Sapper${sappers === -1 ? '' : 's'}`] };
+  }
+  return out;
 }
 
 function setTasks(ctx: Ctx, tasks: ClearanceTask[]) {

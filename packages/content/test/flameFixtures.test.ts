@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState, LoggedEvent, PieceId } from '@asl/engine';
-import { FT_HIDDEN_VEHICLE, MOL_DFF, MOL_USED, aspectHit, burnable, ftLongRangeObstructed, isFortified, molThrowerChoices, molTk, redactState, statics } from '@asl/rules';
+import { FT_HIDDEN_VEHICLE, MOL_DFF, MOL_USED, aspectHit, burnable, isFortified, molThrowerChoices, molTk, redactState, statics } from '@asl/rules';
 import { ASL_TESTBED_FLAME_SCENARIO, fixtureActions, fixturesFor, newGame } from '../src';
 import { slow } from '../../../testing/slow';
 import { turnBoundaryCheck } from './randomPlayChecks';
@@ -145,7 +145,7 @@ describe('T18 fixtures', () => {
     expect(env.query('fire.kindleMolIllegal', { unit: l70, side: 'ru' } as never, null)).toMatch(/cannot pass the MOL Check/);
   });
 
-  it('ft-long: the FT two hexes from P3 through the Q3/Q4 orchards (obstructed) and from P5 (clear) (A22.32)', () => {
+  it('ft-long: the FT two hexes from P3 through the Q3/Q4 orchards (a Hindrance DRM) and from P5 (clear) (A22.1, A6.7)', () => {
     const b = build('ft-long');
     expect([b.s.phase, b.s.turn, b.s.attacker]).toEqual(['PFPh', 2, 'ge']);
     const env = b.engine.env(b.s);
@@ -153,13 +153,14 @@ describe('T18 fixtures', () => {
     expect(hexOf(b.s, sq)).toBe('uR4');
     const map = statics(env).map;
     expect([map.distance('uR4', 'uP3'), map.distance('uR4', 'uP5')]).toEqual([2, 2]);
-    expect(ftLongRangeObstructed(env, 'uR4', { target: 'uP3' })).toBe(true);
-    expect(ftLongRangeObstructed(env, 'uR4', { target: 'uP5' })).toBe(false);
     const ft = unit(b.s, 'ge', 'ge.FT');
     for (const target of ['uP3', 'uP5']) expect(env.query('fire.illegal', { decl: { units: [], sw: [ft], target }, mode: 'prep', side: 'ge' }, null)).toBeNull();
-    // Declared through the orchards it attacks nothing (A22.32), the FT used all the same (A22.3).
+    // Through the orchards it attacks at Long Range, 12 FP, the Hindrance a DRM (A22.1, A6.7), and is the unit's one FT/DC use (A22.3).
     const ev = act(b, { type: 'fire', decl: { units: [], sw: [ft], target: 'uP3' } });
-    expect(ev.find((e) => e.type === 'sk1.fire.noLos')!.payload).toMatchObject({ obstructed: true });
+    expect(ev.find((e) => e.type === 'sk1.fire.noLos')).toBeUndefined();
+    const attack = ev.find((e) => e.type === 'sk1.fire.attack')!.payload as { fp: number; drm: number; explain: { label: string }[] };
+    expect(attack.fp).toBe(12);
+    expect(attack.explain.map((e) => e.label).join(' ')).toMatch(/Hindrance/);
     expect(b.s.pieces[sq]!.tags['ftDcUsed']).toBe(ft);
   });
 

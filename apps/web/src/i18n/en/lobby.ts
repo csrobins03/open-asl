@@ -251,6 +251,9 @@ export const lobby = {
   'lobby.deployPanel.privateNote':
     'Private friendly games award experience but cannot be watched or counted.',
   'lobby.deployPanel.publicNote': 'Public friendly games award experience without touching Elo.',
+  /** Shown for a demo or tutorial scenario, and as the reason Ranked is greyed out. */
+  'lobby.deployPanel.trainingNote':
+    'A training scenario is always a friendly game: it counts for no Elo, record or decorations.',
   'lobby.deployPanel.randomNote': 'Sides are drawn by lot when the opponent arrives.',
   /** `side` is the side's emblem and name. */
   'lobby.deployPanel.opponentTakes': 'Your opponent takes the {side}.',

@@ -12,6 +12,7 @@ import { concealmentActive, dropConcealment } from '../sk4/concealment';
 import { WA_TAG } from './wallAdvantage';
 import { laborTag, parseLabor } from './labor';
 import { dcKeepIllegal, recordDeployKeep } from './dcSet';
+import { isPrisoner, isUnarmedDef, prisonersOf } from './prisoners';
 
 /*
  * Deployment and Recombination (ASLRB A1.3, A1.31, A1.32, A2.9, A2.52, A5.5, A25.2, A25.61).
@@ -41,10 +42,19 @@ import { dcKeepIllegal, recordDeployKeep } from './dcSet';
  * - A10.7 / A4.431: a leader attempts one action per phase, rallying any number of units being one; units that Transfer a
  *   SW in the RPh have acted (Q&A to A4.431, and to A3.1 & A4.431). Recorded in `rphAction`, cleared at the RPh's end.
  * - A hidden squad or HS (and its leader) is placed on the board to Deploy or Recombine (Q&A to A1.31 & A12.3).
+ * - Units that need no leader (A1.31 EXC: "Finns (25.7), Guards, Carrier HS, unarmed units (20.5), and U.S.M.C. 7-6-8s do
+ *   not require leader direction to Deploy"; A1.32 EXC: "Finns, Guards, Carrier HS and unarmed HS do not need leader
+ *   presence to Recombine"). An unarmed squad that is no prisoner (A20.5: freed, its owner's to move) Deploys by the same
+ *   NTC with no leader, so no modifier (a leader there may still direct it, his modifier then applying); a Guard squad
+ *   "can Deploy into HS automatically at any time, regardless of nationality or leader requirements" (A20.5), which needs
+ *   no NTC at all, so a Guard squad always Deploys that way (`prisoners.guardDeploy`, `asl/guards.ts`, the prisoners going
+ *   with the first HS while it has room) and never by the NTC. Two unarmed HS that are no prisoners, or two Guard HS,
+ *   Recombine with no leader present; each of the two must be such a HS (a Guard and a HS that is not needs the leader the
+ *   other needs). Finns and Carrier HS: no such counters in play.
  *
- * Deferred: the units that need no leader (Finns, Guards, Carrier HS, unarmed units; A1.31 EXC, A1.32 EXC, A20.5), the
- * capturing squad exchanged for a HS (A21.22), loss of "?" (A12.141), Chapter G Deployment. A Fanatic squad's HS are Fanatic
- * (its tags go with them) and a mixed pair recombines into a squad that is not (A1.32, `asl/fanatic.ts`).
+ * Deferred: the capturing squad exchanged for a HS (A21.22), loss of "?" (A12.141), Chapter G Deployment. A Fanatic squad's
+ * HS are Fanatic (its tags go with them) and a mixed pair recombines into a squad that is not (A1.32, `asl/fanatic.ts`). A
+ * squad that detonates a Set DC names the HS that keeps the ability as it Deploys (Q&A [An92] to A23.7, `asl/dcSet.ts`).
  */
 
 export const ASL_DEPLOY_MODULE = 'asl.deploy';
@@ -139,6 +149,21 @@ export function actedIllegal(env: QueryEnv, unit: PieceId, action: RphActionKind
   return leader ? `The leader already ${didWhat(v, true)}: one action per phase (A10.7)` : `Already ${didWhat(v, false)}: one action per RPh (A3.1)`;
 }
 
+/** An unarmed unit that is no prisoner (A20.5: freed or abandoned and free, moved by its owner). */
+const freeUnarmed = (env: QueryEnv, p: Piece) => isUnarmedDef(env, p) && !isPrisoner(p);
+/** A Guard: a unit directly beneath prisoners (A20.5). */
+const isGuard = (env: QueryEnv, p: Piece) => prisonersOf(env, p.id).length > 0;
+/** Whether `squad` may Deploy with no leader (A1.31 EXC): an unarmed squad that is no prisoner. */
+export const deploysWithoutLeader = (env: QueryEnv, squad: PieceId): boolean => {
+  const p = env.state.pieces[squad];
+  return !!p && freeUnarmed(env, p);
+};
+/** Whether two HS may Recombine with no leader present (A1.32 EXC): both unarmed and free, or both Guards. */
+export const recombinesWithoutLeader = (env: QueryEnv, units: PieceId[]): boolean => {
+  const ps = units.map((u) => env.state.pieces[u]);
+  return ps.length === 2 && ps.every((p) => !!p) && (ps.every((p) => freeUnarmed(env, p!)) || ps.every((p) => isGuard(env, p!)));
+};
+
 /** The Good Order leaders of `side` that could direct `squad`'s Deployment where it stands. */
 export const deployLeaders = (env: QueryEnv, squad: PieceId): Piece[] => {
   const p = env.state.pieces[squad];
@@ -148,13 +173,19 @@ export const deployLeaders = (env: QueryEnv, squad: PieceId): Piece[] => {
     .sort(byId);
 };
 
-/** Why `squad` may not attempt to Deploy under `leader` now (A1.31, A2.52, A3.1, A10.7, A25), or null. */
-export function rphDeployIllegal(env: QueryEnv, side: SideId, squad: PieceId, leader: PieceId | null): string | null {
+/**
+ * Why `squad` may not attempt to Deploy under `leader` now (A1.31, A2.52, A3.1, A10.7, A25), or null. `leader` null asks
+ * whether it may Deploy at all; 'none' asks for an attempt with no leader (A1.31 EXC).
+ */
+export function rphDeployIllegal(env: QueryEnv, side: SideId, squad: PieceId, leader: PieceId | null | 'none'): string | null {
   if (env.state.phase !== 'RPh') return 'Only in the Rally Phase (A1.31)';
   const p = env.state.pieces[squad];
   if (!p || p.side !== side) return 'Not one of your units';
   const m = mmc(env, p);
   if (m?.kind !== 'squad' || !m.reducesTo) return 'Only a squad Deploys (A1.31)';
+  if (isPrisoner(p)) return 'A prisoner takes no action of its own (A20.5)';
+  // A Guard squad Deploys automatically, at any time, with no leader or NTC (A20.5): never by this NTC.
+  if (isGuard(env, p)) return 'A Guard squad Deploys automatically, with no leader or NTC (A20.5): use its Guard Deploy';
   if (env.state.attacker !== side) return 'Only the ATTACKER Deploys, in his own RPh (A1.31; ASOP 1.21A)';
   const incapable = deployIncapable(env, squad);
   if (incapable) return incapable;
@@ -164,7 +195,9 @@ export function rphDeployIllegal(env: QueryEnv, side: SideId, squad: PieceId, le
   if (p.tags[T.rallyTried]) return 'It rallied this RPh, so it may not also Deploy (A3.1 EX)';
   if (done !== undefined) return `Already ${didWhat(done, false)}: a squad may be subject to one Deployment attempt and no other action per RPh (A1.31, A3.1)`;
   const leaders = deployLeaders(env, squad).filter((l) => isGoodOrder(env, l) && !isPinned(l));
-  if (!leaders.length) return p.loc.kind === 'hex' ? 'No Good Order leader in the Location (A1.31)' : 'No Good Order leader stacked with it offboard (A2.52)';
+  const alone = deploysWithoutLeader(env, squad);
+  if (leader === 'none') return alone ? null : 'Name the leader who directs the Deployment: only unarmed units and Guards Deploy with no leader (A1.31)';
+  if (!leaders.length && !alone) return p.loc.kind === 'hex' ? 'No Good Order leader in the Location (A1.31)' : 'No Good Order leader stacked with it offboard (A2.52)';
   if (leader === null) return null;
   const l = env.state.pieces[leader];
   if (!l || !leaders.some((x) => x.id === leader)) return 'That leader is not a Good Order leader in the squad’s Location (A1.31)';
@@ -172,8 +205,11 @@ export function rphDeployIllegal(env: QueryEnv, side: SideId, squad: PieceId, le
   return commissarMustRally(env, leader);
 }
 
-/** Why `units` may not Recombine under `leader` now (A1.3, A1.32, A2.8, A10.7), or null. */
-export function recombineIllegal(env: QueryEnv, side: SideId, units: PieceId[], leader: PieceId | null): string | null {
+/**
+ * Why `units` may not Recombine under `leader` now (A1.3, A1.32, A2.8, A10.7), or null. `leader` null asks whether they
+ * may Recombine at all; 'none' asks for a Recombination with no leader present (A1.32 EXC).
+ */
+export function recombineIllegal(env: QueryEnv, side: SideId, units: PieceId[], leader: PieceId | null | 'none'): string | null {
   if (env.state.phase !== 'RPh') return 'Only in the Rally Phase (A1.32)';
   if (units.length !== 2 || units[0] === units[1]) return 'Two half-squads Recombine (A1.32)';
   const ps = units.map((u) => env.state.pieces[u]);
@@ -194,6 +230,9 @@ export function recombineIllegal(env: QueryEnv, side: SideId, units: PieceId[], 
   if (apart) return apart;
   if (!isGoodOrder(env, a) || !isGoodOrder(env, b) || isPinned(a) || isPinned(b)) return 'Both half-squads must be in Good Order (A1.32)';
   for (const p of [a, b]) if (p.tags[T.rphAction] !== undefined) return `Already ${didWhat(p.tags[T.rphAction], false)}: Recombining must be their sole action in the RPh (A1.32)`;
+  const alone = recombinesWithoutLeader(env, units);
+  if (leader === 'none') return alone ? null : 'Name the leader who permits it: only two unarmed HS or two Guards Recombine with no leader present (A1.32)';
+  if (alone && leader === null) return null;
   const here = personnelAt(env, locOf(env.state, a)!, side).filter((l) => !!smc(env, l) && isGoodOrder(env, l) && !isPinned(l)).sort(byId);
   if (!here.length) return 'No Good Order leader in the Location (A1.32)';
   const sharing = here.filter((l) => !terrainDiffers(a, l, ''));
@@ -243,12 +282,14 @@ function hiddenQuotaSe(env: QueryEnv, pieces: Piece[]): number {
 }
 
 /** `dcKeep`: which HS keeps the ability to detonate a Set DC the squad detonates (Q&A [An92] to A23.7; `asl/dcSet.ts`). */
-type DeployAction = Action & { type: 'rally.deploy'; unit: PieceId; leader: PieceId; second?: PieceId[]; dcKeep?: 'first' | 'second' };
-type RecombineAction = Action & { type: 'rally.recombine'; units: PieceId[]; leader: PieceId };
+/** `leader` left out: an attempt with no leader (A1.31 EXC, A1.32 EXC). */
+type DeployAction = Action & { type: 'rally.deploy'; unit: PieceId; leader?: PieceId; second?: PieceId[]; dcKeep?: 'first' | 'second' };
+type RecombineAction = Action & { type: 'rally.recombine'; units: PieceId[]; leader?: PieceId };
 
 export interface AslDeployEvent {
   unit: PieceId;
-  leader: PieceId;
+  /** Absent: an attempt with no leader (A1.31 EXC). */
+  leader?: PieceId;
   from: string;
   to: string;
   dr: [number, number];
@@ -261,14 +302,15 @@ export interface AslDeployEvent {
 export interface AslRecombinedEvent {
   squad: PieceId;
   removed: PieceId;
-  leader: PieceId;
+  /** Absent: no leader needed (A1.32 EXC). */
+  leader?: PieceId;
   from: string;
   to: string;
 }
 
 export const aslDeployModule: RuleModule = {
   id: ASL_DEPLOY_MODULE,
-  ref: 'ASLRB A1.31, A1.32, A2.9, A2.52, A5.5, A25.2, A25.61',
+  ref: 'ASLRB A1.31, A1.32, A2.9, A2.52, A5.5, A20.5, A25.2, A25.61',
   summary: 'Deploy (a leader-directed NTC, the ATTACKER in his RPh, offboard too) and Recombine (both sides, a leader present); the A2.9 10% at setup; one action per leader per RPh.',
   requires: ['sk1.rally', 'ssr.setup-deploy'],
   install(r) {
@@ -354,20 +396,23 @@ export const aslDeployModule: RuleModule = {
         const out: DeployAction[] = [];
         for (const p of Object.values(env.state.pieces).filter((x) => x.side === side && mmc(env, x)?.kind === 'squad').sort(byId)) {
           if (rphDeployIllegal(env, side, p.id, null)) continue;
-          for (const l of deployLeaders(env, p.id)) {
-            if (rphDeployIllegal(env, side, p.id, l.id)) continue;
-            const base = { type: 'rally.deploy', unit: p.id, leader: l.id, second: defaultDeploySplit(env, p.id) } as DeployAction;
+          const push = (base: DeployAction) => {
             // A Set DC's detonator: the owner names the HS that keeps the ability (Q&A [An92] to A23.7).
             if (dcKeepIllegal(env, p.id, undefined)) out.push({ ...base, dcKeep: 'first' }, { ...base, dcKeep: 'second' });
             else out.push(base);
+          };
+          // With no leader (A1.31 EXC), then under each leader who may direct it.
+          if (!rphDeployIllegal(env, side, p.id, 'none')) push({ type: 'rally.deploy', unit: p.id, second: defaultDeploySplit(env, p.id) } as DeployAction);
+          for (const l of deployLeaders(env, p.id)) {
+            if (rphDeployIllegal(env, side, p.id, l.id)) continue;
+            push({ type: 'rally.deploy', unit: p.id, leader: l.id, second: defaultDeploySplit(env, p.id) } as DeployAction);
           }
         }
         return out;
       },
       validate(env, a, d) {
-        const why = rphDeployIllegal(env, rallySide(env, d), a.unit, a.leader ?? null);
+        const why = rphDeployIllegal(env, rallySide(env, d), a.unit, a.leader ?? 'none');
         if (why) return why;
-        if (!a.leader) return 'Name the leader who directs the Deployment (A1.31)';
         const held = new Set(swHeldBy(env.state, a.unit).map((w) => w.id));
         if ((a.second ?? []).some((w) => !held.has(w))) return 'The second half-squad may take only the squad’s own weapons (A1.31)';
         return dcKeepIllegal(env, a.unit, a.dcKeep);
@@ -377,19 +422,20 @@ export const aslDeployModule: RuleModule = {
         // A hidden squad and its leader are placed on the board to Deploy (Q&A [K33] to A1.31, A12.3 & A12.32), beneath a "?"
         // (A12.31, a voluntary act); the attempt and the leader's modifier are "?"-loss activities in a Good Order enemy's LOS
         // within 16 hexes (A12.141), pass or fail.
-        for (const id of [a.unit, a.leader]) hiddenActs(ctx, id, 'deploy');
+        const actors = a.leader ? [a.unit, a.leader] : [a.unit];
+        for (const id of actors) hiddenActs(ctx, id, 'deploy');
         const p = pieceOf(ctx, a.unit);
-        if (concealmentActive(ctx) && p.loc.kind === 'hex') dropConcealment(ctx, [a.unit, a.leader], 'deploy', [locOf(ctx.state, p)!]);
+        if (concealmentActive(ctx) && p.loc.kind === 'hex') dropConcealment(ctx, actors, 'deploy', [locOf(ctx.state, p)!]);
         const m = mmc(ctx, p)!;
         const morale = ctx.query('unit.morale', { unit: a.unit }, m.morale);
-        // No other leader's DRM to a morale activity in an unpinned, unbroken Commissar's Location (A25.221).
-        const drm = ctx.query('leadership.moraleBarred', { leader: a.leader, unit: a.unit }, false) ? 0 : ctx.query('unit.leadership', { unit: a.leader, for: a.unit }, smc(ctx, pieceOf(ctx, a.leader))!.leadership);
+        // No other leader's DRM to a morale activity in an unpinned, unbroken Commissar's Location (A25.221); none with no leader.
+        const drm = !a.leader || ctx.query('leadership.moraleBarred', { leader: a.leader, unit: a.unit }, false) ? 0 : ctx.query('unit.leadership', { unit: a.leader, for: a.unit }, smc(ctx, pieceOf(ctx, a.leader))!.leadership);
         const roll = ctx.roll(`NTC to Deploy ${a.unit}`);
         const passed = roll.total + drm <= morale;
         // Pass or fail, neither may attempt any other action this RPh (A1.31); the HS inherit the squad's tag.
         setTags(ctx, a.unit, { [T.rphAction]: 'deploy' });
-        setTags(ctx, a.leader, { [T.rphAction]: 'deploy' });
-        const base = { unit: a.unit, leader: a.leader, from: p.defId, to: m.reducesTo!, dr: roll.dice as [number, number], drm, morale, ...(p.loc.kind === 'offboard' ? { offboard: true } : {}) };
+        if (a.leader) setTags(ctx, a.leader, { [T.rphAction]: 'deploy' });
+        const base = { unit: a.unit, ...(a.leader ? { leader: a.leader } : {}), from: p.defId, to: m.reducesTo!, dr: roll.dice as [number, number], drm, morale, ...(p.loc.kind === 'offboard' ? { offboard: true } : {}) };
         if (passed) {
           const second = freshId(ctx, `${p.id}.d`);
           splitSquad(ctx, p.id, second);
@@ -416,6 +462,11 @@ export const aslDeployModule: RuleModule = {
             const a = hs[i]!;
             const b = hs[j]!;
             if (locOf(env.state, a) !== locOf(env.state, b) || recombineIllegal(env, side, [a.id, b.id], null)) continue;
+            // No leader needed (A1.32 EXC): offered without one, his RPh left free.
+            if (!recombineIllegal(env, side, [a.id, b.id], 'none')) {
+              out.push({ type: 'rally.recombine', units: [a.id, b.id] } as RecombineAction);
+              continue;
+            }
             const leader = personnelAt(env, locOf(env.state, a)!, side)
               .filter((l) => !!smc(env, l))
               .sort(byId)
@@ -424,12 +475,13 @@ export const aslDeployModule: RuleModule = {
           }
         return out;
       },
-      validate: (env, a, d) => recombineIllegal(env, rallySide(env, d), a.units, a.leader ?? null) ?? (a.leader ? null : 'Name the leader who permits the Recombination (A1.32)'),
+      validate: (env, a, d) => recombineIllegal(env, rallySide(env, d), a.units, a.leader ?? 'none'),
       resolve(ctx, a, d) {
         const side = rallySide(ctx, d);
         // Hidden HS and leader beneath a "?" to Recombine, the act then judged as any other (A12.31, A12.141).
-        for (const id of [...a.units, a.leader]) hiddenActs(ctx, id, 'recombine');
-        if (concealmentActive(ctx)) dropConcealment(ctx, [...a.units, a.leader], 'recombine', [locOf(ctx.state, pieceOf(ctx, a.units[0]!))!]);
+        const actors = [...a.units, ...(a.leader ? [a.leader] : [])];
+        for (const id of actors) hiddenActs(ctx, id, 'recombine');
+        if (concealmentActive(ctx)) dropConcealment(ctx, actors, 'recombine', [locOf(ctx.state, pieceOf(ctx, a.units[0]!))!]);
         const [keep, gone] = [...a.units].sort() as [PieceId, PieceId];
         const k = pieceOf(ctx, keep);
         const g = pieceOf(ctx, gone);
@@ -444,9 +496,9 @@ export const aslDeployModule: RuleModule = {
         const hsDef = k.defId;
         mergeHalfSquads(ctx, keep, gone, squad);
         setTags(ctx, keep, { ...merged, [T.rphAction]: 'recombine', [DEPLOYED_FROM]: null });
-        setTags(ctx, a.leader, { [T.rphAction]: 'recombine' });
+        if (a.leader) setTags(ctx, a.leader, { [T.rphAction]: 'recombine' });
         for (const l of Object.values(ctx.state.pieces).filter((x) => x.tags[T.stackedOn] === gone).sort(byId)) setTags(ctx, l.id, { [T.stackedOn]: keep });
-        ctx.emit('asl.recombined', { squad: keep, removed: gone, leader: a.leader, from: hsDef, to: squad } satisfies AslRecombinedEvent);
+        ctx.emit('asl.recombined', { squad: keep, removed: gone, ...(a.leader ? { leader: a.leader } : {}), from: hsDef, to: squad } satisfies AslRecombinedEvent);
         ctx.popDecision(d.id);
         askPhaseOwner(ctx, side, { side });
       },

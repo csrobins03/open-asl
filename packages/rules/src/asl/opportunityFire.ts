@@ -9,6 +9,7 @@ import { concealmentActive, dropConcealment } from '../sk4/concealment';
 import { isConcealed } from '../sk4/status';
 import { isHidden } from '../sk2/status';
 import { T, actionIllegal, fireMarker, firedMarker, gun, isBroken, isCx, isGoodOrder, mmc, setTags, smc, sw } from '../sk1/status';
+import { heroOwnFpForfeit } from './heroes';
 import { isTi } from './labor';
 
 /*
@@ -61,12 +62,17 @@ export function isOpportunityFirer(env: QueryEnv, p: Piece | undefined): boolean
 }
 
 /** Whether `p` (a unit, SW or Gun) has fired this Player Turn, so it may not be designated (A7.25). */
-const hasFired = (env: QueryEnv, p: Piece): boolean =>
-  firedMarker(p) ||
-  p.tags[T.firedSw] !== undefined ||
-  p.tags[T.swDestroyed] !== undefined ||
-  firedOwnFpThisPhase(env, p.id) ||
-  swHeldBy(env.state, p.id).some((w) => firedMarker(w) || w.tags[T.rofFired] !== undefined);
+const hasFired = (env: QueryEnv, p: Piece): boolean => firedMarker(p) || firedOwnFpThisPhase(env, p.id) || swHeldBy(env.state, p.id).some((w) => firedMarker(w) || w.tags[T.rofFired] !== undefined);
+
+/**
+ * Why `p`, which has not fired, may not be designated for having used a SW this Player Turn, or null. A SW/Gun destroyed
+ * by its possessor is destroyed "instead of firing it" and "counts as use of a SW" (A9.73); a hero who uses a SW forfeits
+ * his own inherent FP during that phase (A15.23), the reason his Fire entry gives too.
+ */
+function swUsedReason(env: QueryEnv, p: Piece): string | null {
+  if (p.tags[T.swDestroyed] === undefined) return null;
+  return heroOwnFpForfeit(env, p.id) ?? `${p.id} destroyed a SW this Player Turn instead of firing it, a use of a SW (ASLRB A9.73, A7.25)`;
+}
 
 /** Why `unit` may not be designated an Opportunity Firer by `side` now, or null (A3.2, A7.25, D3.3). */
 export function oppIllegal(env: QueryEnv, side: SideId, unit: PieceId): string | null {
@@ -83,6 +89,10 @@ export function oppIllegal(env: QueryEnv, side: SideId, unit: PieceId): string |
   if (!isGoodOrder(env, p)) return `${unit} is in Melee: only Good Order Infantry may be designated (ASLRB A7.25)`;
   if (isTi(p)) return `${unit} is TI this Player Turn (ASLRB A7.25)`;
   if (hasFired(env, p)) return `${unit} has fired this Player Turn (ASLRB A7.25)`;
+  // `firedSw` marks a SW fired or destroyed (A9.73) this Player Turn: a destruction gives its own reason.
+  const used = swUsedReason(env, p);
+  if (used) return used;
+  if (p.tags[T.firedSw] !== undefined) return `${unit} has fired this Player Turn (ASLRB A7.25)`;
   return actionIllegal(env, [unit]);
 }
 

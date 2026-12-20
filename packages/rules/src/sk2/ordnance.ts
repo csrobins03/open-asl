@@ -269,6 +269,11 @@ declare module '@asl/engine' {
      */
     'ordnance.twoSmc': { ctx: { weapon: PieceId }; value: boolean };
     /**
+     * Whether SMC `unit` may fire `weapon`, a LATW normally needing two men (a BAZ or PSK), alone. False in the Starter Kit (SK4
+     * 4.4.1: "never by a single SMC"); full ASL a hero does, adding +1 to its To Hit DR (ASLRB A15.23; SW Chart notes C, D).
+     */
+    'ordnance.loneSmcLatw': { ctx: { weapon: PieceId; unit: PieceId }; value: boolean };
+    /**
      * Whether the SMC possessing `weapon` fires it with no `helper` as if it were a light mortar: full ASL, "a lone SMC may fire
      * a mortar ≤ 82mm as if it were a light mortar" (ASLRB A21.13 EXC, C9.2): no Non-Qualified Use penalty, no Covered Arc,
      * no Multiple ROF. Never in the Starter Kit.
@@ -592,6 +597,8 @@ export function ordnanceWeaponIllegal(env: QueryEnv, weapon: PieceId, mode: Fire
   const spent = ownFpSpent(env, manner, what, mode) ?? otherWeaponUsed(env, manner, g, !!def.light, what) ?? leaderSwBar(env, manner, mode) ?? env.query('ordnance.weaponIllegal', { weapon: g.id, mode, side }, null);
   if (spent) return spent;
   if (isMalf(g)) return `The ${what} is malfunctioned`;
+  const lone = loneSmcLatwIllegal(env, g, def, manner, side);
+  if (lone) return lone;
   const halved = isMgOrdnance(def) ? mgHalvedFp(env, manner, mode, side, g.id) : null;
   if (halved) return halved;
   const turned = caTurnedIllegal(env, g) ?? caTurnedIllegal(env, manner);
@@ -599,6 +606,18 @@ export function ordnanceWeaponIllegal(env: QueryEnv, weapon: PieceId, mode: Fire
   if (mode === 'advancing' && !isLatw(def) && env.query('fire.weaponMovedForAfph', { sw: g.id, holder: manner.id }, !!(g.tags[T.moved] || manner.tags[T.moved]))) return `A ${def.light ? 'Mortar' : 'Gun'} that moved cannot fire in the AFPh`;
   if (mode === 'advancing' && (g.tags[T2.manhandled] || manner.tags[T2.manhandled])) return 'A manhandled Gun cannot fire in the AFPh';
   return null;
+}
+
+/**
+ * A BAZ or PSK is fired by any unbroken Infantry MMC, or by two SMC; never by a single SMC (SK4 4.4.1). A PIAT may be
+ * used by a SMC at full effect (4.4.5), a PF by a SMC that passes its PF check (+2, 4.4.2). Full ASL: a hero fires one
+ * alone (`ordnance.loneSmcLatw`; ASLRB A15.23). Whatever the target, so the fire entry is greyed with it too.
+ */
+function loneSmcLatwIllegal(env: QueryEnv, g: Piece, def: GunDef, manner: Piece, side: SideId): string | null {
+  if (!def.latw || def.type === 'PIAT' || def.type === 'PF' || !smc(env, manner)) return null;
+  const at = locOf(env.state, manner);
+  if (!at || personnelAt(env, at, side).some((p) => p.id !== manner.id && smc(env, p) && isGoodOrder(env, p) && !isPinned(p))) return null;
+  return env.query('ordnance.loneSmcLatw', { weapon: g.id, unit: manner.id }, false) ? null : `A single SMC may not fire a ${weaponName(def)}`;
 }
 
 /** What the messages call a weapon: a Gun, a Light Mortar, or a SW by its type (BAZ, ATR, MG ...). */
@@ -667,9 +686,8 @@ function ordnanceIllegal(env: QueryEnv, shot: OrdnanceShot, mode: FireMode, side
     if (bar) return bar;
     // A BAZ is fired by any unbroken Infantry MMC, or by two SMC; never by a single SMC (SK4 4.4.1). A PIAT
     // may be used by a SMC at full effect (4.4.5), a PF by a SMC that passes its PF check (+2, 4.4.2).
-    if (def.latw && def.type !== 'PIAT' && def.type !== 'PF' && smc(env, manner) && !personnelAt(env, locOf(env.state, manner)!, side).some((p) => p.id !== manner.id && smc(env, p) && isGoodOrder(env, p) && !isPinned(p))) {
-      return `A single SMC may not fire a ${what}`;
-    }
+    const lone = loneSmcLatwIllegal(env, g, def, manner, side);
+    if (lone) return lone;
     if (!isGoodOrder(env, manner)) return `The ${def.light ? 'possessing' : 'manning'} unit is not in Good Order`;
   }
   if (isMalf(g)) return `The ${what} is malfunctioned`;

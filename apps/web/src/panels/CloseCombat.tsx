@@ -8,6 +8,7 @@ import {
   declarationOptions,
   drmNotes,
   isBroken,
+  isPinned,
   mmc,
   otherSide,
   personnelAt,
@@ -97,6 +98,8 @@ interface UnitView extends UnitSnap {
   away: string | null;
   /** Full ASL: captured in this CC (ASLRB A20.22): a prisoner now. */
   captured?: boolean;
+  /** Pinned: its CC attacks at half FP (SK1 3.2.1, ASLRB A11.15); marked on its counter. */
+  pinned?: boolean;
 }
 
 export interface Card {
@@ -238,6 +241,7 @@ function buildView(session: CcSession, here: CcSlice, env: QueryEnv, log: Logged
       dead,
       reduced: !!p && p.defId !== u.defId,
       broken,
+      pinned: !!p && !dead && !captured && isPinned(p),
       leader: !!p && !!smc(env, p),
       stackedOn: p && !dead ? stackedOn(env, p) : null,
       spent: !!here.attacked?.includes(u.id),
@@ -684,7 +688,10 @@ function Panel({ env, resolving, decision, owner, waitingOn, sideName, run, chec
   const unitCls = (u: UnitView) => `cc-unit side-${u.side}${u.away ? ' away' : u.captured ? ' captured' : u.dead ? ' dead' : ''}${u.reduced ? ' reduced' : ''}${u.spent && u.side === me ? ' spent' : ''}${canDrag(u.id) ? ' grab' : ''}${choosable.includes(u.id) || guardables.includes(u.id) ? ' choose' : ''}${dragging === u.id ? ' lifted' : ''}`;
   const unit = (u: UnitView, small = false) => (
     <button key={u.id} type="button" className={`${unitCls(u)}${small ? ' small' : ''}`} data-cc-unit={u.id} title={viewOf(u.id)?.withdrawWhy ? t('panels.closeCombat.unitWhy', { unit: u.label, why: String(plain(viewOf(u.id)!.withdrawWhy)) }) : u.label} {...handlers(u.id)}>
-      {u.img ? <img src={u.img} alt={u.label} draggable={false} /> : <i>{u.label}</i>}
+      <span className="cc-face">
+        {u.img ? <img src={u.img} alt={u.label} draggable={false} /> : <i>{u.label}</i>}
+        {u.pinned && <span className="cc-pinned">{t('panels.closeCombat.pinned')}</span>}
+      </span>
       <small>{u.label}</small>
       {u.away && <small className="cc-tag">{t('panels.closeCombat.withdrewTo', { hex: hexLabel(u.away) })}</small>}
       {u.captured && <small className="cc-tag">{t('panels.closeCombat.captured')}</small>}

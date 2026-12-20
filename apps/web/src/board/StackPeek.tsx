@@ -490,8 +490,10 @@ export function StackPeek({ env, hex, at, bounds, placements, rotation, interact
   const beneath = (p: Piece) => blanksBeneath(p, czFull);
   const rows = stack.reduce((n, e) => n + 1 + e.held.length, 0);
   // A stack this seat may not inspect (ASLRB A12.16) has a stand-in row that is no counter of its own: only the counters
-  // beneath the top one, which `beneath` already counts (as the map's pile draws them).
-  const total = rows + stack.reduce((n, e) => n + beneath(e.piece) - (isUninspectedStandIn(e.piece) ? 1 : 0), 0);
+  // beneath the top one, which `beneath` already counts (as the map's pile draws them). When every unit is in the stack's
+  // entrenchment, that counter is the top one (ASLRB A2.9, B27.1): counted here as the map's chip counts it.
+  const entTop = (p: Piece) => isUninspectedStandIn(p) && p.loc.kind === 'hex' && !!p.loc.pos?.ent;
+  const total = rows + stack.reduce((n, e) => n + beneath(e.piece) - (isUninspectedStandIn(e.piece) ? 1 : 0) + (entTop(e.piece) ? 1 : 0), 0);
   // A lone vehicle on the map gets the big card: its counter unmarked, and its values read out.
   const vehicles = stack.filter((e) => defOf(env, e.piece).kind === 'vehicle');
   const big = vehicles.length === 1 && vehicles[0]!.piece.loc.kind === 'hex' && !vehicles[0]!.piece.tags['wreck'] ? vehicles[0]!.piece.id : null;

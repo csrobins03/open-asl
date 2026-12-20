@@ -136,6 +136,13 @@ describe('SK3 vehicles (VASL import)', () => {
     // PzKpfw IVH: 13 MP, AF 8/3, inferior turret front (8 → 6) and superior turret side (3 → 4).
     expect(v('ge.pzivh')).toMatchObject({ mp: 13, turret: 'T', af: { hull: { front: 8, side: 3 }, turret: { front: 6, side: 4 } } });
   });
+  it('keeps the counter back\'s "No IF": the IS-2 and the KV-2 MA never use Intensive Fire (ASLRB C5.6, SK4 3.2.4)', () => {
+    expect(v('ru.IS2').ma!.noIntensive).toBe(true);
+    expect(v('ru.KV2').ma!.noIntensive).toBe(true);
+    // Every other vehicle may.
+    const others = Object.values(sk3Counters()).filter((c): c is VehicleDef => c.kind === 'vehicle' && !!c.ma?.noIntensive).map((c) => c.id);
+    expect(others.sort()).toEqual(['ru.IS2', 'ru.KV2']);
+  });
   it('generates each vehicle\'s machine guns as fixed SW pieces', () => {
     const c = sk3Counters();
     expect(SK3_COUNTER_IDS).toEqual(expect.arrayContaining(['ru.T34M43', 'ru.T34M41', 'ge.pzvie', 'ge.pzivf2', 'ge.pzivh']));

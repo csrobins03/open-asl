@@ -142,6 +142,10 @@ describe('Inexperienced MMC (SK1 5.4)', () => {
   });
 });
 
+/** Why the DC came off: the reason its `piece.eliminated` gives. */
+const dcReason = (events: { type: string; payload: unknown }[]) =>
+  (events.find((e) => e.type === 'piece.eliminated' && (e.payload as { id: string }).id === 'aDC')?.payload as { reason?: string } | undefined)?.reason;
+
 describe('Demolition Charges (SK1 4.3)', () => {
   const place = (dice: number[]) => {
     const { engine, state } = makeEngine({
@@ -178,6 +182,8 @@ describe('Demolition Charges (SK1 4.3)', () => {
     expect(t.state.phase).toBe('AFPh');
     expect(t.events.some((e) => e.type === 'sk1.fire.attack')).toBe(true);
     expect(t.state.pieces['aDC']!.loc).toEqual({ kind: 'eliminated' });
+    // The log says the DC made no attack, and why, rather than that it detonated.
+    expect(dcReason(t.events)).toBe('no attack: Original DR 10 ≥ its X# 9 (SK1 4.3)');
     expect(t.state.pieces['g1']!.loc).toEqual({ kind: 'hex', hex: 'yO5' });
     expect(t.state.pieces['g1']!.tags['broken']).toBeUndefined();
 
@@ -185,6 +191,7 @@ describe('Demolition Charges (SK1 4.3)', () => {
     t = toAfph(live.engine, live.s);
     const g1 = t.state.pieces['g1']!;
     expect(g1.loc.kind === 'eliminated' || g1.tags['broken'] === true).toBe(true);
+    expect(dcReason(t.events)).toBe('DC detonated');
   });
 
   it('a placer broken by First Fire in the Placement Hex as its move ends has not placed the DC (ASLRB A23.3)', () => {

@@ -171,8 +171,11 @@ export function dashEntry(env: QueryEnv): { label: string; disabled: string | nu
   return { label: t('game.movementEntries.dash'), disabled: why ?? t('game.movementEntries.dashNone'), hint: '' };
 }
 
-/** A Dash the moving stack may declare (A4.63): the road hex, the end hex, the two-hex cost and the Open Ground warning. */
-export type DashTarget = { road: string; to: string; cost: number; badge: string; warning: string | null };
+/**
+ * A Dash the moving stack may declare (A4.63): the road hex, the end hex, the two-hex cost and the Open Ground warning;
+ * `bypass` the hexsides of the road hex gone along for a Dash in Bypass of its woods or building (Q&A to A4.63).
+ */
+export type DashTarget = { road: string; to: string; cost: number; badge: string; warning: string | null; bypass?: string[] };
 
 /** The Dashes the moving stack may declare, each with its badge and the Open Ground warning (A4.63, A10.531). */
 export function dashTargets(env: QueryEnv): DashTarget[] {
@@ -182,6 +185,7 @@ export function dashTargets(env: QueryEnv): DashTarget[] {
     cost: o.cost,
     badge: t('game.movementEntries.dashBadge', { cost: o.cost }),
     warning: o.openGround ? t('game.movementEntries.openGround', { hex: hexName(o.to) }) : null,
+    ...(o.bypass ? { bypass: o.bypass } : {}),
   }));
 }
 
@@ -198,10 +202,27 @@ export function dashEndHexes(targets: DashTarget[]): { to: string; badge: string
     const hi = Math.max(...routes.map((r) => r.cost));
     return {
       to,
-      badge: routes.length > 1 ? t('game.movementEntries.dashBadgeRoads', { cost: lo === hi ? lo : `${lo}–${hi}`, roads: routes.length }) : t('game.movementEntries.dashBadge', { cost: lo === hi ? lo : `${lo}–${hi}` }),
-      routes: routes.map((r) => ({ ...r, via: t('game.movementEntries.via', { hex: hexName(r.road), cost: r.cost }) })),
+      badge:
+        routes.length > 1
+          ? t(new Set(routes.map((r) => r.road)).size === routes.length ? 'game.movementEntries.dashBadgeRoads' : 'game.movementEntries.dashBadgeWays', { cost: lo === hi ? lo : `${lo}–${hi}`, roads: routes.length })
+          : t('game.movementEntries.dashBadge', { cost: lo === hi ? lo : `${lo}–${hi}` }),
+      routes: routes.map((r) => ({
+        ...r,
+        via: r.bypass ? t('game.movementEntries.viaBypass', { hex: hexName(r.road), along: r.bypass.map((h) => `${hexName(r.road)}-${hexName(h)}`).join(', '), cost: r.cost }) : t('game.movementEntries.via', { hex: hexName(r.road), cost: r.cost }),
+      })),
     };
   });
+}
+
+/**
+ * The right panel's line for a stack that is in Bypass of the road hex of its Dash (A4.63; Q&A to A4.63): the move is the
+ * declared two-hex Dash, so its next step can only be into the end hex, never into the obstacle nor round another
+ * hexside. Null when the stack is not Dashing there (the usual A4.32 "must leave" line applies).
+ */
+export function dashBypassLine(ms: MoveState): string | null {
+  const d = ms.dash;
+  if (!d || d.void || ms.hex !== d.road || !ms.bypass) return null;
+  return t('game.movementEntries.dashBypassLine', { hex: hexName(d.to) });
 }
 
 /** The overrun SMC's choice (A4.151): its two answers, slipping away greyed with the reason. */

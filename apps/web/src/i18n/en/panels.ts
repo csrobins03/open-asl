@@ -63,6 +63,11 @@ export const panels = {
     one: '{count} counter beneath the top one',
     other: '{count} counters beneath the top one',
   },
+  /** Every unit in its entrenchment (ASLRB A2.9, B27.1): `ent` is the entrenchment, the top counter. */
+  'panels.uninspectedCard.beneathEnt': {
+    one: '{count} counter beneath the top one (the {ent})',
+    other: '{count} counters beneath the top one (the {ent})',
+  },
   /** `when` is the turn and phase ("Turn 2, German MPh"); the list of counters follows the colon. */
   'panels.uninspectedCard.seenShown': 'Last seen when shown, {when}:',
   'panels.uninspectedCard.seenInspected': 'Last seen inspected, {when}:',
@@ -967,6 +972,8 @@ export const panels = {
   /** Tags under a unit's counter. */
   'panels.closeCombat.withdrewTo': 'withdrew to {hex}',
   'panels.closeCombat.captured': 'captured',
+  /** A red band across a pinned unit's counter. */
+  'panels.closeCombat.pinned': 'Pinned',
   'panels.closeCombat.mustWithdraw': 'must withdraw',
   'panels.closeCombat.withdrawing': 'withdrawing',
   'panels.closeCombat.attacksAlone': 'attacks alone',

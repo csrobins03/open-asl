@@ -32,11 +32,13 @@ export interface Session {
    * null for a spectator. Decisions belonging to another side are shown but cannot be acted on.
    */
   mySide?: string | null;
+  /** Browser-local setup recovery, scoped to the signed-in player's seat. */
+  setupStorageKey?: string;
   /**
    * Online play: share this browser's work in progress on the current decision (setup counters
    * placed so far) with the opponent, or null to clear it. Absent for a local game.
    */
-  publishDraft?(draft: Draft | null): void;
+  publishDraft?(draft: Draft | null, current?: () => boolean): void;
   /** Online play, full ASL: what this seat was last shown of the enemy stacks it may not inspect (A12.16), rebuilt from its own steps. */
   lastSeen?: LastSeenBook;
   /** Online play: the other player's work in progress, if they have shared any. */

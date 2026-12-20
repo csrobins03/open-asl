@@ -1,3 +1,4 @@
+import { retireSetup, setupKey } from '../game/setupRecovery';
 import { RECORDING_META } from '@asl/content';
 import { restoreLocalRecording, runtimes } from './recordingRuntime';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -71,7 +72,11 @@ export function usePersistedGame(matchId: string, match: MatchDoc, scenario: Sce
           tracker.current.wrote(seq);
           b.update(matchRef, { summary: summary(state), actionCount: seq, updatedAt: serverTimestamp() });
         }
-        return b.commit().then(() => { committedCount.current = seq; });
+        return b.commit().then(() => {
+          committedCount.current = seq;
+          if (action.type === 'setup.place' || action.type === 'setup.offboard' || action.type === 'fortify.designate')
+            retireSetup(setupKey(match.createdBy, matchId, action.side), state.seq, undefined, state.decisions);
+        });
       }),
     // The refs are derived from matchId.
     [matchId, enqueue],
@@ -93,6 +98,18 @@ export function usePersistedGame(matchId: string, match: MatchDoc, scenario: Sce
   // Hotseat and computer games always carry their seed (their owner's browser plays them).
   const played: Session = useLocalGame(scenario, match.seed ?? '', { initialActions, onAct, onUndo, ...(match.recording ? { restore: () => restoreLocalRecording(match, initialActions, runtimeId) } : {}) });
   engine.current = played.engine;
+  // Both hotseat players share an account. Only expose the active human seat's draft.
+  const owner = played.engine.currentDecision(played.state)?.owner;
+  const setupStorageKey = owner && owner !== match.computer?.side && match.status === 'active'
+    ? setupKey(match.createdBy, matchId, owner) : undefined;
+  // A prior tab may have closed after the write reached the server but before cleanup.
+  const initial = useRef(played.state);
+  useEffect(() => {
+    const state = initial.current;
+    if (played.replayError) return;
+    for (const side of state.sides)
+      retireSetup(setupKey(match.createdBy, matchId, side), state.seq, undefined, state.decisions);
+  }, [match.createdBy, matchId, played.replayError]);
 
   // The recording was read once, when the board opened; from then on every count the match
   // document takes should be one this browser wrote. Any other count means another device has
@@ -105,7 +122,8 @@ export function usePersistedGame(matchId: string, match: MatchDoc, scenario: Sce
   useEffect(() => {
     if (endedElsewhere) setLock('ended');
   }, [endedElsewhere]);
-  const session: Session = lock ? { ...played, act: () => t('match.usePersistedGame.locked'), check: () => t('match.usePersistedGame.locked'), applyActions: undefined, undo: () => {}, canUndo: false } : played;
+  const recoverable = setupStorageKey ? { ...played, setupStorageKey } : played;
+  const session: Session = lock ? { ...played, act: () => t('match.usePersistedGame.locked'), check: () => t('match.usePersistedGame.locked'), applyActions: undefined, undo: () => {}, canUndo: false } : recoverable;
 
   // Report the finished game once; the server replays the recording and awards the result.
   const reported = useRef(false);

@@ -1,4 +1,5 @@
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { isTraining } from '@asl/content';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { Timestamp } from 'firebase-admin/firestore';
 import { BOOKING_LEAD_MS, COL, RANDOM_SIDE, hasBookableStart, type Competition, type GameListingDoc, type MatchDoc, type MatchVisibility, type PublicProfileDoc, type UserDoc } from '@asl/platform';
@@ -40,7 +41,8 @@ export const createGameListing = onCall(async (req) => {
   const { uid } = auth;
   const { scenario, balance } = prepareScenario(req.data?.scenarioId, req.data?.balance);
   const rulesetId = requireRuleset(auth, scenario, req.data?.rulesetId);
-  const competition: Competition = req.data?.competition === 'friendly' ? 'friendly' : 'ranked';
+  // A training scenario is only ever played friendly (`isTraining`).
+  const competition: Competition = req.data?.competition === 'friendly' || isTraining(scenario) ? 'friendly' : 'ranked';
   const visibility: MatchVisibility = competition === 'ranked' ? 'public' : req.data?.visibility === 'private' ? 'private' : 'public';
   const durationMinutes = Number(req.data?.durationMinutes);
   if (!Number.isInteger(durationMinutes) || durationMinutes < 60 || durationMinutes > 720 || durationMinutes % 30) throw new HttpsError('invalid-argument', 'Duration must be 1–12 hours in 30-minute steps.');

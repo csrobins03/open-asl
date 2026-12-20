@@ -11,7 +11,7 @@ import { SETUP_DECISION, SETUP_PLACED, type SetupAction, type SetupPlacedFn } fr
 import { isBroken, isGoodOrder, isPinned, mmc, pieceOf, smc } from '../sk1/status';
 import { scenarioDate } from '../sk2/ammo';
 import { BERSERK_STARTED, goBerserk } from './berserk';
-import { underlined } from './disruption';
+import { replacementOf, underlined } from './disruption';
 import { hobExempt, isBerserk } from './heatOfBattle';
 
 declare module '@asl/engine' {
@@ -298,7 +298,7 @@ export const aslCommissarModule: RuleModule = {
       const m = mmc(ctx, p);
       const l = smc(ctx, p);
       const why = 'failed to rally under a Commissar (ASLRB A25.222)';
-      const lower = m ? (m.kind !== 'crew' && !underlined(ctx, p) ? m.elrReplacement : undefined) : l?.elrReplacement;
+      const lower = m ? (m.kind !== 'crew' && !underlined(ctx, p) ? replacementOf(ctx, p) : undefined) : l?.elrReplacement;
       if (lower && statics(ctx).counters[lower]) {
         ctx.emit('piece.replaced', { id: unit, defId: lower, from: p.defId, reason: 'commissar' });
         return;

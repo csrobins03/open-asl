@@ -32,6 +32,11 @@ declare module '@asl/engine' {
   interface QueryCatalog {
     /** Recovery drm (SK1 3.1, 4.0): +1 CX; PTO jungle, kunai and bamboo +2 (SK4 8.2). */
     'recover.drm': { ctx: { unit: PieceId; hex: HexId }; value: number };
+    /**
+     * Whether Recovery (`rally.recover`, `move.recover`) is listed among the legal actions. The Starter Kit takes a Recovery
+     * when it is offered but does not list it (false); full ASL lists every Recovery attempt allowed (ASLRB A4.44).
+     */
+    'recover.listed': { ctx: Record<string, never>; value: boolean };
     /** DRM for a rally attempt. */
     'rally.drm': { ctx: { unit: PieceId; leader: PieceId | null; self: boolean }; value: number };
     /**
@@ -225,6 +230,40 @@ const goodOrderUnpinned = (env: QueryEnv, id: PieceId) => {
   const p = pieceOf(env, id);
   return isGoodOrder(env, p) && !isPinned(p);
 };
+
+/** Why `a.unit` may not try to Recover `a.sw` in this RPh, or null (SK1 3.1; ASLRB A4.44). */
+function rallyRecoverIllegal(env: QueryEnv, a: { unit: PieceId; sw: PieceId }): string | null {
+  if (env.state.phase !== 'RPh') return 'Not the Rally Phase';
+  const u = env.state.pieces[a.unit];
+  if (!u || u.side !== rallySide(env) || !goodOrderUnpinned(env, a.unit)) return 'Recovery needs a Good Order unit';
+  if (!mmc(env, u) && !smc(env, u)) return 'Only Infantry may recover a weapon';
+  const acted = env.query('rally.actionIllegal', { unit: a.unit, action: 'recover' }, null);
+  if (acted) return acted;
+  if (u.tags[T.rphAction]) return 'Unit already acted this RPh';
+  const halted = actionIllegal(env, [a.unit]);
+  if (halted) return halted;
+  const loc = locOf(env.state, u);
+  if (!loc || !unpossessedSwAt(env, loc).some((s) => s.id === a.sw) || env.query('recover.unseen', { unit: a.unit, sw: a.sw }, false)) return 'No such unpossessed weapon in the hex';
+  if (gun(env, pieceOf(env, a.sw)) && !mmc(env, u) && !env.query('gun.smcMans', { gun: a.sw, unit: u.id }, false)) return 'Only a MMC may possess a Gun';
+  // ASLRB A4.44 (SK4 4.0 is silent): no Recovery in the same Location as an enemy unit, i.e. in a Melee hex.
+  if (personnelAt(env, loc, otherSide(env.state, u.side)).length) return 'No Recovery in a hex with an enemy unit';
+  const across = env.query('recover.illegal', { unit: a.unit, sw: a.sw }, null);
+  if (across) return across;
+  return null;
+}
+
+/** Every RPh Recovery attempt the rally side may make now (ASLRB A4.44): each of its units with an unpossessed weapon in its Location. */
+function rallyRecoveries(env: QueryEnv): (Action & { type: 'rally.recover'; unit: PieceId; sw: PieceId })[] {
+  if (env.state.phase !== 'RPh') return [];
+  const side = rallySide(env);
+  const out: (Action & { type: 'rally.recover'; unit: PieceId; sw: PieceId })[] = [];
+  for (const u of Object.values(env.state.pieces).filter((p) => p.side === side && p.loc.kind === 'hex').sort(byId)) {
+    const loc = locOf(env.state, u);
+    if (!loc) continue;
+    for (const w of [...unpossessedSwAt(env, loc)].sort(byId)) if (!rallyRecoverIllegal(env, { unit: u.id, sw: w.id })) out.push({ type: 'rally.recover', unit: u.id, sw: w.id } as Action & { type: 'rally.recover'; unit: PieceId; sw: PieceId });
+  }
+  return out;
+}
 
 export const rallyModule: RuleModule = {
   id: 'sk1.rally',
@@ -443,25 +482,9 @@ export const rallyModule: RuleModule = {
     r.action<RallyAction & { type: 'rally.recover' }>({
       type: 'rally.recover',
       decisionKinds: [PHASE_DECISION],
-      validate(env, a) {
-        if (env.state.phase !== 'RPh') return 'Not the Rally Phase';
-        const u = env.state.pieces[a.unit];
-        if (!u || u.side !== rallySide(env) || !goodOrderUnpinned(env, a.unit)) return 'Recovery needs a Good Order unit';
-        if (!mmc(env, u) && !smc(env, u)) return 'Only Infantry may recover a weapon';
-        const acted = env.query('rally.actionIllegal', { unit: a.unit, action: 'recover' }, null);
-        if (acted) return acted;
-        if (u.tags[T.rphAction]) return 'Unit already acted this RPh';
-        const halted = actionIllegal(env, [a.unit]);
-        if (halted) return halted;
-        const loc = locOf(env.state, u);
-        if (!loc || !unpossessedSwAt(env, loc).some((s) => s.id === a.sw) || env.query('recover.unseen', { unit: a.unit, sw: a.sw }, false)) return 'No such unpossessed weapon in the hex';
-        if (gun(env, pieceOf(env, a.sw)) && !mmc(env, u) && !env.query('gun.smcMans', { gun: a.sw, unit: u.id }, false)) return 'Only a MMC may possess a Gun';
-        // ASLRB A4.44 (SK4 4.0 is silent): no Recovery in the same Location as an enemy unit, i.e. in a Melee hex.
-        if (personnelAt(env, loc, otherSide(env.state, u.side)).length) return 'No Recovery in a hex with an enemy unit';
-        const across = env.query('recover.illegal', { unit: a.unit, sw: a.sw }, null);
-        if (across) return across;
-        return null;
-      },
+      // Full ASL lists each Recovery the rules allow (ASLRB A4.44); the Starter Kit takes one offered, unlisted.
+      legal: (env) => (env.query('recover.listed', {}, false) ? rallyRecoveries(env) : []),
+      validate: (env, a) => rallyRecoverIllegal(env, a),
       resolve(ctx, a) {
         const dr = ctx.roll(`Recover ${a.sw}`, 1).total + recoverDrm(ctx, a.unit);
         setTags(ctx, a.unit, { [T.rphAction]: true });

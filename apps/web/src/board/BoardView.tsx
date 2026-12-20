@@ -1718,14 +1718,20 @@ export function BoardView({
         t.position.set(p.x, p.y);
         L.controls.addChild(g, t);
         if (c.tag) {
-          const tag = new Text({ text: c.tag.toUpperCase(), resolution: textRes(), style: { fontFamily: 'Oswald, Impact, sans-serif', fontWeight: '600', fontSize: 9.5 * k, letterSpacing: 0.6 * k, fill: 0x0d120c } });
+          // The same size on screen as a hex badge's pill, so it reads at the default zoom; the hex badges drawn after it
+          // step clear of it and of the dot (`handleBoxes`).
+          const kb = scale >= 1 ? 1 / Math.sqrt(scale) : 1 / scale;
+          const tag = new Text({ text: c.tag.toUpperCase(), resolution: textRes(), style: { fontFamily: 'Oswald, Impact, sans-serif', fontWeight: '600', fontSize: 11 * kb, letterSpacing: 0.8 * kb, fill: 0x0d120c } });
           const ux = off.x / Math.hypot(off.x, off.y);
           const uy = off.y / Math.hypot(off.x, off.y);
           tag.anchor.set(0.5, 0.5);
           tag.position.set(p.x + ux * (r + 6 * k + tag.width / 2) , p.y + uy * (r + 10 * k));
-          const tb = new Graphics().roundRect(tag.x - tag.width / 2 - 4 * k, tag.y - tag.height / 2 - 1.5 * k, tag.width + 8 * k, tag.height + 3 * k, 3 * k).fill({ color: 0x46d16a, alpha: c.disabled ? 0.5 : 0.95 });
+          const box = { x0: tag.x - tag.width / 2 - 4 * k, y0: tag.y - tag.height / 2 - 1.5 * k, x1: tag.x + tag.width / 2 + 4 * k, y1: tag.y + tag.height / 2 + 1.5 * k };
+          const tb = new Graphics().roundRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, 3 * k).fill({ color: 0x46d16a, alpha: c.disabled ? 0.5 : 0.95 });
           L.controls.addChild(tb, tag);
+          handleBoxes.push(box);
         }
+        handleBoxes.push({ x0: p.x - r - 3 * k, y0: p.y - r - 3 * k, x1: p.x + r + 3 * k, y1: p.y + r + 3 * k });
         if (hot && c.hint) tips.push(controlTip(c.hint, p.x + r + 4 * k, p.y - 22 * k, p.x > o.x ? false : true, k, { dots, leftX: p.x - r - 9 * k, rightX: p.x + r + 9 * k }));
         const reach = Math.max(r + 3 * k, 22 * k);
         controlHits.current.push({ c, hit: (vx, vy) => (vx - p.x) ** 2 + (vy - p.y) ** 2 <= reach ** 2, dist: (vx, vy) => Math.hypot(vx - p.x, vy - p.y) });
@@ -3675,6 +3681,8 @@ export function BoardView({
         i++;
       }
       /** A fortification counter in the pile (faint and tagged while hidden from the enemy; a roadblock turned to its hexside). */
+      // A stack this seat may not inspect whose top counter is its entrenchment (A2.9): the chip goes on that counter.
+      const entChip = entrenchment ? stack.map((p) => uninspected.get(p.id)).find((u) => u?.onEntrenchment) : undefined;
       const fortCounter = (f: FortHex) => {
         const ft = texture(markerImage(f.marker));
         if (!ft) return;
@@ -3692,6 +3700,7 @@ export function BoardView({
           box.alpha = 0.62;
           box.addChild(hipChip());
         }
+        if (entChip && f === entrenchment) box.addChild(uninspectedChip(entChip.height));
         L.pieces.addChild(box);
         i++;
       };

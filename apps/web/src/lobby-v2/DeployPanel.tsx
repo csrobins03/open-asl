@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { fixturesFor, optionOff, optionalRulesOf } from '@asl/content';
+import { fixturesFor, isTraining, optionOff, optionalRulesOf } from '@asl/content';
 import { scenarioRuleset, type ScenarioDef } from '@asl/rules';
 import { COMPUTER_AVAILABLE, COMPUTER_NAME, COMPUTER_OPPONENTS, RANDOM_SIDE, rankFor, type Competition, type MatchMode, type MatchVisibility, type Pace } from '@asl/platform';
 import { useMember } from '../auth/AuthProvider';
@@ -33,7 +33,10 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
   const navigate = useNavigate();
   const [balance, setBalance] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode | null>(challengeUid || (askedSide && !vsComputer) ? 'person' : null);
-  const [competition, setCompetition] = useState<Competition>('ranked');
+  // A training scenario is only ever played friendly: no Elo, record or decorations (`isTraining`; the server holds to it).
+  const training = isTraining(scenario);
+  const [chosenCompetition, setCompetition] = useState<Competition>('ranked');
+  const competition: Competition = training ? 'friendly' : chosenCompetition;
   const [visibility, setVisibility] = useState<MatchVisibility>('public');
   const [side, setSide] = useState<string>(askedSide && !vsComputer ? askedSide : RANDOM_SIDE);
   const [picking, setPicking] = useState(false);
@@ -62,7 +65,7 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
   const me = usePublicProfile(user.uid).profile;
   const profileBase = me ? `/profile/${me.nicknameNormalized}` : null;
   /** The decorations a win would move: one side's, or each side's while it is left to the draw. */
-  const hints = (pool: 'human' | 'bot', sides: string[]) => sides.map((sd) => <DecorationHints key={`${pool}:${sd}`} user={profile} scenario={scenario} side={sd} sideName={sideName(sd)} pool={pool} profileBase={profileBase} />);
+  const hints = (pool: 'human' | 'bot', sides: string[]) => training ? null : sides.map((sd) => <DecorationHints key={`${pool}:${sd}`} user={profile} scenario={scenario} side={sd} sideName={sideName(sd)} pool={pool} profileBase={profileBase} />);
   // Games against the computer are public unless the player says otherwise: public ones get a report and a record entry.
   const [computerVisibility, setComputerVisibility] = useState<MatchVisibility>('public');
   const humanSide = computerSide && humanChoices.includes(computerSide) ? computerSide : (humanChoices[0] ?? scenario.sides[0]!.side);
@@ -87,11 +90,11 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
 
   const options = (
       <div className="person-options">
-        <div><span className="option-label">{t('lobby.deployPanel.gameType')}</span><div className="seg"><button className={competition === 'ranked' ? 'on' : ''} onClick={() => { setCompetition('ranked'); setVisibility('public'); }}>{t('lobby.deployPanel.ranked')}</button><button className={competition === 'friendly' ? 'on' : ''} onClick={() => setCompetition('friendly')}>{t('lobby.deployPanel.friendly')}</button></div></div>
+        <div><span className="option-label">{t('lobby.deployPanel.gameType')}</span><div className="seg"><button className={competition === 'ranked' ? 'on' : ''} disabled={training} title={training ? t('lobby.deployPanel.trainingNote') : undefined} onClick={() => { setCompetition('ranked'); setVisibility('public'); }}>{t('lobby.deployPanel.ranked')}</button><button className={competition === 'friendly' ? 'on' : ''} onClick={() => setCompetition('friendly')}>{t('lobby.deployPanel.friendly')}</button></div></div>
         <div><span className="option-label">{t('lobby.deployPanel.visibility')}</span><div className="seg"><button className={effectiveVisibility === 'public' ? 'on' : ''} onClick={() => setVisibility('public')}>{t('lobby.deployPanel.public')}</button><button disabled={competition === 'ranked'} className={effectiveVisibility === 'private' ? 'on' : ''} onClick={() => setVisibility('private')}>{t('lobby.deployPanel.private')}</button></div></div>
         {sidePicker}
         <p className="deploy-note">
-          {competition === 'ranked' ? t('lobby.deployPanel.rankedNote') : effectiveVisibility === 'private' ? t('lobby.deployPanel.privateNote') : t('lobby.deployPanel.publicNote')}{' '}
+          {training ? t('lobby.deployPanel.trainingNote') : competition === 'ranked' ? t('lobby.deployPanel.rankedNote') : effectiveVisibility === 'private' ? t('lobby.deployPanel.privateNote') : t('lobby.deployPanel.publicNote')}{' '}
           {side === RANDOM_SIDE ? t('lobby.deployPanel.randomNote') : tx('lobby.deployPanel.opponentTakes', { side: badge(otherSide(side)) })}
         </p>
         {competition === 'ranked' && hints('human', side === RANDOM_SIDE ? scenario.sides.map((s) => s.side) : [side])}

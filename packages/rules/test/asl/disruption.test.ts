@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Engine, GameEvent, GameState, RuleModule } from '@asl/engine';
-import { aslCoreModules, piecesModule, turnModule, type CounterDef, type HexTerrainSpec, type ScenarioDef } from '../../src';
+import { aslCoreModules, aslElr, piecesModule, turnModule, type CounterDef, type HexTerrainSpec, type ScenarioDef } from '../../src';
 import { sk1CoreModules } from '../../src/sk1';
 import { sk2CoreModules } from '../../src/sk2';
 import { sk3CoreModules } from '../../src/sk3';
@@ -23,6 +23,11 @@ const COUNTERS: Record<string, CounterDef> = {
   // An underlined squad of Morale 7 and its HS (A1.23), to fail a 2MC by more than 5.
   'ge.737u': { id: 'ge.737u', nationality: 'ge', kind: 'squad', quality: 'E', fp: 7, range: 3, morale: 7, brokenMorale: 7, selfRally: false, assaultFire: true, elrExempt: true, reducesTo: 'ge.337hu' } as CounterDef,
   'ge.337hu': { id: 'ge.337hu', nationality: 'ge', kind: 'hs', quality: 'E', fp: 3, range: 3, morale: 7, brokenMorale: 7, selfRally: false, assaultFire: true, elrExempt: true } as CounterDef,
+  // The SS 6-5-8 and 3-4-8 (underscored Morale), and an underscored squad of a nationality with no lower counter.
+  'ge.658.s': { id: 'ge.658.s', nationality: 'ge', kind: 'squad', quality: 'E', fp: 6, range: 5, morale: 8, brokenMorale: 8, selfRally: false, assaultFire: false, elrExempt: true, reducesTo: 'ge.348h.s' } as CounterDef,
+  'ge.348h.s': { id: 'ge.348h.s', nationality: 'ge', kind: 'hs', quality: 'E', fp: 3, range: 4, morale: 8, brokenMorale: 8, selfRally: false, assaultFire: false, elrExempt: true } as CounterDef,
+  'zz.838': { id: 'zz.838', nationality: 'zz', kind: 'squad', quality: 'E', fp: 8, range: 3, morale: 8, brokenMorale: 8, selfRally: false, assaultFire: false, elrExempt: true, reducesTo: 'zz.338h' } as CounterDef,
+  'zz.338h': { id: 'zz.338h', nationality: 'zz', kind: 'hs', quality: 'E', fp: 3, range: 3, morale: 8, brokenMorale: 8, selfRally: false, assaultFire: false, elrExempt: true } as CounterDef,
   'ru.L80': { id: 'ru.L80', nationality: 'ru', kind: 'leader', morale: 8, brokenMorale: 8, leadership: 0, selfRally: true } as CounterDef,
   'ru.228c': { id: 'ru.228c', nationality: 'ru', kind: 'crew', quality: 'E', fp: 2, range: 2, morale: 8, brokenMorale: 8, selfRally: true, assaultFire: false, elrExempt: true } as CounterDef,
 };
@@ -255,5 +260,86 @@ describe('A19.12: the Disrupted unit', () => {
     s = until(engine, s, 'PFPh', 'ge');
     expect(s.pieces['r']!.tags['disrupted']).toBeUndefined();
     expect(engine.legalActions(s, 'ge').some((a) => a.type === 'fire' && (a['decl'] as { target: string }).target === 'uJ4')).toBe(true);
+  });
+});
+
+describe('A19.132: a SSR assigning an ELR ≤ 4 to underscored units', () => {
+  // The Russians fire 4 FP at the German target in uJ4 (fire DR 1+2: a 2MC); the target's Morale is 8, so an MC DR of x+y
+  // fails by x+y+2-8.
+  const ru = (hex = 'uJ6'): PieceSpec => ({ id: 'g', def: 'ru.447', side: 'ru', hex });
+  const ssr = (params: Record<string, unknown>) => ({ ...RU_GE, ssr: [{ module: 'elr-underscored', params, text: 'German MMC have an ELR of 2 (A19.132).' }] }) as Partial<ScenarioDef>;
+  const target = (def: string): PieceSpec => ({ id: 's', def, side: 'ge', hex: 'uJ4' });
+
+  it('a German 6-5-8 failing by 3 > the SSR ELR 2 is Replaced normally by a broken 4-4-7, not by its two HS (the rule\'s example)', () => {
+    const { engine, state } = game([ru(), target('ge.658.s')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    expect(t.state.pieces['s']).toMatchObject({ defId: 'ge.447', tags: { broken: true } });
+    expect(t.state.pieces['s']!.tags['disrupted']).toBeUndefined();
+    expect(Object.keys(t.state.pieces).filter((id) => id.startsWith('s.'))).toEqual([]);
+    expect(ev(t.events, 'sk1.elr')).toEqual([{ unit: 's', from: 'ge.658.s', to: 'ge.447', failedBy: 3, elr: 2 }]);
+    expect(ev(t.events, 'asl.elr.split')).toEqual([]);
+  });
+
+  it('failing by 2 (≤ the SSR ELR) it is only broken; with no SSR, failing by 3 (≤ A1.23\'s 5) it is only broken too', () => {
+    const a = game([ru(), target('ge.658.s')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 3, 5] });
+    expect(act(a.engine, a.state, fireAtJ4()).state.pieces['s']).toMatchObject({ defId: 'ge.658.s', tags: { broken: true } });
+    const b = game([ru(), target('ge.658.s')], { scenario: RU_GE, dice: [1, 2, 4, 5] });
+    expect(act(b.engine, b.state, fireAtJ4()).state.pieces['s']).toMatchObject({ defId: 'ge.658.s', tags: { broken: true } });
+  });
+
+  it('its 3-4-8 HS is Replaced by a broken 2-4-7 (Class 1: no part of the Strength Factor higher), not Disrupted', () => {
+    const { engine, state } = game([ru(), target('ge.348h.s')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    expect(t.state.pieces['s']).toMatchObject({ defId: 'ge.247', tags: { broken: true } });
+    expect(t.state.pieces['s']!.tags['disrupted']).toBeUndefined();
+  });
+
+  it('an ELR of 5 is no A19.132 SSR; a SSR naming other counters leaves this one underscored (split at ELR 5)', () => {
+    const five = game([ru(), target('ge.737u')], { scenario: ssr({ side: 'ge', elr: 5 }), dice: [1, 2, 6, 5] });
+    expect(ev(act(five.engine, five.state, fireAtJ4()).events, 'asl.elr.split')).toHaveLength(1);
+    const other = game([ru(), target('ge.737u')], { scenario: ssr({ side: 'ge', elr: 2, defs: ['ge.658.s'] }), dice: [1, 2, 6, 5] });
+    const t = act(other.engine, other.state, fireAtJ4());
+    expect(ev(t.events, 'asl.elr.split')).toEqual([{ unit: 's', second: 's.e', from: 'ge.737u', to: 'ge.337hu', failedBy: 6, elr: 5 }]);
+  });
+
+  it('with no lower counter of its nationality to Replace it, it is Disrupted (A19.12)', () => {
+    const { engine, state } = game([ru(), target('zz.838')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    expect(t.state.pieces['s']).toMatchObject({ defId: 'zz.838', tags: { broken: true, disrupted: true } });
+  });
+
+  it('a Casualty MC beyond the SSR ELR Replaces, then Reduces it: a broken HS of lesser quality (A19.13 EXC)', () => {
+    const { engine, state } = game([ru(), target('ge.658.s')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 6, 6] });
+    const t = act(engine, state, fireAtJ4());
+    expect(t.state.pieces['s']).toMatchObject({ defId: 'ge.237', tags: { broken: true } });
+    expect(Object.keys(t.state.pieces).filter((id) => id.startsWith('s.'))).toEqual([]);
+  });
+
+  it('across turns: the Replaced 4-4-7 is an ordinary unit, its ELR the side\'s, in the next Player Turn', () => {
+    const { engine, state } = game([ru(), target('ge.658.s')], { scenario: ssr({ side: 'ge', elr: 2 }), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    const next = until(engine, t.state, 'PFPh', 'ge');
+    expect(next.pieces['s']!.defId).toBe('ge.447');
+    expect(aslElr(engine.env(next), next.pieces['s']!)).toBe(1);
+    expect(engine.env(next).query('unit.elrExempt', { unit: 's' }, false)).toBe(false);
+  });
+});
+
+describe('A19.132 and its Q&A: an OB of underscored MMC only', () => {
+  const ru = (hex = 'uJ6'): PieceSpec => ({ id: 'g', def: 'ru.447', side: 'ru', hex });
+  const ob = (defs: string[]) =>
+    ({ ...RU_GE, forces: [{ side: 'ge', units: defs.map((def) => ({ def, count: 1 })), setup: { kind: 'area', description: 'test', hexes: ['uJ4'] } }] }) as Partial<ScenarioDef>;
+
+  it('takes the OB\'s ELR (1), not A1.23\'s 5: an 8-3-8 failing by 3 is Replaced by its two broken HS', () => {
+    const { engine, state } = game([ru(), { id: 's', def: 'ge.838', side: 'ge', hex: 'uJ4' }], { scenario: ob(['ge.838']), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    expect(ev(t.events, 'asl.elr.split')).toEqual([{ unit: 's', second: 's.e', from: 'ge.838', to: 'ge.338h', failedBy: 3, elr: 1 }]);
+  });
+
+  it('in a mixed OB the underscored units keep A1.23\'s 5: failing by 3 the 8-3-8 is only broken', () => {
+    const { engine, state } = game([ru(), { id: 's', def: 'ge.838', side: 'ge', hex: 'uJ4' }], { scenario: ob(['ge.838', 'ge.467']), dice: [1, 2, 4, 5] });
+    const t = act(engine, state, fireAtJ4());
+    expect(t.state.pieces['s']).toMatchObject({ defId: 'ge.838', tags: { broken: true } });
+    expect(ev(t.events, 'asl.elr.split')).toEqual([]);
   });
 });

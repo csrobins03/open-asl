@@ -37,6 +37,12 @@ declare module '@asl/engine' {
     'control.denies': { ctx: { unit: PieceId; scope: ControlScope | 'afv' }; value: boolean };
     /** Whether an AFV Controlling its Location in `hex` Controls the hex too: always in the Starter Kit; full ASL only where its Location is the hex's only one (A26.12). */
     'control.afvHex': { ctx: { hex: HexId }; value: boolean };
+    /**
+     * Whether a hex's ground Location is Controlled apart from the hex (`ControlState.ground`): full ASL, where a unit in
+     * another Location of the hex keeps the hex from a side that holds its ground Location (ASLRB A26.11, A26.13). False in
+     * the Starter Kit: a hex is one Location, Controlled with the hex.
+     */
+    'control.groundApart': { ctx: Record<string, never>; value: boolean };
     /** Recorded Control as `viewer` may see it, when a ruleset keeps its own view of it (full ASL A26.15); null: `shownControl`. */
     'control.view': { ctx: { stored: ControlState; viewer: SideId | null }; value: ControlState | null };
     /** Casualty VP value of an eliminated unit. */
@@ -132,7 +138,8 @@ const CONTROL = 'sk1.control';
  * Control has three tiers (ASLRB A26.11–26.14): Locations, hexes and buildings. A hex is Controlled from its
  * ground level (A26.13), a building from any non-rooftop level (A26.14). A hex's ground Location is Controlled
  * with the hex; `locations` holds only the other Locations (upper levels), so it is never written in the Starter
- * Kit, which plays at ground level. Only hex and building Control are shown for now.
+ * Kit, which plays at ground level. Full ASL keeps the ground Location apart where it differs from the hex (`ground`).
+ * Only hex and building Control are shown for now.
  */
 /** Where a unit's Control counts: an upper-level Location (A26.11), its hex (A26.13), its building (A26.14). */
 export type ControlScope = 'location' | 'hex' | 'building';
@@ -144,7 +151,17 @@ export interface ControlState {
   afv?: Record<HexId, SideId | null>;
   /** Control of the Locations above ground level (ASLRB A26.11); absent when there is none. */
   locations?: Record<LocId, SideId>;
+  /**
+   * Full ASL: Control of a hex's ground Location where it is not the hex's (ASLRB A26.11, A26.13): a side's armed Good Order
+   * MMC took the ground Location while an armed enemy unit in another Location of the hex kept the hex from it (A26.11 EX:
+   * "gaining Control of that Location ... but not of the hex due to the 4-4-7 in the upper level"). Elsewhere the ground
+   * Location is Controlled with its hex (`groundControlOf`). Absent when there is none; never in the Starter Kit.
+   */
+  ground?: Record<HexId, SideId>;
 }
+
+/** Who Controls the ground Location of `hex` (ASLRB A26.11): its own record where it differs from the hex's, else the hex's. */
+export const groundControlOf = (c: ControlState, hex: HexId): SideId | undefined => c.ground?.[hex] ?? c.hexes[hex];
 /**
  * Control as recorded: what was gained in play (and the card's own at-start Control). Writers of Control build on this,
  * not on `controlState`, so that the setup areas' start Control adds no event: decision ids count events, and recorded
@@ -1746,6 +1763,10 @@ export function nextControl(ctx: QueryEnv, prev: ControlState, counts: (p: Piece
   const goodInBuilding = new Map<HexId, Set<SideId>>();
   const upperSides = new Map<LocId, Set<SideId>>();
   const upperGood = new Map<LocId, Set<SideId>>();
+  // Full ASL: the ground Location apart from the hex (A26.11, A26.13): who is in it, who may gain it.
+  const groundApart = ctx.query('control.groundApart', {}, false);
+  const groundSides = new Map<HexId, Set<SideId>>();
+  const groundGood = new Map<HexId, Set<SideId>>();
   const add = <K>(m: Map<K, Set<SideId>>, k: K, side: SideId) => m.set(k, (m.get(k) ?? new Set()).add(side));
   // Full ASL: "Control cannot be gained via Bypass" (ASLRB A26.11): units in Bypass (or broken or pinned there) gain it
   // only once the MPh is over and they are in the obstacle (A4.32, A4.33).
@@ -1770,6 +1791,10 @@ export function nextControl(ctx: QueryEnv, prev: ControlState, counts: (p: Piece
     if (map.hex(h)?.buildingId) {
       if (controlDenies(ctx, p, 'building', bypassing)) add(inBuilding, h, p.side);
       if (good && p.loc.sub !== 'roof' && controlGains(ctx, p, 'building', bypassing)) add(goodInBuilding, h, p.side);
+    }
+    if (ground && groundApart) {
+      if (controlDenies(ctx, p, 'location', bypassing)) add(groundSides, h, p.side);
+      if (good && controlGains(ctx, p, 'location', bypassing)) add(groundGood, h, p.side);
     }
     if (!ground) {
       const loc = locKey(p.loc);
@@ -1808,6 +1833,14 @@ export function nextControl(ctx: QueryEnv, prev: ControlState, counts: (p: Piece
     setHex(h as HexId, former ?? undefined);
   }
   if (Object.keys(afv).length) next.afv = afv;
+  // Full ASL: a ground Location held by one side's Good Order MMC with no enemy unit in it is that side's, whoever holds the
+  // hex (A26.11); recorded only where it differs from the hex, which a ground-level MMC with the hex to itself took with it.
+  if (groundApart && (prev.ground || groundGood.size)) {
+    const ground = { ...(prev.ground ?? {}) };
+    for (const [h, sides] of groundGood) if (sides.size === 1 && (groundSides.get(h)?.size ?? 0) === 1 && !inCc(h)) ground[h] = [...sides][0]!;
+    for (const h of Object.keys(ground)) if (ground[h] === next.hexes[h]) delete ground[h];
+    if (Object.keys(ground).length) next.ground = ground;
+  }
   // Buildings: controlled by a side with a Good Order MMC inside and no enemy units anywhere inside.
   for (const [b, hexes] of buildingHexes(map)) {
     if (hexes.some(inCc)) continue;
@@ -1928,7 +1961,7 @@ const sameRecord = <T>(a: Record<string, T> | undefined, b: Record<string, T> | 
 };
 /** Whether Control other than the hexes' is unchanged, as `JSON.stringify` equality would say. */
 const sameControl = (a: ControlState, b: ControlState): boolean =>
-  sameRecord(a.buildings, b.buildings) && sameRecord(a.afv, b.afv) && sameRecord(a.locations, b.locations) && ('afv' in a) === ('afv' in b) && ('locations' in a) === ('locations' in b);
+  sameRecord(a.buildings, b.buildings) && sameRecord(a.afv, b.afv) && sameRecord(a.locations, b.locations) && sameRecord(a.ground, b.ground) && ('afv' in a) === ('afv' in b) && ('locations' in a) === ('locations' in b) && ('ground' in a) === ('ground' in b);
 
 /** CVP `side` has lost: the sum of its casualty ledger. */
 export function casualtyVp(env: QueryEnv, side: SideId): number {

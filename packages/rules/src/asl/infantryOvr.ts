@@ -14,6 +14,7 @@ import { minefieldKnownTo } from './mineTb';
 import { openMandatoryTpbf } from './tpbf';
 import { wireKnownTo } from './wire';
 import { noteOriginalDr } from '../common/dice';
+import { isPrisoner } from './prisoners';
 
 /*
  * Infantry Overrun (ASLRB A4.15, A4.151, A4.152, footnote 3; A10.1, A10.2, A10.7, A11.1, A11.12, A11.4, A12.15).
@@ -50,9 +51,15 @@ import { noteOriginalDr } from '../common/dice';
  *   and may not attack back in that MPh) but only the newly arriving attacking unit(s) is eligible to continue movement":
  *   the CC is the newly arrived units' alone, and a SMC attacked in CC this MPh does not attack back.
  * - A11.12: units attacked in the MPh's CC are attacked again in the CCPh like any other: the CCPh keeps no record of it.
- * A SMC revealed alone by Detection may be overrun at the ATTACKER's option (A12.15; `ovrEnter`, from `asl/concealment.ts`).
- * Not here: a concealed lone SMC, capture of the SMC in that CC (A4.152,
- * prisoners), hexside TEM of a wall or hedge the LOS crosses (no such hexside on the boards), FFE, and Japanese and Human
+ * - A concealed lone SMC (A4.15 "or in the enemy Location in the case of entry of a Location containing only a concealed
+ *   SMC"; A12.15): the entry is an attempt on a "?" Location, so Detection reveals him first; revealed alone, the ATTACKER
+ *   may overrun him (`ovrEnter`, from `asl/concealment.ts`), taking the NTC there and paying no more than the entry's MF
+ *   ("Additional MF NA", Q&A [K33] to A4.15 & A12.15). Failing it, "The MMC is returned and done" (Q&A [K33] to A4.15):
+ *   forced back as A12.15 says, its MF spent in the Location it returns to, its MPh over.
+ * - Capture: "Should the SMC be eliminated or captured" (A4.152): the MPh CC is ordinary CC, so a capture attempt (A20.22,
+ *   `asl/capture.ts`) may be declared in it; a captured SMC is the Guard's prisoner (A20.5) and the OVR units go on as
+ *   after an elimination, the Guard taking him along (A20.53). Berserk units neither take prisoners nor are captured (A20.2).
+ * Not here: hexside TEM of a wall or hedge the LOS crosses (no such hexside on the boards), FFE, and Japanese and Human
  * Wave OVR (G1.4, A25.234). A berserk MMC's OVR (A15.432: no NTC, no doubled MF, no slip-away) is asked for by the
  * `ovr.berserk` query (`asl/charge.ts`).
  */
@@ -207,9 +214,10 @@ function afterEvade(ctx: Ctx): boolean {
 
 /**
  * The Infantry OVR NTC and entry into `to` against the lone Known SMC `target` (A4.15): taken with the step, or, after a
- * Detection that revealed only a SMC, at the ATTACKER's option (A12.15). `next` is the rest of the entry.
+ * Detection that revealed only a SMC, at the ATTACKER's option (A12.15). `next` is the rest of the entry; `allFailed`, when
+ * given, takes over if no MMC passes (after a Detection: the stack is returned and done, Q&A [K33] to A4.15).
  */
-export function ovrEnter(ctx: Ctx, ms: MoveState, to: LocId, cost: number, woods: boolean | undefined, extra: Parameters<MoveEnterFn>[5], target: Piece, next: MoveEnterFn): void {
+export function ovrEnter(ctx: Ctx, ms: MoveState, to: LocId, cost: number, woods: boolean | undefined, extra: Parameters<MoveEnterFn>[5], target: Piece, next: MoveEnterFn, allFailed?: (ctx: Ctx) => void): void {
   const { ovrNtc, ...rest } = extra ?? {};
   // A berserk MMC overruns at once, with no NTC (A15.432).
   if (berserkOvr(ctx, ms)) {
@@ -237,6 +245,8 @@ export function ovrEnter(ctx: Ctx, ms: MoveState, to: LocId, cost: number, woods
   const going = ms.units.filter((u) => !failed.includes(u));
   if (failed.length) stopFailed(ctx, failed);
   if (!going.some((u) => !!mmc(ctx, pieceOf(ctx, u)))) {
+    // After a Detection the whole stack attempted the entry: it is forced back (the caller's A12.15 return).
+    if (allFailed) return allFailed(ctx);
     // Nobody may enter: the stack stops where it is (a leader whose MMC all failed may go on elsewhere).
     const left = going.filter((u) => !pieceOf(ctx, u).tags[T.moved]);
     if (left.length) ctx.emit('sk1.move.state', { state: { ...ms, units: left } });
@@ -258,7 +268,7 @@ export const aslInfantryOvrModule: RuleModule = {
     r.event<OvrNtcEvent>({ type: 'asl.ovr.ntc', apply() {} });
     r.event<{ smc: PieceId; loc: LocId; choice: 'stay' | 'slip' }>({ type: 'asl.ovr.answer', apply() {} });
     r.event<{ smc: PieceId; from: LocId; to: HexId }>({ type: 'asl.ovr.slipped', apply() {} });
-    r.event<{ loc: LocId; smc: PieceId; outcome: 'eliminated' | 'melee' | 'none'; goOn: PieceId[] }>({ type: 'asl.ovr.cc', apply() {} });
+    r.event<{ loc: LocId; smc: PieceId; outcome: 'eliminated' | 'captured' | 'melee' | 'none'; goOn: PieceId[] }>({ type: 'asl.ovr.cc', apply() {} });
     r.event<{ units: PieceId[] | null }>({
       type: ATTACKED,
       apply(d, p) {
@@ -407,13 +417,16 @@ export const aslInfantryOvrModule: RuleModule = {
       const o = ms?.ovr;
       if (!ms || !o || o.phase !== 'cc' || o.loc !== hex) return;
       const smcLives = smcHere(ctx, o);
+      // "Should the SMC be eliminated or captured" (A4.152): a capture attempt in this CC (A20.22) takes him prisoner.
+      const captured = !smcLives && !!ctx.state.pieces[o.smc] && isPrisoner(ctx.state.pieces[o.smc]!);
       if (smcLives) ctx.emit(ATTACKED, { units: [...new Set([...attackedSmcs(ctx), o.smc])].sort() });
       ctx.emit('sk1.move.state', { state: withoutOvr(ms) });
       moveInternals.pruneMovers(ctx);
       const cur = moveState(ctx);
       const goOn = !smcLives && cur ? cur.units.filter((u) => o.units.includes(u)) : [];
-      ctx.emit('asl.ovr.cc', { loc: o.loc, smc: o.smc, outcome: smcLives ? (inMelee(ctx, o.loc) ? 'melee' : 'none') : 'eliminated', goOn });
-      // The SMC gone: the OVR units go on with their MF (A4.152). Otherwise, in Melee (or with nobody to go on), their MPh is over.
+      ctx.emit('asl.ovr.cc', { loc: o.loc, smc: o.smc, outcome: smcLives ? (inMelee(ctx, o.loc) ? 'melee' : 'none') : captured ? 'captured' : 'eliminated', goOn });
+      // The SMC eliminated or captured: the OVR units go on with their MF, a Guard taking its prisoner along (A4.152, A20.53).
+      // Otherwise, in Melee (or with nobody to go on), their MPh is over.
       if (cur && !goOn.length) moveInternals.finishStack(ctx);
       moveInternals.reAskMover(ctx);
     });

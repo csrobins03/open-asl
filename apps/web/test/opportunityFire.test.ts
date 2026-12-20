@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState } from '@asl/engine';
-import { ASL_TESTBED_SCENARIO, fixtureActions, newGame } from '@asl/content';
+import { ASL_TESTBED_SCENARIO, fixtureActions, newGame, scenarioById } from '@asl/content';
 import { endPhaseWarning } from '../src/game/endPhaseGuard';
 import { oppDesignatedText, oppEntries, unfiredOpportunityFirers } from '../src/game/opportunityFire';
 import { describeEvents } from '../src/game/describe';
@@ -98,5 +98,47 @@ describe('Opportunity Fire in the app (ASLRB A7.25)', () => {
       expect(e.shortLabel).not.toMatch(/^Opportunity Fire/);
       expect(e.shortLabel.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('Opportunity Fire entries of SMC with weapons (ASLRB A7.25, A9.73, A15.23)', () => {
+  function loadHob(id: string) {
+    const g = newGame(scenarioById('asl-testbed-hob')!, 'opp-web-hob');
+    let state = g.state;
+    for (const a of fixtureActions(g.engine, g.state, id)) state = g.engine.submit(state, a).state;
+    return { engine: g.engine, state };
+  }
+
+  it('a hero who destroyed his LMG gives the A15.23 forfeit, not "has fired" (A9.73: destruction counts as use of a SW)', () => {
+    const { engine, state } = loadHob('hob-hero');
+    const hero = unitAt(state, 'uQ6').find((p) => p.defId === 'ge.hero')!;
+    const lmg = Object.values(state.pieces).find((p) => p.loc.kind === 'held' && p.loc.by === hero.id)!;
+    const before = oppEntries(engine.env(state), 'ge', unitAt(state, 'uQ6'), checker(engine, state)).find((e) => e.units[0] === hero.id)!;
+    expect(before.disabled).toBe(false);
+    const s = submit(engine, state, { type: 'sw.destroy', sw: lmg.id }).state;
+    const after = oppEntries(engine.env(s), 'ge', unitAt(s, 'uQ6'), checker(engine, s)).find((e) => e.units[0] === hero.id)!;
+    expect(after.disabled).toBe(true);
+    expect(after.hint).toBe('A hero forfeits his own inherent FP during any phase in which he uses a SW (ASLRB A15.23)');
+  });
+
+  it('a squad that destroyed its SW is refused for that use of a SW, not for having fired (A9.73)', () => {
+    const { engine, state } = load('opp-fire');
+    const sq = unitAt(state, 'uT4').find((p) => p.defId === 'ge.467' && Object.values(state.pieces).some((w) => w.loc.kind === 'held' && w.loc.by === p.id))!;
+    const w = Object.values(state.pieces).find((p) => p.loc.kind === 'held' && p.loc.by === sq.id)!;
+    const s = submit(engine, state, { type: 'sw.destroy', sw: w.id }).state;
+    const e = oppEntries(engine.env(s), 'ge', unitAt(s, 'uT4'), checker(engine, s)).find((x) => x.units.length === 1 && x.units[0] === sq.id)!;
+    expect(e.disabled).toBe(true);
+    expect(e.hint).toMatch(/destroyed a SW this Player Turn instead of firing it.*A9\.73/);
+  });
+
+  it('"With it" names only weapons the unit may fire: not the lone 8-0\'s PSK; the hero\'s PSK, which he fires alone (SK4 4.4.1; A15.23)', () => {
+    const { engine, state } = loadHob('hob-hero-psk');
+    const leader = oppEntries(engine.env(state), 'ge', unitAt(state, 'uR4'), checker(engine, state));
+    expect(leader).toHaveLength(1);
+    expect(leader[0]!.disabled).toBe(false);
+    expect(leader[0]!.hint).not.toMatch(/PSK/);
+    expect(leader[0]!.hint).not.toMatch(/With it/);
+    const hero = oppEntries(engine.env(state), 'ge', unitAt(state, 'uQ3'), checker(engine, state));
+    expect(hero[0]!.hint).toMatch(/With it: .*PSK/);
   });
 });

@@ -35,6 +35,11 @@ declare module '@asl/engine' {
   interface QueryCatalog {
     /** Whether the pillbox of `hex` holds units `viewer` may not inspect (B30.7; `asl/pillboxes.ts`): shown as occupied. */
     'pillbox.occupiedUnseen': { ctx: { hex: HexId; viewer: SideId | null }; value: boolean };
+    /**
+     * Whether an entrenchment counter lies beneath the top counter of a stack `viewer` may not inspect (full ASL A2.9,
+     * A12.16; `asl/inspection.ts`): then it is no more shown to him than the units beneath that counter. False by default.
+     */
+    'fort.uninspected': { ctx: { counter: FortRecord; viewer: SideId | null }; value: boolean };
   }
 }
 
@@ -695,8 +700,13 @@ export const aslFortificationsModule: RuleModule = {
     // A pillbox whose contents the viewer may not inspect shows only that it is occupied (B30.7).
     const occupancy = (c: FortRecord, viewer: SideId | null, env: QueryEnv): FortRecord =>
       c.kind === 'pillbox' && viewer !== c.side && env.query('pillbox.occupiedUnseen', { hex: c.hex, viewer }, false) ? { ...c, occupied: true } : c;
+    // An entrenchment beneath the top counter of a stack the viewer may not inspect is not shown (A2.9, A12.16).
+    const inStack = (c: FortRecord, viewer: SideId | null, env: QueryEnv) => ENTRENCHMENTS.includes(c.kind) && env.query('fort.uninspected', { counter: c, viewer }, false);
     const shownState = (st: FortState, viewer: SideId | null, env: QueryEnv): FortState => ({
-      counters: st.counters.map((c) => shownCounter(c, viewer)).filter((c): c is FortRecord => !!c).map((c) => occupancy(c, viewer, env)),
+      counters: st.counters
+        .map((c) => shownCounter(c, viewer))
+        .filter((c): c is FortRecord => !!c && !inStack(c, viewer, env))
+        .map((c) => occupancy(c, viewer, env)),
       ...(st.belts?.length ? { belts: st.belts } : {}),
       ...(st.extraDummies && viewer && st.extraDummies[viewer] !== undefined ? { extraDummies: { [viewer]: st.extraDummies[viewer]! } } : {}),
     });
@@ -712,16 +722,22 @@ export const aslFortificationsModule: RuleModule = {
         }
         if (ev.type === 'asl.fort.grown') {
           const c = fortCounters(env).find((x) => x.id === (ev.payload as { id: string }).id);
-          return c && shownCounter(c, viewer) ? ev : null;
+          return c && shownCounter(c, viewer) && !inStack(c, viewer, env) ? ev : null;
         }
         if (ev.type === 'asl.fort.placed') {
           const p = ev.payload as { side: SideId; counters: FortRecord[]; belts?: MineBelt[] };
-          return { ...ev, payload: { side: p.side, counters: p.counters.map((c) => shownCounter(c, viewer)).filter((c): c is FortRecord => !!c), ...(p.belts ? { belts: p.belts } : {}) } };
+          const seen = p.counters.map((c) => shownCounter(c, viewer)).filter((c): c is FortRecord => !!c);
+          const counters = seen.filter((c) => !inStack(c, viewer, env));
+          // A placement of which he may see nothing (every counter hidden, or beneath a stack's top counter out of his
+          // sight, or an entrenchment still in its owner's open setup) is no event for him at all, so that what he is not
+          // shown cannot be told apart by the event's presence (A2.9, A12.16, A12.33).
+          if (!counters.length && !p.belts) return null;
+          return { ...ev, payload: { side: p.side, counters, ...(p.belts ? { belts: p.belts } : {}) } };
         }
         if (ev.type === 'asl.fort.revealed') {
           const p = ev.payload as { counter: FortRecord; reason: string };
           const c = shownCounter(p.counter, viewer);
-          return c ? { ...ev, payload: { counter: c, reason: p.reason } } : null;
+          return c && !inStack(p.counter, viewer, env) ? { ...ev, payload: { counter: c, reason: p.reason } } : null;
         }
         const p = ev.payload as { side: SideId };
         return viewer === p.side ? ev : null;

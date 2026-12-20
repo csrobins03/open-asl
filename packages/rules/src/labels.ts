@@ -78,6 +78,7 @@ const LEADER_NAMES = [
   ['am.L80', 'Franklund'],
   ['am.L81', 'Sgt Ulen'],
   ['am.L91', 'Stewart'],
+  ['am.L92', 'Hagan'],
   ['br.L80', 'Ambrose'],
   ['ge.L70', 'Wily'],
   ['ge.L91', 'Marell'],

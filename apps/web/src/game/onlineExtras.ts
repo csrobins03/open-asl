@@ -20,13 +20,17 @@ export function useOnlineExtras(matchId: string, mySide: string | null) {
     });
   }, [matchId, mySide]);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (draftTimer.current) clearTimeout(draftTimer.current);
+  }, [matchId, mySide]);
   const publishDraft = useCallback(
-    (draft: Draft | null) => {
+    (draft: Draft | null, current?: () => boolean) => {
       if (!mySide) return;
       if (draftTimer.current) clearTimeout(draftTimer.current);
       const ref = doc(db, COL.matches, matchId, COL.drafts, mySide);
       const write = () => {
         draftTimer.current = null;
+        if (current && !current()) return;
         const p = draft ? setDoc(ref, { side: mySide, decisionId: draft.decisionId, placements: draft.placements, updatedAt: serverTimestamp() }) : deleteDoc(ref);
         p.catch(() => {});
       };

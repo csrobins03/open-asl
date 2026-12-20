@@ -1,14 +1,15 @@
 import { ANY_DECISION, SUSPENDED, type Action, type Piece, type PieceId, type QueryEnv, type RuleModule, type SideId } from '@asl/engine';
 import { defOf, isVehicleDef, otherSide } from '../common/pieces';
-import { locKey, type LocId } from '../common/location';
+import { isGroundLoc, locKey, parseLoc, type LocId } from '../common/location';
 import { UNKNOWN_DEF_ID } from '../common/statics';
 import { isVisibleTo, type ViewMemo } from '../sk1/known';
 import { isGoodOrder, mmc, setTags, smc, stackOrder } from '../sk1/status';
 import { moveState } from '../sk1/movement';
 import { isHidden } from '../sk2/status';
+import { SETUP_DECISION } from '../sk1/scenario';
 import { isConcealed } from '../sk4/status';
 import { FIRE_EXT } from './fire';
-import { FORT_EXT } from './fortifications';
+import { FORT_EXT, entrenchmentAt, shownCounter, type FortRecord } from './fortifications';
 import { RUBBLE_EXT, TB_EXT } from './rubble';
 import { WIND_EXT } from './wind';
 
@@ -34,6 +35,10 @@ import { WIND_EXT } from './wind';
  * - The top counter is the owner's to choose ("Put on top", `stack.top`); the engine's stack order is the default.
  * - The units taking an action (the moving stack, the router and his escort) are shown while they act: the enemy may
  *   demand "verification of action(s) taken", and the rules that judge the action name them.
+ * - An entrenchment counter (foxhole, trench, A-T Ditch) is part of the stack (A2.9 "entrenchment-counters"): the units in
+ *   it are beneath it, the others above it (B27.1). With a unit outside it on top, the entrenchment is one of the counters
+ *   beneath: not shown and counted in the height (`fort.uninspected`). With every unit in it, it is the top counter: shown,
+ *   with all the units beneath it. An entrenchment its viewer placed himself, or one still hidden (A12.33), is left as it is.
  */
 
 /**
@@ -187,10 +192,18 @@ export function stackMembers(env: QueryEnv, owner: SideId, loc: LocId, viewer: S
   return stackIndex(env, viewer, scratchOf(env, memo), memo).get(`${owner}|${loc}`) ?? [];
 }
 
-/** The top counter of a stack: the unit its owner last put on top, else the engine's stack order (a vehicle beneath the Infantry, a leader on his MMC). */
+/** Whether a piece is in an entrenchment, beneath its counter (B27.1). */
+const inEntrenchment = (p: Piece) => p.loc.kind === 'hex' && !!p.loc.pos?.ent;
+
+/**
+ * The top counter of a stack: the unit its owner last put on top, else the engine's stack order (a vehicle beneath the
+ * Infantry, a leader on his MMC). A unit in an entrenchment is beneath its counter, so below any unit outside it (B27.1).
+ */
 export function topOf(env: QueryEnv, members: Piece[]): Piece | null {
   const roots = members.filter((p) => p.loc.kind === 'hex');
-  const units = roots.filter((p) => isGroundUnit(env, p));
+  const all = roots.filter((p) => isGroundUnit(env, p));
+  const outside = all.filter((p) => !inEntrenchment(p));
+  const units = outside.length ? outside : all;
   if (!units.length) return roots.sort((a, b) => (a.id < b.id ? -1 : 1))[0] ?? null;
   const chosen = units.filter((p) => typeof p.tags[ON_TOP] === 'number').sort((a, b) => (b.tags[ON_TOP] as number) - (a.tags[ON_TOP] as number) || (a.id < b.id ? -1 : 1))[0];
   if (chosen) return chosen;
@@ -203,6 +216,18 @@ interface StackView {
   /** The counters `viewer` is shown: all of them when he may inspect, else the top counter and what it holds. */
   shown: Set<PieceId>;
   standIn: Piece | null;
+  /** The stack's entrenchment counter lies beneath its top counter, unshown (A2.9, A12.16). */
+  entHidden?: true;
+}
+
+/**
+ * The entrenchment counter that is part of a stack at `loc` as `viewer` sees the board (A2.9): the foxhole, trench or A-T
+ * Ditch of a ground Location, when he is shown it and did not place it himself (he knows where his own are).
+ */
+function stackEntrenchment(env: QueryEnv, loc: LocId, viewer: SideId | null): FortRecord | null {
+  if (!isGroundLoc(loc) || parseLoc(loc).sub) return null;
+  const ent = entrenchmentAt(env, parseLoc(loc).hex);
+  return ent && ent.side !== viewer && shownCounter(ent, viewer) ? ent : null;
 }
 
 /** The most stacks the cross-state memo keeps. */
@@ -247,11 +272,17 @@ function judgeStack(env: QueryEnv, owner: SideId, loc: LocId, viewer: SideId | n
     const top = topOf(env, members);
     if (!top) return all;
     const act = acting(env, scratch);
-    const shownRoots = new Set([top.id, ...members.filter((p) => act.has(p.id)).map((p) => p.id)]);
+    // The stack's entrenchment counter: beneath a unit outside it, or itself the top counter over the units in it (A2.9).
+    const ent = stackEntrenchment(env, loc, viewer);
+    const units = members.filter((p) => p.loc.kind === 'hex' && isGroundUnit(env, p));
+    const entTop = !!ent && units.length > 0 && units.every(inEntrenchment);
+    const entHidden = !!ent && !entTop && units.some(inEntrenchment);
+    const shownRoots = new Set([...(entTop ? [] : [top.id]), ...members.filter((p) => act.has(p.id)).map((p) => p.id)]);
     const shown = new Set(members.filter((p) => shownRoots.has(p.id) || [...shownRoots].some((r) => heldUnder(env, p, r))).map((p) => p.id));
     if (shown.size === members.length) return all;
-    const standIn: Piece = { id: `?u:${owner}:${loc}`, defId: UNKNOWN_DEF_ID, side: owner, loc: top.loc, tags: { [UNINSPECTED]: true, known: true, counters: members.length - shown.size } };
-    return { shown, standIn };
+    const counters = members.length - shown.size + (entHidden ? 1 : 0);
+    const standIn: Piece = { id: `?u:${owner}:${loc}`, defId: UNKNOWN_DEF_ID, side: owner, loc: top.loc, tags: { [UNINSPECTED]: true, known: true, counters } };
+    return { shown, standIn, ...(entHidden ? { entHidden: true as const } : {}) };
   }
 }
 
@@ -330,8 +361,40 @@ export function stackTopIllegal(env: QueryEnv, side: SideId, unit: PieceId): str
   if (isConcealed(p)) return 'A concealed unit is beneath its "?": the "?" is the top counter (ASLRB A12.1)';
   const members = stackMembers(env, side, locKey(p.loc), otherSide(env.state, side));
   if (members.filter((m) => m.loc.kind === 'hex').length < 2) return 'Alone in its Location: it is already the top counter (ASLRB A12.16)';
+  if (inEntrenchment(p)) {
+    const units = members.filter((m) => m.loc.kind === 'hex' && isGroundUnit(env, m));
+    const ent = entrenchmentAt(env, p.loc.hex);
+    if (units.some((m) => !inEntrenchment(m))) return `In the ${ent?.kind ?? 'entrenchment'}: beneath its counter, below the units outside it (ASLRB A12.16, B27.1)`;
+    if (ent && shownCounter(ent, otherSide(env.state, side) ?? null)) return `The ${ent.kind} counter is the top of the stack: every unit is beneath it (ASLRB A2.9, B27.1)`;
+  }
   if (topOf(env, members)?.id === unit) return 'Already the top counter of its stack (ASLRB A12.16)';
   return null;
+}
+
+/** Whether `side` holds the setup decision now: the counters it has put down may still have units set up beneath them (A2.9). */
+function ownerSettingUp(env: QueryEnv, side: SideId): boolean {
+  const d = env.state.decisions[env.state.decisions.length - 1];
+  return d?.kind === SETUP_DECISION && d.owner === side;
+}
+
+/**
+ * Whether the entrenchment counter `counter` lies beneath the top counter of a stack `viewer` may not inspect (A2.9, A12.16):
+ * then he is not shown it, as he is not shown the units beneath that counter.
+ *
+ * While its owner's setup is still open the counter is not shown at all: his units may yet be set up in it or outside it
+ * on top, and a stack's make-up before play is no more the enemy's to see than its units are (A2.9 "No enemy stack (i.e.,
+ * all units/SW/Guns/entrenchment-counters in a given Location) may be inspected prior to the start of play"). The
+ * enemy is shown what the finished setup shows him.
+ */
+export function entrenchmentUninspected(env: QueryEnv, counter: FortRecord, viewer: SideId | null): boolean {
+  if (counter.side === viewer || !['foxhole', 'trench', 'ditch'].includes(counter.kind)) return false;
+  if (ownerSettingUp(env, counter.side)) return true;
+  if (!stackEntrenchment(env, counter.hex, viewer)) return false;
+  for (const side of new Set(Object.values(env.state.pieces).filter((p) => p.loc.kind === 'hex' && p.loc.hex === counter.hex).map((p) => p.side))) {
+    if (side === viewer || !stackMembers(env, side, counter.hex, viewer).length) continue;
+    if (stackView(env, side, counter.hex, viewer, undefined).entHidden) return true;
+  }
+  return false;
 }
 
 export const aslInspectionModule: RuleModule = {
@@ -388,6 +451,13 @@ export const aslInspectionModule: RuleModule = {
         for (const p of Object.values(env.state.pieces)) if (p.loc.kind === 'eliminated' && p.side !== viewer && p.defId !== UNKNOWN_DEF_ID && !eliminatedShownTo(env, p, viewer, memo)) out.add(p.id);
         return out;
       },
+    });
+    // An entrenchment counter beneath the top counter of a stack he may not inspect (A2.9, A12.16).
+    r.contribute({
+      id: 'asl.inspection.entrenchment',
+      query: 'fort.uninspected',
+      ref: 'ASLRB A2.9, A12.16',
+      apply: (v, { counter, viewer }, env) => v || entrenchmentUninspected(env, counter, viewer),
     });
     // The counters beneath the top one: one stand-in per stack, its height and nothing more (A12.16).
     r.contribute({

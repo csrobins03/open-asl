@@ -167,7 +167,7 @@ export const charts = {
     '{lead} full ASL vs an AFV: ≤ 5 its Aerial AF, 6–8 its AF (TK 16, +1 rear), 9–11 a new DR vs its Vulnerable crew, ≥ 12 Area Fire vs the other unarmored units. DRM +2 Thrown, +2 Non-Stopped/Motion/concealed, +1 hull front, +1 CE, +1 CX, +1 Thrown in the AFPh, -1 hull rear, -2 Immobile, -2 OT, -1/-2 from higher (Case B).',
   'charts.fireDice.ftLead': 'FT',
   'charts.fireDice.ft':
-    '{lead} full ASL: no Long Range attack through an obstructed LOS; none at a target more than two levels higher or lower, half FP at exactly two; one FT or DC per unit per Player Turn.',
+    '{lead} full ASL: none at a target more than two levels higher or lower, half FP at exactly two; one FT or DC per unit per Player Turn.',
   'charts.fireDice.wpNmcLead': 'WP NMC',
   'charts.fireDice.wpNmc':
     '{lead} full ASL: every unit in the WP Location, friend or foe, takes a NMC (not a non-CE Closed-Topped AFV; ordnance WP fired as First Fire at a moving stack: the moving units only), leadership and CE as for any MC, its TEM subtracted; a WP grenade\'s NMC with a coloured 6, or ordnance WP on a Critical Hit or Air Burst, adds the TEM instead. A unit it breaks takes DM; "?" is lost in a Good Order enemy LOS.',

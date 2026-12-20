@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState, RuleModule } from '@asl/engine';
 import { aslCoreModules, fortCounters, piecesModule, turnModule, type CounterDef, type FortPlacement } from '../../src';
+import { capture } from '../../src/asl/prisoners';
 import { sk1CoreModules } from '../../src/sk1';
 import { sk2CoreModules } from '../../src/sk2';
 import { sk3CoreModules } from '../../src/sk3';
@@ -43,6 +44,7 @@ const testModule: RuleModule = {
         ctx.emit('asl.fort.placed', { side: a.fortSide, counters: a.counters.map((c, i) => ({ ...c, id: `${a.fortSide}.fort${n + i + 1}`, side: a.fortSide })) });
       },
     });
+    r.action<Action & { unit: string; guard: string }>({ type: 'test.capture', decisionKinds: ['phase'], resolve: (ctx, a) => capture(ctx, a.unit, a.guard, 'cc') });
     r.action<Action & { id: string; hex: string; ent?: 'foxhole'; wire?: 'on' | 'beneath'; offboard?: boolean }>({
       type: 'test.teleport',
       decisionKinds: ['phase'],
@@ -270,6 +272,87 @@ describe('Recombine (A1.32)', () => {
     expect(s.pieces['c']!.defId).toBe('ge.467');
     expect(check(engine, s, { type: 'rally.recover', unit: 'l', sw: 'lmg' })).toMatch(/A10\.7/);
     expect(check(engine, s, { type: 'rally.recover', unit: 'a', sw: 'lmg' })).toMatch(/recombined this RPh/);
+  });
+});
+
+describe('No leader needed: unarmed units and Guards (A1.31 EXC, A1.32 EXC, A20.5)', () => {
+  it('a free unarmed squad Deploys by its NTC with no leader (DR 6 vs Morale 6); a leader there may still direct it; an armed squad may not go without one', () => {
+    const { engine, state } = bed([at('u', 'x.unarmed', 'ge'), at('g', 'ge.467', 'ge', 'uN6'), at('v', 'x.unarmed', 'ge', 'uN7'), at('l', 'ge.L80', 'ge', 'uN7')], { dice: [3, 3] });
+    expect(offered(engine, state, 'rally.deploy')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ unit: 'u', second: [] }), expect.objectContaining({ unit: 'v', leader: 'l' }), expect.objectContaining({ unit: 'v', second: [] })]),
+    );
+    expect(offered(engine, state, 'rally.deploy').filter((a) => a['unit'] === 'u').every((a) => a['leader'] === undefined)).toBe(true);
+    expect(offered(engine, state, 'rally.deploy').some((a) => a['unit'] === 'g')).toBe(false);
+    expect(check(engine, state, { type: 'rally.deploy', unit: 'g' })).toBe('Name the leader who directs the Deployment: only unarmed units and Guards Deploy with no leader (A1.31)');
+    const r = act(engine, state, { type: 'rally.deploy', unit: 'u' });
+    expect(events(r, 'asl.deploy')).toMatchObject([{ unit: 'u', from: 'x.unarmed', to: 'x.unarmedh', drm: 0, morale: 6, passed: true }]);
+    expect(events(r, 'asl.deploy')[0]!['leader']).toBeUndefined();
+    const halves = events(r, 'asl.deploy')[0]!['halves'] as string[];
+    for (const id of halves) expect(r.state.pieces[id]).toMatchObject({ defId: 'x.unarmedh', side: 'ge', tags: { rphAction: 'deploy' } });
+    // A prisoner is no free unarmed unit: it takes no action of its own.
+    const p = bed([at('g', 'ge.467', 'ge'), at('q', 'ru.447', 'ru')]);
+    const s = act(p.engine, p.state, { type: 'test.capture', unit: 'q', guard: 'g' }).state;
+    expect(offered(p.engine, s, 'rally.recombine')).toEqual([]);
+  });
+
+  it('two free unarmed HS Recombine with no leader present, into an unarmed squad (A1.32 EXC)', () => {
+    const { engine, state } = bed([at('a', 'x.unarmedh', 'ru'), at('b', 'x.unarmedh', 'ru'), at('c', 'ru.226', 'ru', 'uN6'), at('d', 'ru.226', 'ru', 'uN6')], { first: 'ru' });
+    expect(offered(engine, state, 'rally.recombine')).toEqual([expect.objectContaining({ units: ['a', 'b'] })]);
+    expect(offered(engine, state, 'rally.recombine')[0]!['leader']).toBeUndefined();
+    expect(check(engine, state, { type: 'rally.recombine', units: ['c', 'd'] })).toBe('Name the leader who permits it: only two unarmed HS or two Guards Recombine with no leader present (A1.32)');
+    const r = act(engine, state, { type: 'rally.recombine', units: ['a', 'b'] });
+    expect(r.state.pieces['a']).toMatchObject({ defId: 'x.unarmed', tags: { rphAction: 'recombine' } });
+    expect(r.state.pieces['b']!.loc.kind).toBe('eliminated');
+    expect(events(r, 'asl.recombined')).toEqual([{ squad: 'a', removed: 'b', from: 'x.unarmedh', to: 'x.unarmed' }]);
+  });
+
+  it('a Guard squad Deploys automatically (A20.5), never by the NTC; two Guard HS Recombine with no leader, their prisoners above the squad; a Guard and a HS that is not need one', () => {
+    const { engine, state } = bed([at('g', 'ge.467', 'ge'), at('l', 'ge.L80', 'ge'), at('q', 'ru.447', 'ru')]);
+    let s = act(engine, state, { type: 'test.capture', unit: 'q', guard: 'g' }).state;
+    expect(check(engine, s, { type: 'rally.deploy', unit: 'g', leader: 'l' })).toBe('A Guard squad Deploys automatically, with no leader or NTC (A20.5): use its Guard Deploy');
+    expect(offered(engine, s, 'rally.deploy')).toEqual([]);
+    expect(offered(engine, s, 'prisoners.guardDeploy')).toEqual([expect.objectContaining({ guard: 'g' })]);
+    s = act(engine, s, { type: 'prisoners.guardDeploy', guard: 'g' }).state;
+    const halves = Object.values(s.pieces).filter((p) => p.defId === 'ge.247' && p.loc.kind === 'hex').map((p) => p.id).sort();
+    expect(halves).toHaveLength(2);
+    // The prisoner squad went with the first HS; exchanged for two HS, one to each, both HS are Guards.
+    s = act(engine, s, { type: 'prisoners.exchange', units: ['q'] }).state;
+    const ps = Object.values(s.pieces).filter((p) => p.loc.kind === 'guarded');
+    s = act(engine, s, { type: 'prisoners.transfer', units: [ps[1]!.id], to: halves.find((h) => h !== (ps[0]!.loc as { by: string }).by)! }).state;
+    expect(new Set(Object.values(s.pieces).filter((p) => p.loc.kind === 'guarded').map((p) => (p.loc as { by: string }).by)).size).toBe(2);
+    const offer = offered(engine, s, 'rally.recombine');
+    expect(offer).toEqual([expect.objectContaining({ units: halves })]);
+    expect(offer[0]!['leader']).toBeUndefined();
+    const r = act(engine, s, { type: 'rally.recombine', units: halves });
+    const squad = halves[0]!;
+    expect(r.state.pieces[squad]!.defId).toBe('ge.467');
+    expect(Object.values(r.state.pieces).filter((p) => p.loc.kind === 'guarded').map((p) => (p.loc as { by: string }).by)).toEqual([squad, squad]);
+    expect(r.state.pieces['l']!.tags['rphAction']).toBeUndefined();
+    // A Guard HS with a HS that guards nothing: the leader the second needs.
+    const m = bed([at('h1', 'ge.247', 'ge'), at('h2', 'ge.247', 'ge'), at('q', 'ru.247', 'ru')]);
+    const t = act(m.engine, m.state, { type: 'test.capture', unit: 'q', guard: 'h1' }).state;
+    expect(check(m.engine, t, { type: 'rally.recombine', units: ['h1', 'h2'] })).toMatch(/only two unarmed HS or two Guards/);
+    expect(offered(m.engine, t, 'rally.recombine')).toEqual([]);
+  });
+
+  it('across turns: the unarmed HS that deployed have acted this RPh only; next Player Turn they move, and Recombine again with no leader', () => {
+    const { engine, state } = bed([at('u', 'x.unarmed', 'ge'), at('far', 'ru.447', 'ru', 'uA1')], { dice: [3, 3, ...new Array(40).fill(4)] });
+    let s = act(engine, state, { type: 'rally.deploy', unit: 'u' }).state;
+    const halves = Object.values(s.pieces).filter((p) => p.defId === 'x.unarmedh').map((p) => p.id).sort();
+    expect(halves).toHaveLength(2);
+    expect(check(engine, s, { type: 'rally.recombine', units: halves })).toMatch(/Already attempted to Deploy this RPh/);
+    for (let i = 0; i < 80 && !(s.attacker === 'ge' && s.phase === 'RPh' && s.turn === 2); i++) {
+      const d = engine.currentDecision(s)!;
+      const legal = engine.legalActions(s, d.owner);
+      s = act(engine, s, legal.find((x) => x.type === 'endPhase') ?? legal.find((x) => x.type === 'move.end') ?? legal.find((x) => x.type === 'defPass') ?? legal[0]!).state;
+      if (s.phase === 'MPh' && s.attacker === 'ge' && s.turn === 1 && engine.currentDecision(s)?.owner === 'ge' && !s.ext['sk1.move']) {
+        expect(halves.every((h) => s.pieces[h]!.tags['rphAction'] === undefined)).toBe(true);
+        expect(engine.legalActions(s, 'ge')).toContainEqual(expect.objectContaining({ type: 'move.start', units: [halves[0]] }));
+      }
+    }
+    expect([s.attacker, s.phase, s.turn]).toEqual(['ge', 'RPh', 2]);
+    expect(halves.every((h) => s.pieces[h]!.tags['rphAction'] === undefined)).toBe(true);
+    expect(offered(engine, s, 'rally.recombine')).toEqual([expect.objectContaining({ units: halves })]);
   });
 });
 

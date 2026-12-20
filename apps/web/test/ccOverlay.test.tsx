@@ -242,3 +242,14 @@ describe('the Close Combat overlay while a simultaneous CC is told', () => {
     steady(samples);
   });
 });
+
+describe('a pinned unit in the Close Combat overlay', () => {
+  it('carries a red "Pinned" band on its counter (its CC attack is at half FP, SK1 3.2.1); an unpinned one does not', () => {
+    const { engine, before, created } = closeCombat();
+    const pinned: GameState = { ...before, pieces: { ...before.pieces, a1: { ...before.pieces['a1']!, tags: { ...before.pieces['a1']!.tags, pinned: true } } } };
+    reactAct(() => root!.render(createElement(Screen, { engine, state: pinned, log: created })));
+    const band = (id: string) => host.querySelector(`[data-cc-unit="${id}"] .cc-pinned`)?.textContent ?? null;
+    expect(band('a1')).toBe('Pinned');
+    expect(band('g1')).toBeNull();
+  });
+});

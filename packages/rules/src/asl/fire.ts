@@ -1262,10 +1262,16 @@ export function forfeitControl(env: QueryEnv, next: ControlState): ControlState 
   const hexes = { ...next.hexes };
   const buildings = { ...next.buildings };
   const locations = { ...(next.locations ?? {}) };
+  const ground = { ...(next.ground ?? {}) };
   let changed = false;
+  // A forfeited hex takes its ground Location with it (A26.16 "every Location/hex/building").
   const setHex = (h: HexId, side: SideId) => {
     if (hexes[h] !== side) {
       hexes[h] = side;
+      changed = true;
+    }
+    if (h in ground) {
+      delete ground[h];
       changed = true;
     }
   };
@@ -1360,6 +1366,8 @@ export function forfeitControl(env: QueryEnv, next: ControlState): ControlState 
   if (!changed) return next;
   const out: ControlState = { ...next, hexes, buildings };
   if (Object.keys(locations).length) out.locations = locations;
+  if (Object.keys(ground).length) out.ground = ground;
+  else delete out.ground;
   return out;
 }
 
