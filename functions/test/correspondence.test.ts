@@ -43,7 +43,12 @@ it('rejects outsiders, stale seats, runtime changes, Live modes and missing elig
   ])
     expect(() => checkedJournal({ ...match, ...patch } as MatchDoc, sent, 'a', 'pinned')).toThrow();
   expect(() => checkedJournal(match, sent, 'a', 'other')).toThrow();
-  expect(() => initialJournal(match, position, 'asl-sk2')).toThrow();
+  expect(() => initialJournal(match, position, 'asl-full')).toThrow();
+  expect(() => initialJournal(match, position, 'asl-sk5')).toThrow();
+});
+it('accepts all four Starter Kit rulesets', () => {
+  for (const ruleset of ['asl-sk1', 'asl-sk2', 'asl-sk3', 'asl-sk4'])
+    expect(initialJournal(match, position, ruleset)).toEqual(start);
 });
 it('only releases the current prompt after review starts and hides progress', () => {
   expect(JSON.stringify(project(sent, 'b'))).not.toMatch(/now|future-hex|later-unit/);

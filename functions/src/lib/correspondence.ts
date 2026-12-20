@@ -76,7 +76,7 @@ export function initialJournal(
 ): Journal {
   const players = seats(match);
   if (
-    ruleset !== 'asl-sk1' ||
+    !['asl-sk1', 'asl-sk2', 'asl-sk3', 'asl-sk4'].includes(ruleset) ||
     !Object.hasOwn(players, position.actor) ||
     !position.runtime ||
     position.count !== match.actionCount
