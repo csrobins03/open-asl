@@ -3,6 +3,25 @@
 Draft for the opt-in, unranked SK1 pilot. These findings describe the source engine at
 `da1a29a`. The storage and recovery changes below are proposals. Live remains unchanged.
 
+## Rally rules to verify before automation
+
+Use the September 2021 ASLSK #4 booklet as the working reference. Page 2 gives it
+precedence over the earlier kits. Check later official clarifications and confirm how
+the maintainer applies revisions to earlier scenarios. These are questions for review,
+not confirmed defects in [the Rally module](../packages/rules/src/sk1/rally.ts).
+
+| ID | Question and test case |
+| --- | --- |
+| RPh-01 | **Possession versus portage** (§4.0, p. 19). Can a stationary leader receive a weapon that takes the total above 2 PP if the excess is dropped before moving? The engine currently blocks the transfer itself. |
+| RPh-02 | **Action allowance** (§3.1, pp. 7–8). Does transfer count against either participant's one action? The SK engine permits a failed repair followed by transfer. Check both giver and recipient, including a leader who rallies others. A weapon recovered this phase cannot be transferred (§4.0). |
+| RPh-03 | **Sequencing** (§3.1a–h). The booklet orders the steps and specifies attacker first where applicable. The engine groups decisions by player. Can the defender still recover a weapon before seeing the attacker's repair roll? Test that case before batching decisions. Vehicle Shock is step (g) outside the infantry pilot. Marker removal is (h). |
+| RPh-04 | **Pinned units** (§§3.1d, 3.7 and Good Order glossary). Advance expressly requires unpinned units. Rally specifies Good Order. The engine requires both in either phase. Can a unit actually be pinned at the transfer step in a supported scenario? |
+
+Keep uncertain cases manual. In particular, distinguish a player declining a legal transfer
+under a standing order from the engine proving that no transfer exists. For a transfer-only
+order, ask again if any other optional action becomes available. Test a newly rallied leader
+who can rally others and a voluntary DM choice at the end of Rally before declaring a side done.
+
 ## Which decisions can the server skip?
 
 **Start with an empty defender Rally turn.** It can save two changes of player between

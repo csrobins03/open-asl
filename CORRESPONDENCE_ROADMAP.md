@@ -62,7 +62,7 @@ Server-enforced privacy and persistence belong to later phases.
 
 #### Incremental checks
 
-Run `pnpm test apps/web/test/correspondence.test.ts` for changes to the queue, projection or review
+Run `pnpm test apps/web/test/correspondence*.test.ts` for changes to the queue, projection or review
 logic. This selects just the correspondence tests. For UI changes, also run the walkthroughs
 above and `pnpm --filter @asl/web typecheck`. Include relevant rules or board tests when changing
 shared code. Reserve the longer workspace `pnpm typecheck` and `pnpm test` runs for integration and
@@ -91,6 +91,7 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
 ### 2. Record movement and skip empty decisions
 
 See the [Phase 2 investigation](docs/correspondence-phase-2.md) for the decision audit, setup recovery findings and proposed storage design.
+See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the separate development fixture at `/?fixture=rally`, the action inventory and measured handoffs.
 
 - Restrict the pilot to opt-in, unranked SK1 matches. Enforce eligibility on the server.
 - In every phase, automatically pass only when the engine confirms that passing or finishing is the sole legal choice. Record the reason in the log and continue without confirmation, undo, a clock handoff or an alert. If eligibility is uncertain, stop for the player.

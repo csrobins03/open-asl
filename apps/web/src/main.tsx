@@ -16,18 +16,34 @@ installErrorLog();
 installTranslateGuard();
 installStaleBuildReload();
 
-const Demo = import.meta.env.DEV && new URLSearchParams(location.search).get('fixture') === 'correspondence' && location.pathname === '/'
-  ? lazy(() => import('./correspondence/Prototype'))
-  : null;
+function developmentFixture() {
+  if (location.pathname !== '/') return null;
+  switch (new URLSearchParams(location.search).get('fixture')) {
+    case 'correspondence':
+      return lazy(() => import('./correspondence/Prototype'));
+    case 'rally':
+      return lazy(() => import('./correspondence/RallyPrototype'));
+    default:
+      return null;
+  }
+}
+
+const Demo = import.meta.env.DEV ? developmentFixture() : null;
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
-      {Demo ? <Suspense><Demo /></Suspense> : <AuthProvider>
-        <ErrorBoundary what="the app">
-          <App />
-        </ErrorBoundary>
-      </AuthProvider>}
+      {Demo ? (
+        <Suspense>
+          <Demo />
+        </Suspense>
+      ) : (
+        <AuthProvider>
+          <ErrorBoundary what="the app">
+            <App />
+          </ErrorBoundary>
+        </AuthProvider>
+      )}
     </BrowserRouter>
   </StrictMode>,
 );
