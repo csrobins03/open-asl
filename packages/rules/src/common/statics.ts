@@ -865,9 +865,10 @@ export interface ScenarioForce {
         hexes: HexId[];
         description?: string;
         constraints?: SetupConstraint[];
-        /** Vehicles of a fixed setup: their Vehicle Covered Arc (hexspine 0-5, default 0) and whether they start Crew Exposed (SK3). */
+        /** Vehicles of a fixed setup: their Vehicle Covered Arc (hexspine 0-5, default 0), whether they start Crew Exposed, and whether they start in Motion (SK3). */
         vca?: number;
         ce?: boolean;
+        motion?: true;
       }
     | { kind: 'area'; description: string; hexes: HexId[]; maxMmcPerHex?: number; constraints?: SetupConstraint[] }
     | {

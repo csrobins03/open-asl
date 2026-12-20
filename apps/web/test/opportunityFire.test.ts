@@ -88,4 +88,15 @@ describe('Opportunity Fire in the app (ASLRB A7.25)', () => {
     expect(attack.fpParts.find((x) => x.piece === g)!.explain.map((x) => x.label)).toContain('Opportunity Fire: full FP (A7.25)');
     expect(attack.fpParts.find((x) => x.piece === m)!.explain.map((x) => x.label)).toContain('½ Advancing Fire');
   });
+
+  it('provides concise shortLabels on OppEntry for multi-unit submenu items', () => {
+    const { engine, state } = load('opp-fire');
+    const entries = oppEntries(engine.env(state), 'ge', unitAt(state, 'uT4'), checker(engine, state));
+    expect(entries.length).toBeGreaterThan(1);
+    expect(entries[0]!.shortLabel).toBe('All here that may');
+    for (const e of entries) {
+      expect(e.shortLabel).not.toMatch(/^Opportunity Fire/);
+      expect(e.shortLabel.length).toBeGreaterThan(0);
+    }
+  });
 });

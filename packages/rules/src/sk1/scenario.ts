@@ -1,7 +1,7 @@
 import type { Action, Ctx, Decision, HexId, Piece, PieceId, QueryEnv, RuleModule, SideId } from '@asl/engine';
 import { hasLeftMap, byId, defOf, isGunDef, isMmcDef, isPersonnelDef, isVehicleDef, isWeaponDef, otherSide, personnelAt, statics, swHeldBy, unitsAt, unitsInHex } from '../common/pieces';
 import { hexOfLoc, isGroundLoc, locExists, locKey, locationAt, type LocId } from '../common/location';
-import { GAME_SETTLE_END, advancePhase, type GameSettleEndFn } from '../common/turn';
+import { GAME_BEGIN, GAME_SETTLE_END, advancePhase, type GameBeginFn, type GameSettleEndFn } from '../common/turn';
 import { losFirepower } from './losFirepower';
 import { areaVp } from './areaVp';
 import { vpTally } from './vpTally';
@@ -1492,6 +1492,9 @@ export const scenarioModule: RuleModule = {
       ctx.emit('turn.playerTurn', { turn: 1, attacker: statics(ctx).scenario.firstSide });
       advancePhase(ctx);
     });
+    // A scenario with every unit in fixed hexes has no setup to place: play begins as the game is created, and it is the
+    // same Player Turn 1 a placed setup begins, so what starts with it (SSR starting states) applies there too.
+    r.procedure<GameBeginFn>(GAME_BEGIN, () => (ctx) => ctx.proc<(c: Ctx) => void>('sk1.scenario.begin')(ctx));
 
     r.action<Action & { unit: PieceId }>({
       type: 'move.exit',

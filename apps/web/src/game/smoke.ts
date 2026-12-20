@@ -1,5 +1,6 @@
 import type { HexId, QueryEnv } from '@asl/engine';
 import { driftChains, hexOfLoc, smoke12Counters, smoke58Counters } from '@asl/rules';
+import { t } from '../i18n';
 
 /**
  * The ⅝" Ordnance Smoke/WP counters in a hex (SK4 1.2.5), oldest first, as the VASL markers that show them:
@@ -8,12 +9,12 @@ import { driftChains, hexOfLoc, smoke12Counters, smoke58Counters } from '@asl/ru
 export function smoke58Chits(m: Record<string, unknown> | undefined): { marker: string; label: string }[] {
   return smoke58Counters(m).map(({ kind, dispersed, side }) => {
     // Drifting WP on the gray +1 counter (ASLRB A24.61; the A24 Smoke Summary's gray Dispersed WP, no NMC).
-    if (kind === 'wp' && side.startsWith('drift~')) return { marker: 'WP1gr', label: 'Drifting WP (+1)' };
-    if (kind === 'wp') return dispersed ? { marker: 'WP1', label: 'Dispersed WP (+1)' } : { marker: 'WP2', label: 'WP (+2)' };
+    if (kind === 'wp' && side.startsWith('drift~')) return { marker: 'WP1gr', label: t('game.smoke.driftingWp') };
+    if (kind === 'wp') return dispersed ? { marker: 'WP1', label: t('game.smoke.dispersedWp') } : { marker: 'WP2', label: t('game.smoke.wp') };
     // Full ASL: Dispersed SMOKE drifting from a Blaze or an original SMOKE counter in a Mild Breeze, on gray counters so
     // it is told apart from original SMOKE (ASLRB A24.61).
-    if (side.startsWith('drift~')) return { marker: 'Smk2gr', label: `Drifting Smoke from ${side.includes('#') ? 'a SMOKE counter' : 'a Blaze'} (+2)` };
-    return dispersed ? { marker: 'Smk2', label: 'Dispersed Smoke (+2)' } : { marker: 'Smk3', label: 'Smoke (+3)' };
+    if (side.startsWith('drift~')) return { marker: 'Smk2gr', label: side.includes('#') ? t('game.smoke.driftingFromCounter') : t('game.smoke.driftingFromBlaze') };
+    return dispersed ? { marker: 'Smk2', label: t('game.smoke.dispersedSmoke') } : { marker: 'Smk3', label: t('game.smoke.smoke') };
   });
 }
 
@@ -39,8 +40,8 @@ export function driftLinesByHex(env: QueryEnv): Map<HexId, { source: HexId; hexe
 export function grenadeChits(m: Record<string, unknown> | undefined): { marker: string; label: string; level: number }[] {
   const v = m?.['smoke'];
   const sk = v === true ? 1 : typeof v === 'number' ? v : 0;
-  const out = Array.from({ length: sk }, () => ({ marker: 'Smk12', label: 'Smoke grenade (+2)', level: 0 }));
+  const out = Array.from({ length: sk }, () => ({ marker: 'Smk12', label: t('game.smoke.smokeGrenade'), level: 0 }));
   for (const g of smoke12Counters(m))
-    out.push({ marker: g.kind === 'wp' ? 'WP12' : 'Smk12', label: `${g.kind === 'wp' ? 'WP grenade (+1, four levels)' : 'Smoke grenade (+2)'}${g.level ? ` on level ${g.level}` : ''}`, level: g.level });
+    out.push({ marker: g.kind === 'wp' ? 'WP12' : 'Smk12', label: g.kind === 'wp' ? (g.level ? t('game.smoke.wpGrenadeOnLevel', { level: g.level }) : t('game.smoke.wpGrenade')) : g.level ? t('game.smoke.smokeGrenadeOnLevel', { level: g.level }) : t('game.smoke.smokeGrenade'), level: g.level });
   return out;
 }
