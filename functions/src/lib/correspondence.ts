@@ -12,12 +12,26 @@ export interface Group {
   doubleTime: boolean;
 }
 export type Order = 'declineRecovery' | 'declineRepair' | 'declineTransfer' | 'keepDM';
+export interface Frame {
+  actions: Action[];
+  group: number;
+  offset: number;
+  hex: string;
+  ended: boolean;
+}
+export interface Schedule {
+  frames: Frame[];
+  tail: Action[];
+  volley: Action[];
+}
 interface Response {
+  remaining?: Group[];
   actions: Action[];
   moverText: string;
   defenderText: string;
 }
 interface Exchange {
+  schedule?: Schedule;
   mover: string;
   defender: string;
   groups: Group[];
@@ -45,7 +59,8 @@ export interface Journal extends Position {
   receipt: { uid: string; id: string; version: number } | null;
 }
 export type Transition =
-  | { kind: 'submit'; groups: Group[]; prompt: string }
+  | { kind: 'submit'; groups: Group[]; prompt: string; schedule?: Schedule }
+  | { kind: 'shot'; action: Action }
   | { kind: 'open' }
   | { kind: 'withdraw' }
   | { kind: 'answer'; response: Response; nextPrompt: string | null }
@@ -68,7 +83,7 @@ function seats(match: MatchDoc) {
   return Object.fromEntries(players.map(([side, player]) => [side, player!.uid]));
 }
 
-// Called only by future opted-in table creation with its server-resolved runtime.
+// Start from the server-resolved runtime and confirmed recording.
 export function initialJournal(
   match: MatchDoc,
   position: Omit<Position, 'revision'>,
@@ -124,6 +139,7 @@ export function project(j: Journal, uid: string) {
       stage: x.prompt === null ? 'review' : 'waiting',
       groups: x.groups,
       reviewStarted: x.opened,
+      ...(x.prompt === null ? { canReveal: x.revealed < x.responses.length } : {}),
       responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
     };
   return {
@@ -140,6 +156,7 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
   const x = j.exchange;
   const privateEdit =
     change.kind === 'reveal' ||
+    change.kind === 'shot' ||
     change.kind === 'orders' ||
     (change.kind === 'answer' && change.nextPrompt !== null);
   const revisions = { ...j.revisions };
@@ -159,6 +176,7 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         actor: defender,
         returned: null,
         exchange: {
+          schedule: change.schedule,
           mover: side,
           defender,
           groups: change.groups,
@@ -173,12 +191,26 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
       if (!x || x.opened || side !== x.defender) break;
       // Opening review races withdrawal, but doesn't invalidate decision drafts.
       return { ...next, revision: j.revision, exchange: { ...x, opened: true } };
+    case 'shot':
+      if (!x?.opened || !x.prompt || side !== x.defender || !x.schedule) break;
+      return {
+        ...next,
+        exchange: {
+          ...x,
+          schedule: { ...x.schedule, volley: [...x.schedule.volley, change.action] },
+        },
+      };
     case 'answer':
       if (!x?.opened || !x.prompt || side !== x.defender || change.nextPrompt === '') break;
       return {
         ...next,
         actor: change.nextPrompt === null ? x.mover : side,
-        exchange: { ...x, prompt: change.nextPrompt, responses: [...x.responses, change.response] },
+        exchange: {
+          ...x,
+          schedule: x.schedule ? { ...x.schedule, volley: [] } : undefined,
+          prompt: change.nextPrompt,
+          responses: [...x.responses, change.response],
+        },
       };
     case 'reveal':
       if (!x || side !== x.mover || x.prompt !== null || x.revealed >= x.responses.length) break;

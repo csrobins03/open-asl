@@ -1,0 +1,231 @@
+import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
+import { onCall, HttpsError } from 'firebase-functions/v2/https';
+import { decodeRecordedAction } from '@asl/content';
+import type { Action } from '@asl/engine';
+import { COL, actionDocId, type MatchDoc, type MatchActionDoc } from '@asl/platform';
+import { REPLAYS, db, now } from './lib/app';
+import { requireMember, requireString } from './lib/auth';
+import { summaryOf } from './lib/scenarios';
+import { replayStoredMatch } from './lib/recordingRuntime';
+import {
+  stepsOf,
+  viewersOf,
+  opaqueDecisionId,
+  type ViewSeqs,
+  type ViewStep,
+  type ViewSnapshot,
+} from './lib/views';
+import { writeSnapshots, writeSteps } from './lib/viewStore';
+import {
+  advanceJournal,
+  checkedJournal,
+  initialJournal,
+  journalRef,
+  project,
+  writeJournal,
+  type Group,
+  type Journal,
+} from './lib/correspondence';
+import {
+  fireOptions,
+  MAX_ACTIONS,
+  planMovement,
+  provisional,
+  respond,
+  type Game,
+} from './lib/movementQueue';
+
+interface Command {
+  matchId: string;
+  kind: 'read' | 'submit' | 'open' | 'withdraw' | 'answer' | 'reveal' | 'commit';
+  count: number;
+  revision: number;
+  id: string;
+  groups?: Group[];
+  option?: number;
+}
+function requirePilot(ok: unknown): asserts ok {
+  if (!ok)
+    throw new HttpsError(
+      'failed-precondition',
+      'This correspondence decision is unavailable. Refresh the table.',
+    );
+}
+
+// Both transient playback and accepted recording use exactly the Live redaction pipeline.
+function playback(
+  game: Game,
+  actions: Action[],
+  count: number,
+  seed: string,
+  bases: ViewSeqs,
+  viewers: ReturnType<typeof viewersOf>,
+) {
+  const { engine } = game;
+  let state = game.state;
+  let snapshots: ViewSnapshot[] = [];
+  const steps: ViewStep[] = [];
+  requirePilot(actions.length <= MAX_ACTIONS);
+  for (const action of actions) {
+    const t = engine.submit(state, action);
+    const view = stepsOf(engine, state, t, ++count, action.side, viewers, seed, bases);
+    snapshots = view.snapshots;
+    steps.push(...view.steps);
+    bases = Object.fromEntries(snapshots.map((v) => [v.viewer, v.eventSeq]));
+    state = t.state;
+  }
+  return { state, steps, snapshots, count };
+}
+
+async function run(tx: Transaction, uid: string, cmd: Command) {
+  const id = requireString(cmd.matchId, 'matchId');
+  requirePilot(!id.includes('/'));
+  const record = journalRef(db, id);
+  const ref = record.parent.parent! as DocumentReference<MatchDoc>;
+  const [parent, stored] = await tx.getAll(ref, record);
+  const match = parent!.data() as MatchDoc | undefined;
+  requirePilot(
+    match?.pace === 'daily' &&
+      match.recording &&
+      !match.roomServed &&
+      !match.seed &&
+      match.status === 'active' &&
+      match.model === 'views' &&
+      match.competition === 'friendly' &&
+      match.playerIds.includes(uid) &&
+      Object.values(match.seats).some((s) => s?.uid === uid),
+  );
+  const [priv, recording] = await Promise.all([
+    tx.get(ref.collection(COL.private).doc('game')),
+    tx.get(ref.collection(COL.actions).orderBy('seq')),
+  ]);
+  const seed = priv.get('seed') as string;
+  requirePilot(seed && recording.size === match.actionCount);
+  const actions = recording.docs.map((doc, i) => {
+    const a = doc.data() as MatchActionDoc;
+    requirePilot(a.seq === i + 1);
+    return decodeRecordedAction(a);
+  });
+  const game = await replayStoredMatch(match, seed, actions);
+  const { engine, state, runtimeId } = game;
+  const decision = engine.currentDecision(state);
+  requirePilot(decision);
+  const key = opaqueDecisionId(seed, decision.id);
+  const initial = initialJournal(
+    match,
+    { count: match.actionCount, actor: decision.owner, runtime: runtimeId, decisionId: key },
+    engine.ruleset.id,
+  );
+  let j: Journal = stored!.exists ? JSON.parse(stored!.get('json') as string) : initial;
+  // A regular single action between queues starts a fresh base.
+  if (!j.exchange && j.count < match.actionCount) j = initial;
+  const side = checkedJournal(match, j, uid, runtimeId);
+  requirePilot(j.decisionId === key);
+  const viewers = viewersOf(match, state.sides);
+  const docs = await tx.getAll(...viewers.map((v) => ref.collection(COL.views).doc(v.viewer)));
+  const bases: ViewSeqs = {};
+  for (const doc of docs) {
+    requirePilot(doc.get('seq') === j.count && Number.isSafeInteger(doc.get('eventSeq')));
+    bases[doc.id] = doc.get('eventSeq') as number;
+  }
+  function commit(prefix: Action[], remaining?: Group[]) {
+    const accepted = playback(game, prefix, j.count, seed, bases, viewers);
+    const d = engine.currentDecision(accepted.state);
+    requirePilot(d && !accepted.state.result);
+    const next = advanceJournal(j, side, {
+      kind: 'commit',
+      actor: d.owner,
+      count: accepted.count,
+      decisionId: opaqueDecisionId(seed, d.id),
+      remaining,
+    });
+    prefix.forEach((a, i) => {
+      const seq = j.count + i + 1;
+      tx.create(ref.collection(COL.actions).doc(actionDocId(seq)), {
+        seq,
+        json: JSON.stringify(a),
+        runtimeId,
+        at: now(),
+      });
+    });
+    writeSteps(tx, ref, accepted.steps);
+    writeSnapshots(tx, ref, accepted.snapshots);
+    tx.update(ref, {
+      actionCount: accepted.count,
+      summary: { ...summaryOf(engine, accepted.state), seq: accepted.count },
+      updatedAt: now(),
+      undo: null,
+      deadline: null,
+    });
+    return next;
+  }
+  if (cmd.kind !== 'read') {
+    const requestId = requireString(cmd.id, 'id', 128);
+    if (!(
+      j.receipt?.uid === uid &&
+      j.receipt.id === requestId &&
+      j.receipt.version === j.version
+    )) {
+      requirePilot(cmd.count === j.count && cmd.revision === j.revisions[side]);
+      switch (cmd.kind) {
+        case 'submit': {
+          requirePilot(!j.exchange && j.actor === side);
+          const plan = planMovement(game, side, cmd.groups);
+          const first = plan.schedule.frames[0];
+          j = first
+            ? advanceJournal(j, side, { kind: 'submit', ...plan, prompt: first.hex })
+            : commit(plan.schedule.tail);
+          break;
+        }
+        case 'open':
+        case 'withdraw':
+        case 'reveal':
+          j = advanceJournal(j, side, { kind: cmd.kind });
+          break;
+        case 'answer':
+          j = advanceJournal(j, side, respond(game, j, side, cmd.option!));
+          break;
+        case 'commit': {
+          const x = j.exchange;
+          requirePilot(x && side === x.mover && x.revealed > 0 && x.prompt === null);
+          j = commit(provisional(j, side), x.responses[x.revealed - 1]!.remaining);
+          break;
+        }
+        default:
+          requirePilot(false);
+      }
+      j.receipt = { uid, id: requestId, version: j.version };
+      writeJournal(tx, db, id, j);
+    }
+  }
+  const view = { ...project(j, uid), count: j.count };
+  const visible = provisional(j, side);
+  if (!visible.length) return view;
+  const current = playback(game, visible, j.count, seed, bases, [{ side, viewer: side }]);
+  const options =
+    j.exchange?.defender === side && j.exchange.prompt
+      ? fireOptions({ engine, state: current.state }, side).map((a, index) => ({
+          index,
+          type: a.type,
+          ...(a.type === 'defFire' ? { decl: a['decl'] } : {}),
+          ...(a.type === 'defRofDecline' ? { sw: a['sw'] } : {}),
+        }))
+      : [];
+  return { ...view, options, snapshot: current.snapshots[0], steps: current.steps };
+}
+
+export const correspondenceMovement = onCall(REPLAYS, async (req) => {
+  const { uid } = requireMember(req);
+  try {
+    // Serialize like stored views so optional undefined fields never reach the callable transport.
+    return JSON.parse(
+      JSON.stringify(await db.runTransaction((tx) => run(tx, uid, req.data as Command))),
+    );
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError(
+      'failed-precondition',
+      'Cannot apply that queue or decision. Refresh or use individual movement.',
+    );
+  }
+});

@@ -147,7 +147,7 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
 A player can close the game at any decision and resume in the same browser profile on the
 same device without losing work or learning anything beyond the authorized review position.
 
-- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The server store has separate emulator coverage. Connecting the referee and authenticated match UI remains open.
+- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers immediate handoff, private review and prefix commits in the emulator. Connecting the authenticated match UI remains open.
 - Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
 - See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
 

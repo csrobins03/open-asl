@@ -1,3 +1,4 @@
+import { journalRef, type Journal } from './lib/correspondence';
 import { requireRuntimeRelease, activeRuntimeId } from './lib/runtimeRelease';
 import { replayStoredMatch, runtimes } from './lib/recordingRuntime';
 import { decodeRecordedAction, isTraining } from '@asl/content';
@@ -142,6 +143,12 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
 
   const scored = await db.runTransaction(async (tx) => {
     const match = (await tx.get(ref)).data();
+    if (match?.pace === 'daily') {
+      const stored = await tx.get(journalRef(db, matchId));
+      if (stored.exists && (JSON.parse(stored.get('json') as string) as Journal).exchange)
+        throw new HttpsError('failed-precondition', 'Finish correspondence review first.');
+      if (pos.migrationId) throw new HttpsError('failed-precondition', 'Correspondence runtime changed.');
+    }
     if (guard) await guard(tx);
     if (before.recording) await requireRuntimeRelease(tx, pos.runtimeId!);
     if (!match || match.status !== 'active') throw new HttpsError('failed-precondition', 'That match is over.');
@@ -204,6 +211,12 @@ async function submit(req: CallableRequest) {
   // then only commits if the match is still at that action count.
   const before = await activeMatch(matchId);
   if (!before.playerIds.includes(uid)) throw new HttpsError('permission-denied', 'You are not seated at this table.');
+  // Refuse before simulating a Live action. playAction checks again in the write transaction.
+  if (before.pace === 'daily') {
+    const stored = await journalRef(db, matchId).get();
+    if (stored.exists && (JSON.parse(stored.get('json') as string) as Journal).exchange)
+      throw new HttpsError('failed-precondition', 'Finish correspondence review first.');
+  }
   if (seq !== before.actionCount + 1) throw new HttpsError('failed-precondition', 'The position has moved on; your board is being refreshed.', { code: 'stale' });
   const pos = await position(matchId, before);
   if (before.recording && (req.data?.runtimeId ?? before.recording.initialRuntimeId) !== pos.runtimeId) throw new HttpsError('failed-precondition', 'Rules have been updated. Reloading your saved game.', { code: 'runtime-stale' });
@@ -274,6 +287,7 @@ export const claimTimeout = onCall(REPLAYS, async (req) => {
   const matchId = requireString(req.data?.matchId, 'matchId');
   const outcome = req.data?.outcome === 'pass' ? 'pass' : 'forfeit';
   const match = await activeMatch(matchId);
+  if (match.pace === 'daily') throw new HttpsError('failed-precondition', 'Unavailable in correspondence.');
   return { outcome: await enforceTimeout(matchId, match, uid, outcome) };
 });
 
@@ -293,6 +307,7 @@ export const requestUndo = onCall(REPLAYS, async (req) => {
   const matchId = requireString(req.data?.matchId, 'matchId');
   const seq = req.data?.seq;
   const before = await activeMatch(matchId);
+  if (before.pace === 'daily') throw new HttpsError('failed-precondition', 'Unavailable in correspondence.');
   const side = seatOf(before, uid);
   if (seq !== before.actionCount || seq < 1) throw new HttpsError('failed-precondition', 'The position has moved on.', { code: 'stale' });
   const actions = await recording(matchId, before);
@@ -355,6 +370,7 @@ export const answerUndo = onCall(REPLAYS, async (req) => {
   const id = requireString(req.data?.id, 'id');
   const allow = req.data?.allow === true;
   const before = await activeMatch(matchId);
+  if (before.pace === 'daily') throw new HttpsError('failed-precondition', 'Unavailable in correspondence.');
   const side = seatOf(before, uid);
   const undo = before.undo;
   if (!undo || undo.id !== id || undo.status !== 'pending') throw new HttpsError('failed-precondition', 'That request has been withdrawn.', { code: 'stale' });

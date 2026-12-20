@@ -7,6 +7,7 @@ export { submitSignup } from './signups';
 export { requestPasswordReset, requestEmailVerification } from './accountEmails';
 export { createMatch, joinOpenMatch, leaveMatch, completeHotseatMatch } from './matches';
 export { sendInvite, respondToInvite } from './invites';
+export { correspondenceMovement } from './correspondence';
 export { submitAction, claimTimeout, requestUndo, cancelUndo, answerUndo, answerWindow, closeWindow } from './online';
 export { ensurePublicProfile, updatePublicProfile, setAvailability, mirrorPublicProfileStats } from './lobbyProfiles';
 export { createGameListing, scheduleGameListing, withdrawGameListing, startScheduledGame, recordScheduledNoShows, expireOpenListings } from './lobbyListings';

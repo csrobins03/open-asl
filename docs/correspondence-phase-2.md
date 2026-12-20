@@ -161,17 +161,43 @@ limit leaves room for Firestore metadata. An oversized write aborts the transact
   the referee can commit a prefix and return remaining groups to the mover. A
   reconnect never reads the unexposed response list.
 
-**Integration boundary.** No public callable or live lobby route is enabled. Only
-trusted server code may provision the journal for opted-in SK1 matches. Supply the
-authenticated UID, server-pinned runtime and engine-validated transitions. The
-referee must write accepted actions and redacted views in the commit transaction,
-block ordinary play and timeout bypasses, and clean up the journal at match end.
-Consent-based undo and Friendly reversals remain separate work.
+## Server movement pilot
 
-**Focused checks.** Run `pnpm exec vitest run functions/test/correspondence.test.ts apps/web/test/correspondence*.test.ts`.
-With a local Firestore emulator running the repository rules, run
-`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 pnpm exec tsx functions/test/correspondence.emulator.ts`
-using its actual loopback port. The check creates a unique test table and removes it afterward.
+The [correspondenceMovement callable](../functions/src/correspondence.ts) accepts authenticated
+members seated at an active, friendly, views-model online match with pace `daily` and a versioned
+Starter Kit recording. The lobby still disables this pace. Neither local exercise uses the callable.
+
+Each command takes `matchId` and `kind`. Start with `read`. For a change, include the returned
+`count` and seat `revision`, plus a unique request `id` reused only for retries. The transaction
+reconstructs the position from the private seed and archived recording. It checks seat ownership,
+runtime, action count and decision before acting. Use the returned runtime, opaque decision ID
+and revision when opening a local draft.
+
+| Command | Effect |
+| --- | --- |
+| `submit` | Send ordered `groups`, each with `id`, `units`, `from`, `path` and `doubleTime`. The server validates movement against simulated passes. With no defensive windows it commits directly. |
+| `withdraw` | Restore the mover's groups before the opponent opens. |
+| `open` | Begin defensive review. A read alone leaves withdrawal available. |
+| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. After fire, finish this expenditure and return immediately. |
+| `reveal` | Advance mover review one expenditure while `canReveal` is true. Provisional steps and snapshots are redacted for the caller. |
+| `commit` | Accept through the latest revealed response. Write only that prefix to the recording and viewer histories in the same transaction. Return unused paths privately for editing and resubmission. |
+
+This tests V2. Friendly continuation remains local to V3. Use individual decisions for unsupported
+movement, secrets in play, served commentator rooms, existing residual fire or random movement.
+The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
+for fire within an 80-action transaction. Terminal results and special decisions beyond this pilot
+need integration before rollout. Ordinary action submission is blocked during an exchange.
+Live timeout and undo shortcuts are disabled for daily tables. Lobby creation, client wiring,
+clocks, cleanup at match end and consent-based undo remain open. Measure replay cost before
+expanding the pilot. Each request currently reads the whole recording.
+
+### Focused checks
+
+From `functions/`, run `pnpm exec vitest run test/correspondence.test.ts test/movementQueue.test.ts`.
+With a loopback Firestore emulator running the repository rules, set
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` (use its actual port) and `GCLOUD_PROJECT=demo-asl-web`.
+Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
+`pnpm exec tsx --tsconfig tsconfig.json test/movementQueue.emulator.ts`. Both use disposable tables.
 
 ## Planned multiplayer integration
 

@@ -1,0 +1,156 @@
+// Run with a loopback Firestore emulator and GCLOUD_PROJECT=demo-asl-web.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { deleteApp, getApp } from 'firebase-admin/app';
+import type { CallableRequest } from 'firebase-functions/v2/https';
+import { DEMO_SCENARIO, FixtureBuilder } from '@asl/content';
+import { COL, actionDocId } from '@asl/platform';
+import { db } from '../src/lib/app';
+import { runtimes, runtimeManifest } from '../src/lib/recordingRuntime';
+import { correspondenceMovement } from '../src/correspondence';
+import { submitAction, claimTimeout } from '../src/online';
+import { journalRef } from '../src/lib/correspondence';
+
+async function check() {
+  assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
+  assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
+  const matchId = 'movement-' + randomUUID();
+  const ref = journalRef(db, matchId).parent.parent!;
+  const seed = 'pbem10';
+  const runtimeId = runtimeManifest.currentId;
+  await runtimes.ensure(runtimeId);
+  const { engine, state } = runtimes.registry.runtime(runtimeId).create(DEMO_SCENARIO, seed);
+  const f = new FixtureBuilder(engine, state);
+  f.until('MPh');
+  const count = f.actions.length;
+  const groups = ['yK8', 'yL9'].map((from, i) => ({
+    from,
+    id: 'secret-' + i,
+    units: Object.values(f.state.pieces)
+      .filter((p) => p.loc.kind === 'hex' && p.loc.hex === from)
+      .map((p) => p.id),
+    doubleTime: true,
+    path: ['L8 M8 N7 O7 N6', 'L8 M8 N7 N8 O8'][i]!.split(' ').map((h) => 'y' + h),
+  }));
+  const call = (uid: string, kind: string, params: Record<string, unknown> = {}) =>
+    correspondenceMovement.run({
+      auth: { uid, token: { member: true } },
+      data: { matchId, kind, count, id: randomUUID(), ...params },
+    } as unknown as CallableRequest);
+  try {
+    const batch = db.batch();
+    batch.create(ref, {
+      mode: 'online',
+      status: 'active',
+      model: 'views',
+      competition: 'friendly',
+      pace: 'live',
+      playerIds: ['a', 'b'],
+      seats: { am: { uid: 'a' }, ge: { uid: 'b' } },
+      actionCount: count,
+      recording: {
+        format: 1,
+        initialRuntimeId: runtimeId,
+        scenarioJson: JSON.stringify(DEMO_SCENARIO),
+      },
+    });
+    batch.create(ref.collection(COL.private).doc('game'), { seed });
+    f.actions.forEach((a, i) =>
+      batch.create(ref.collection(COL.actions).doc(actionDocId(i + 1)), {
+        seq: i + 1,
+        runtimeId,
+        json: JSON.stringify(a),
+      }),
+    );
+    for (const side of ['am', 'ge', 'public'])
+      batch.create(ref.collection(COL.views).doc(side), { seq: count, eventSeq: 0 });
+    await batch.commit();
+    await assert.rejects(call('a', 'read'));
+    await ref.update({ pace: 'daily' });
+    await assert.rejects(call('outsider', 'read'));
+    await assert.rejects(call('b', 'submit', { revision: 0, groups }));
+    const sent = await call('a', 'submit', { revision: 0, groups });
+    assert.equal(sent.stage, 'waiting');
+    const bypass = {
+      auth: { uid: 'a', token: { member: true } },
+      data: { matchId, seq: count + 1, action: { type: 'move.start', units: groups[0]!.units } },
+    } as unknown as CallableRequest;
+    await assert.rejects(submitAction.run(bypass), /Finish correspondence review/);
+    await assert.rejects(claimTimeout.run(bypass), /Unavailable in correspondence/);
+    const unopened = await call('b', 'read');
+    assert(!unopened.prompt && !unopened.snapshot);
+    let view = await call('b', 'open', { revision: unopened.revision });
+    assert.equal(view.prompt, 'yL8');
+    assert(!JSON.stringify(view).includes('secret-'));
+    assert(!JSON.stringify(view).includes(seed));
+    await assert.rejects(call('a', 'withdraw', { revision: sent.revision }));
+    const waiting = await call('a', 'read');
+    const pass = () => view.options.find((o: { type: string }) => o.type === 'defPass').index;
+    const first = { id: randomUUID(), revision: view.revision, option: pass() };
+    view = await call('b', 'answer', first);
+    assert.deepEqual(await call('b', 'answer', first), view);
+    await assert.rejects(call('b', 'answer', { ...first, id: randomUUID() }));
+    for (let i = 0; i < 2; i++)
+      view = await call('b', 'answer', { revision: view.revision, option: pass() });
+    assert.equal(view.prompt, 'yO7');
+    const shot = view.options.find((o: { decl?: { units: string[] } }) =>
+      o.decl?.units.some((id) => view.snapshot.state.pieces[id].loc.hex === 'yP5'),
+    );
+    view = await call('b', 'answer', { revision: view.revision, option: shot.index });
+    assert.equal(view.prompt, 'yO7');
+    assert.deepEqual(await call('a', 'read'), waiting);
+    await call('b', 'answer', { revision: view.revision, option: pass() });
+    let review = await call('a', 'read');
+    assert.equal(review.stage, 'review');
+    assert(!review.snapshot);
+    await assert.rejects(call('a', 'commit', { revision: review.revision }));
+    for (let i = 1; i <= 4; i++) {
+      review = await call('a', 'reveal', { revision: review.revision });
+      assert.equal(review.responses.length, i);
+      assert.equal(JSON.stringify(review.steps).includes('dice.rolled'), i === 4);
+    }
+    assert.equal((await ref.collection(COL.actions).get()).size, count);
+    const commit = { revision: review.revision, id: randomUUID() };
+    const result = await call('a', 'commit', commit);
+    assert.deepEqual(result.groups[0].path, ['yN6']);
+    assert.deepEqual(await call('a', 'commit', commit), result);
+    assert.equal((await ref.collection(COL.actions).get()).size, result.count);
+    for (const side of ['am', 'ge', 'public']) {
+      const doc = ref.collection(COL.views).doc(side);
+      assert.equal((await doc.get()).get('seq'), result.count);
+      assert.equal((await doc.collection(COL.steps).get()).size, result.count - count);
+    }
+    assert(!JSON.stringify(await call('b', 'read')).includes('secret-'));
+    await call('a', 'submit', {
+      count: result.count,
+      revision: result.revision,
+      groups: result.groups,
+    });
+    const resumed = await call('b', 'read');
+    const again = await call('b', 'open', { count: result.count, revision: resumed.revision });
+    assert.equal(again.prompt, 'yN6');
+    let playback = again;
+    while (playback.stage === 'defend') {
+      const option = playback.options.find((o: { type: string }) => o.type === 'defPass').index;
+      playback = await call('b', 'answer', {
+        count: result.count,
+        revision: playback.revision,
+        option,
+      });
+    }
+    const pending = await call('a', 'read');
+    const single = await call('a', 'reveal', { count: result.count, revision: pending.revision });
+    assert.equal(single.canReveal, true);
+    const prefix = await call('a', 'commit', { count: result.count, revision: single.revision });
+    assert.equal(prefix.groups.at(-1).id, groups[1]!.id);
+    assert(!JSON.stringify(await call('b', 'read')).includes('secret-'));
+    await assert.rejects(call('a', 'reveal', { count: result.count, revision: pending.revision }));
+    console.log(
+      'Passed callable checks for seat access, retry, private fire, progressive replay, atomic commit and reuse.',
+    );
+  } finally {
+    await db.recursiveDelete(ref);
+    await deleteApp(getApp());
+  }
+}
+void check();
