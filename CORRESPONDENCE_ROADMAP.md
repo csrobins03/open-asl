@@ -88,21 +88,36 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
   decision, and passing again finished the stack's move. That one-step example took four changes
   of responsible player.
 
-### 2. Record and review movement
+### 2. Record movement and skip empty decisions
 
-- Restrict the pilot to opt-in, unranked SK1 matches. Enforce eligibility on the server. Keep other phases on the existing decision flow.
+- Restrict the pilot to opt-in, unranked SK1 matches. Enforce eligibility on the server.
+- In every phase, automatically pass only when the engine confirms that passing or finishing is the sole legal choice. Record the reason in the log and continue without confirmation, undo, a clock handoff or an alert. If eligibility is uncertain, stop for the player.
+- For example, skip the defender's Rally turn if nothing is available. Stop for an optional recovery, even if no unit can rally. Never skip a mandatory rout.
 - Store ordered movement intentions against the confirmed sequence and rules runtime. Simulate passes locally only while the path is legal. Stop at any unsupported decision or unresolved random outcome.
 - Let the defender reveal one step at a time. Revalidate on the server, stop on a pin, break or invalid continuation, and hand control back when a mover decision is required.
+- Where a legal DFF choice exists, let the defender choose **Pass** or **Fire** in sequence. Leave DFF standing orders out of the pilot.
 
-**Done when** an all-pass log produces the same board as Live, a forced stop prevents further playback, and neither network payloads nor direct reads reveal future steps.
+**Done when** an empty Rally turn needs no handoff, optional and mandatory choices remain available, an all-pass log produces the same board as Live, a forced stop prevents further playback, and neither network payloads nor direct reads reveal future steps.
 
-### 3. Review responses and resume safely
+### 3. Review responses, resume safely and support one-step undo
 
 - Allow the mover to stop after a revealed shot. Preserve its outcome and all accepted effects. Supersede only unaccepted actions. Never rewrite confirmed history.
 - Persist the review position, next actor and revision. Reject stale tabs. Make repeated submissions safe after a network retry. Rebuild from the last confirmed state and verify the accepted sequence against replay.
 - Test a miss followed by a route change, residual fire, rate of fire, weapon malfunction, multiple attacks, a broken mover, and reconnecting on either side of each handoff.
 
-**Done when** the 15-step example passes end to end, discarded actions have no effect on the board or public replay, and reopening either browser cannot reroll an accepted shot.
+#### One-step undo
+
+- Allow unrestricted edits to private movement before submission. During review, only the player's most recent eligible decision can be undone. Show the action and hex before confirming. Undo consumes that opportunity. A new decision can itself be undone, but earlier decisions stay locked, including after reconnecting.
+- Require personal confirmation for a manual DFF pass. For a shot, require the firer to confirm the request and the opponent to approve it. Respect [existing ruleset restrictions](functions/src/online.ts). Automatic passes are never undoable.
+- Pause playback while the opponent considers the action and its result. Resume on approval, refusal or withdrawal. Prevent repeat requests for a refused action. Record an approved reversal in the log and restore the prior board and dice state so repeating the same shot yields the same rolls.
+
+**Done when** the 15-step example passes end to end, discarded actions have no effect on the board or public replay, reopening either browser cannot reroll an accepted shot, and repeated undo cannot walk backward through the queue.
+
+#### Standing pass orders for Rally
+
+- Let a player opt in ahead of time to passing on selected optional Rally actions. During log review, show the pending order at the position where the choice arises. Allow the player to override it and act instead.
+- Commit the pass before revealing the next position, dice or opponent response. Reopening the log must preserve that boundary. Test both overriding before reveal and rejecting a revision after reveal.
+- Evaluate Rout separately after Rally. Account for mandatory movement, destination choices and interdiction before offering any standing orders there.
 
 ### 4. Connect the lobby, clocks and notifications
 
