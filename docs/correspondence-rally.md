@@ -86,7 +86,7 @@ these fixed positions. Before broadening eligibility, require the following chec
    Never leak the other seat's orders or simulated handoff forecast.
 4. Compare accepted replay, RNG and cleanup with the approved rules sequence. Count
    real notifications and clock changes. Keep automatic passes out of the proposed
-   one-step confirmed undo flow. A provisional DM edit is local to the open choice.
+   [one-step undo policy](../CORRESPONDENCE_ROADMAP.md#one-step-undo). A provisional DM edit is local to the open choice.
 
 Run `pnpm test apps/web/test/correspondenceRally.test.ts` and
 `pnpm --filter @asl/web typecheck`. Repeat P5 and J8 with touch and desktop controls.

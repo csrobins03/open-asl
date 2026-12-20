@@ -25,7 +25,7 @@ The example assumes the mover stops **before** viewing the later shot. A player 
 | Match creation | [Deploy panel](apps/web/src/lobby-v2/DeployPanel.tsx), [invitations](functions/src/invites.ts), [scheduled listings](functions/src/lobbyListings.ts) | The panel and scheduled games select Live. Server validation rejects unavailable paces. Changing timers alone leaves every DFF handoff in place. |
 | Seats | [Users](functions/src/lib/users.ts), [matches](functions/src/matches.ts) | One online seat uses `activeMatchId`. Computer and hotseat games bypass it. Audit all writers before allowing concurrent games. |
 | Movement | [SK1 movement](packages/rules/src/sk1/movement.ts), [hidden choices](packages/rules/src/asl/czWindow.ts) | Reuse the engine's legal decisions. Do not infer fire opportunities from hex count. Exclude hidden information from the first pilot. |
-| Synchronization | [Online session](apps/web/src/game/onlineSession.ts), [server](functions/src/online.ts), [Firestore rules](firestore.rules) | Preserve server validation, per-seat visibility, sequence checks and deterministic replay. The opponent can read setup drafts, so keep private movement plans separate. |
+| Synchronization | [Online session](apps/web/src/game/onlineSession.ts), [server](functions/src/online.ts), [Firestore rules](firestore.rules) | Preserve server validation, per-seat visibility, sequence checks and deterministic replay. The opponent can read the filtered setup preview, so keep private movement plans separate. |
 
 ## Implementation phases
 
@@ -88,6 +88,15 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
   decision, and passing again finished the stack's move. That one-step example took four changes
   of responsible player.
 
+### Recovery requirement for correspondence
+
+A player can close the game at any decision and resume in the same browser profile on the
+same device without losing work or learning anything beyond the authorized review position.
+
+- Integrate the standalone setup persistence fix before the pilot. Reuse its local recovery approach for unsubmitted movement queues, standing orders and defensive responses.
+- Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
+- See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
+
 ### 2. Record movement and skip empty decisions
 
 See the [Phase 2 investigation](docs/correspondence-phase-2.md) for the decision audit, setup recovery findings and proposed storage design.
@@ -110,11 +119,29 @@ See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the se
 
 #### One-step undo
 
-- Allow unrestricted edits to private movement before submission. During review, only the player's most recent eligible decision can be undone. Show the action and hex before confirming. Undo consumes that opportunity. A new decision can itself be undone, but earlier decisions stay locked, including after reconnecting.
-- Require personal confirmation for a manual DFF pass. For a shot, require the firer to confirm the request and the opponent to approve it. Respect [existing ruleset restrictions](functions/src/online.ts). Automatic passes are never undoable.
-- Pause playback while the opponent considers the action and its result. Resume on approval, refusal or withdrawal. Prevent repeat requests for a refused action. Record an approved reversal in the log and restore the prior board and dice state so repeating the same shot yields the same rolls.
+Private drafts are freely editable. Only the latest eligible manual submission can be
+undone. A submitted decision or queue counts as **one step**, regardless of its length.
+Automatic passes never create an undo opportunity. Existing ruleset restrictions still apply.
 
-**Done when** the 15-step example passes end to end, discarded actions have no effect on the board or public replay, reopening either browser cannot reroll an accepted shot, and repeated undo cannot walk backward through the queue.
+| State of the submission | Player action |
+| --- | --- |
+| No new information revealed and opponent has not begun reviewing this submission | Withdraw immediately without a confirmation dialog or opponent consent. |
+| Review has begun and no new information has been revealed | Show the decision or queue, ask the submitter to confirm the request and require opponent approval. Pause playback pending approval, refusal or cancellation. A refusal closes the request for this submission. |
+| New information revealed to the submitter | No undo, even with consent. This takes precedence over review status. |
+
+Dice results, defensive fire, newly disclosed hidden units, LOS checks that teach the
+player something new and subsequent opponent decisions all close the undo window.
+**Resume here** preserves the revealed shot and its effects. It only changes future plans.
+
+Opening the lobby, loading the board or reading older history does not begin review.
+The server must [serialize review and withdrawal](docs/correspondence-phase-2.md#review-and-withdrawal)
+before releasing the first step. On success, return the submission for editing, issue
+a fresh revision and consume the opportunity. Reconnecting or repeating Undo cannot
+unlock earlier decisions. A new submission gets its own eligibility check.
+
+**Done when** the 15-step example passes end to end, an unopened queue can be withdrawn
+and edited, review requires consent, and neither retries nor reconnects allow a player
+to reverse a revealed result or walk backward through a queue.
 
 #### Standing pass orders for Rally
 

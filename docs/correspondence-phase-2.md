@@ -60,7 +60,7 @@ unexpected interrupt. Publish the next human decision once, without intermediate
 Test an empty side against recovery, repair, transfer, DM, mandatory rout and residual FP cases.
 Compare replay, phase cleanup and final owner with manual play.
 
-## Why unconfirmed setup disappears
+## Why unconfirmed setup disappears in the baseline
 
 The Live experiment lost 27 visible placements. The client has no path to restore its own tray.
 
@@ -74,16 +74,65 @@ The Live experiment lost 27 visible placements. The client has no path to restor
 4. The shared map deliberately omits hidden counters. A weapon hex cannot identify its holder
    when two squads share the location. Restoring from that map alone would be incomplete.
 
-**Proposed recovery experiment** — Save the full private SK1 placement draft separately by
-match, seat, decision and revision, including weapon assignments. Wait for the private read
-before publishing initial state. Reject stale revisions and validate pieces, holders and
-locations on restore. Keep the existing filtered opponent preview. Cancel delayed writes on
-decision changes and clear the private draft only after the server accepts setup or invalidates
-the decision. Distinguish unsaved edits from acknowledged writes.
+## Draft ownership and revision checks
 
-Extend the emulator check to compare actual IDs, locations and weapon holders before close,
-during absence and after reopening. Include an immediate close before the debounce, a second
-tab and a confirmed setup. Verify the opponent cannot read the private copy.
+The correspondence pilot depends on the standalone `fix/setup-persistence` work.
+Its browser storage covers setup across modes and kits. Correspondence also needs a
+server-issued revision that survives undo and distinguishes otherwise identical positions.
+The requirements below describe planned integration. Live behavior stays separate.
+
+| Work | Where to resume |
+| --- | --- |
+| Unconfirmed setup, including exact weapon holders | Local browser profile. Keep the existing filtered opponent preview separate. |
+| Unsubmitted unit queues, standing orders and defensive responses | Local browser profile, private to the drafting seat in the UI. |
+| Submitted plans, orders and responses | Private server records. Return only the portion authorized for the requesting seat. |
+| Accepted actions, dice, next actor and review position | Authoritative server recording and exchange state, with visibility enforced per seat. |
+
+1. Save each edit locally under account, match, seat and decision, including its base
+   revision and rules runtime. Restore before publishing previews. Validate choices
+   against the current position. Preserve unacknowledged edits during disconnection.
+   Warn if browser storage fails. Clearing site data can lose local work.
+2. A different browser starts at the last server-recorded decision and authorized
+   review position. Unsubmitted edits stay independent. Opening the game, reading
+   history and drafting do not advance the decision revision. Track review access
+   separately so beginning review can change undo eligibility without erasing drafts.
+3. Advance the revision atomically when accepting a decision, queue, decision-changing
+   standing order, withdrawal or undo. Never reuse a revision, even if the board,
+   action count and dice state return to earlier values. Check it on every submission.
+4. On reconnect or a remote update, reject stale edits before restoring, publishing
+   or submitting them. Show “This game has advanced. Your previous draft is no longer
+   valid.” Resume at the authorized position. An offline device detects invalidation
+   when it reconnects. The server cannot erase another browser's local storage remotely.
+
+**Acceptance checks.** Close immediately after assigning a weapon in a stack, before
+the preview timer fires. Verify exact recovery and opponent privacy. Repeat halfway
+through a movement queue and a defensive review. Draft on desktop, read and edit on
+phone, then reopen desktop and verify its draft survives. Submit from the phone and
+verify the desktop warns and rejects its old draft, even after a subsequent undo.
+
+## Review and withdrawal
+
+Apply the [one-step policy](../CORRESPONDENCE_ROADMAP.md#one-step-undo) to each
+submission. Persist its owner, ID, base revision, review start, information revealed
+to the submitter and undo outcome. Record any reveal before releasing its payload.
+Closing a browser cannot make information unseen again.
+
+- **Begin review.** Record the opponent's explicit request for the first step of
+  this submission in a transaction before returning it. Keep the step out of lobby
+  data, alerts, preload responses and ordinary board loads.
+- **Withdraw.** In a transaction against the same record check the seat, submission,
+  revision, eligibility, disclosures and review status. If withdrawal wins, deny
+  review of the superseded submission. If review wins, require consent unless a
+  disclosure already bars undo. Never silently turn a withdrawal into a consent request.
+- **Resolve.** Freeze playback during a consent request and recheck eligibility on
+  approval. Record the outcome. A successful reversal returns the editable decision
+  or ordered unit queue to its owner against a fresh revision. Preserve accepted
+  history and keep the previous submission locked. Make retries idempotent.
+
+**Acceptance checks.** Race withdrawal against first review. Verify exactly one wins.
+Test approval, refusal, cancellation, reconnect and duplicate requests. Withdraw a
+queue, add a forgotten squad and resubmit. Verify that the old review link cannot
+expose it. Reject a second undo and a withdrawal after a roll, even with an unopened log.
 
 ## Proposed private movement storage
 
