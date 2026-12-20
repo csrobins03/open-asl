@@ -411,11 +411,11 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const [report, setReport] = useState<ShownReport | null>(null);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
-  const storageKey = mySide && session.state.rulesetId === 'asl-sk1' ? setupKey(user.uid, matchId, mySide) : null;
+  const storageKey = mySide ? setupKey(user.uid, matchId, mySide) : null;
   useEffect(() => {
     if (storageKey && session.ready && !session.sending && !session.replayError && !session.loadError)
-      retireSetup(storageKey, session.state.seq);
-  }, [storageKey, session.ready, session.sending, session.replayError, session.loadError, session.state.seq]);
+      retireSetup(storageKey, session.state.seq, undefined, session.state.decisions);
+  }, [storageKey, session.ready, session.sending, session.replayError, session.loadError, session.state.seq, session.state.decisions]);
 
   if (session.loadError) return <Gate title={t('match.matchRoute.unavailable')} text={session.loadError} />;
   if (session.replayError && match.recording) return <Gate title={t('match.matchRoute.savedUnavailable')} text={`${session.replayError} ${t('match.matchRoute.preserved')}`} />;
