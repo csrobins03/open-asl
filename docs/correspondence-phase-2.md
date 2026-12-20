@@ -24,7 +24,7 @@ who can rally others and a voluntary DM choice at the end of Rally before declar
 
 ## Which decisions can the server skip?
 
-**Start with an empty defender Rally turn.** It can save two changes of player between
+**The first automatic finish covers empty Rally turns.** It can save two changes of player between
 the attacker's Rally and Prep Fire. Require a positive determination that nothing can be done.
 An action count cannot establish this.
 
@@ -47,7 +47,13 @@ complete Player Turn with both sides declining optional actions.
 | [Advance](../packages/rules/src/sk1/advance.ts#L151) | Asks the attacker. A transfer can be legal even without an advance. | Check weapon choices as well as movement. |
 | [Close Combat](../packages/rules/src/sk1/closeCombat.ts#L538) | No decision when there are no CC hexes. | Leave selection, arrangement and declaration to players. |
 
-For the first implementation, restrict automatic completion to reviewed scenario and runtime
+[Automatic passing](../functions/src/lib/automaticPass.ts) runs after a manual daily action in
+friendly views-model games using the audited SK1 ruleset and archived runtime. It stops at
+unreviewed rules, hidden positions, dice or an uncertain decision. Each skipped seat gets
+a separate recording action and a reason in the viewer log. Only the final snapshot and
+deadline are published. Other phases keep their existing engine behavior.
+
+For further coverage, restrict automatic completion to reviewed scenario and runtime
 combinations. Check the current owner and phase, validate Done, and stop for any generated
 alternative. Also validate candidate weapon and DM choices using the same rule checks as the
 board. Treat unsupported scenario rules, missing runtime capabilities and ambiguous choices
@@ -170,13 +176,18 @@ Starter Kit recording. The lobby still disables this pace. Neither local exercis
 Each command takes `matchId` and `kind`. Start with `read`. For a change, include the returned
 `count` and seat `revision`, plus a unique request `id` reused only for retries. The transaction
 reconstructs the position from the private seed and archived recording. It checks seat ownership,
-runtime, action count and decision before acting. Use the returned runtime, opaque decision ID
-and revision when opening a local draft.
+runtime, action count and decision before acting. Use the returned runtime, opaque decision ID,
+confirmed count and revision when opening a local draft. Compare counts first because one
+ordinary action between exchanges can reset the journal revision. Opening a seat never
+invalidates a draft. A private answer, even a pass, closes the withdrawal window.
 
 | Command | Effect |
 | --- | --- |
 | `submit` | Send ordered `groups`, each with `id`, `units`, `from`, `path` and `doubleTime`. The server validates movement against simulated passes. With no defensive windows it commits directly. |
 | `withdraw` | Restore the mover's groups before the opponent opens. |
+| `requestWithdrawal` | Confirm the displayed queue with `confirmed: true` after opening and before any answer. Pause review on both devices. |
+| `approveWithdrawal`, `refuseWithdrawal` | Only the defender may resolve a pending request. Approval restores the whole queue. Refusal closes this submission's undo window. |
+| `cancelWithdrawal` | Only the submitter may cancel. Resume review without changing the prompt. |
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
 | `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. After fire, finish this expenditure and return immediately. |
 | `reveal` | Advance mover review one expenditure while `canReveal` is true. Provisional steps and snapshots are redacted for the caller. |
@@ -197,7 +208,34 @@ From `functions/`, run `pnpm exec vitest run test/correspondence.test.ts test/mo
 With a loopback Firestore emulator running the repository rules, set
 `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` (use its actual port) and `GCLOUD_PROJECT=demo-asl-web`.
 Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
-`pnpm exec tsx --tsconfig tsconfig.json test/movementQueue.emulator.ts`. Both use disposable tables.
+`pnpm exec tsx --tsconfig tsconfig.json test/movementQueue.emulator.ts`. Both use disposable tables. With `FUNCTIONS_EMULATOR=true`, also run
+`pnpm exec tsx --tsconfig tsconfig.json test/automaticPass.emulator.ts` to compare Live and daily games.
+
+### Two-player browser exercise
+
+Run `pnpm dev` from the repository root. In another terminal, from `functions/`, run
+
+```sh
+GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+  FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+  pnpm exec tsx --tsconfig tsconfig.json test/seedCorrespondence.ts
+```
+
+The script creates two new local Auth accounts and a private Crossroads game. Open both
+printed links in separate tabs. Each seat uses its own in-memory sign-in. Focus a tab or
+choose **Refresh seat** to fetch its latest position. Each run creates a new table.
+
+1. Load the sample in the American tab. Open the same link in a second browser profile
+   to create a different draft. Send on the first device and withdraw before review.
+   Refresh the second device and verify the old draft expires.
+2. Send again. Open German review, then request withdrawal as the mover. Check that
+   both seats pause until approval, refusal or cancellation. Try a pass before requesting
+   again to verify that subsequent decisions prevent withdrawal.
+3. Pass to O7 and fire from P5. Finish defensive fire. Reveal responses individually,
+   accept the exchange and verify that A resumes at O7 with B and C still queued.
+
+This page exercises the server with a sample and removable groups. Use V2 and V3 for
+the full local path editor. Lobby creation and general match controls remain separate.
 
 ## Planned multiplayer integration
 

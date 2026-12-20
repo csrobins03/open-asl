@@ -107,6 +107,13 @@ attack at O7, or finish fire here after the first shot to compare the two handof
   with passes. B pauses at N7 before the queued step into the 2 residual FP at O7.
   Check the warning under the review buttons and edit B's remaining route.
 
+#### Two-player emulator test
+
+The [authenticated exercise](docs/correspondence-phase-2.md#two-player-browser-exercise)
+tests cross-device drafts, immediate withdrawal, consent after opening, private fire
+and replay against the V2 server. The server also skips empty Rally turns for the
+audited SK1 runtime. The local exercises remain available for movement planning.
+
 #### Prototype design goals
 
 - Put the exercise, suggested actions and expected results on screen. Identify the active group, expenditure and next group in the mover’s queue. Label each attack, check, roll and outcome so players can distinguish a passed MC from a miss.
