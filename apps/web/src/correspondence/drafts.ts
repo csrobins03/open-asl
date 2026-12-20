@@ -15,7 +15,7 @@ export function openDraft<T>(
   restore: (value: unknown) => T,
   store?: DraftStore,
 ) {
-  const { uid, matchId, side, kind, decisionId, runtime, revision } = scope;
+  const { uid, matchId, side, kind, decisionId, runtime, count, revision } = scope;
   const key = 'asl.correspondence.v1.' + JSON.stringify([uid, matchId, side, kind]);
   const slot = localDraft(key, store);
   let value: T | undefined;
@@ -38,7 +38,7 @@ export function openDraft<T>(
     save: (data: T) =>
       issue === 'conflict'
         ? ('conflict' as const)
-        : slot.write({ decisionId, runtime, revision, data }),
+        : slot.write({ decisionId, runtime, count, revision, data }),
     clear: () => (issue === 'conflict' ? ('conflict' as const) : slot.write(null)),
   };
 }

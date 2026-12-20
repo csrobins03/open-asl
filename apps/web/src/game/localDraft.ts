@@ -1,9 +1,16 @@
 export interface DraftRevision {
   runtime: string;
   revision: number;
+  // Journal revisions restart after an ordinary single action.
+  count?: number;
 }
 export function checkRevision(saved: DraftRevision, current: DraftRevision) {
   if (!Number.isSafeInteger(saved.revision)) return 'invalid';
+  if (saved.count !== current.count) {
+    if (current.count === undefined || saved.count === undefined) return 'stale';
+    if (!Number.isSafeInteger(saved.count)) return 'invalid';
+    return saved.count > current.count ? 'conflict' : 'stale';
+  }
   if (saved.revision > current.revision) return 'conflict';
   if (saved.revision !== current.revision || saved.runtime !== current.runtime) return 'stale';
   return undefined;

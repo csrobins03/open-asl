@@ -440,6 +440,9 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
   const storageKey = mySide ? setupKey(user.uid, matchId, mySide) : null;
+  const setupRevision = match.pace === 'daily' && match.recording
+    ? { runtime: match.recording.initialRuntimeId, revision: session.actionCount }
+    : undefined;
   useEffect(() => {
     if (storageKey && session.ready && !session.sending && !session.replayError && !session.loadError)
       retireSetup(storageKey, session.state.seq, undefined, session.state.decisions);
@@ -499,7 +502,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
 
   return (
     <>
-      <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey } : {}), canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
+      <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
       <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''} ${folded ? 'folded' : ''}`}>
         <StripFold folded={folded} onToggle={toggleFold} />
         {mySide ? (

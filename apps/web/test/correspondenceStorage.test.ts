@@ -68,3 +68,17 @@ it('uses the same server revision guard for setup without changing Live recovery
   expect(load(3).draft).toBeNull();
   expect(load(3).stale).toBe(true);
 });
+
+it('discards old device edits when a single action resets the journal revision', () => {
+  const storage = browser();
+  const desktop = openDraft({ ...scope, count: 5, revision: 7 }, (x) => x, storage);
+  desktop.save(['old']);
+  const resumed = openDraft({ ...scope, count: 6, revision: 0 }, (x) => x, storage);
+  expect(resumed.issue).toBe('stale');
+  expect(resumed.value).toBeUndefined();
+  resumed.save(['new']);
+  expect(desktop.save([])).toBe('conflict');
+  expect(openDraft({ ...scope, count: 5, revision: 7 }, (x) => x, storage).clear()).toBe(
+    'conflict',
+  );
+});
