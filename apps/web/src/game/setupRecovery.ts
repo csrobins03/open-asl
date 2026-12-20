@@ -1,3 +1,9 @@
+import {
+  checkRevision,
+  type DraftRevision,
+  localDraft,
+  type DraftStore as Store,
+} from './localDraft';
 import type { Decision, Engine, Piece, QueryEnv } from '@asl/engine';
 import { validChoices, withSetupForts, type SetupChoices } from './setupChoices';
 import { placementIllegal, swAssignmentIllegal, setDcRecords } from '@asl/rules';
@@ -12,7 +18,7 @@ export interface SetupDraft {
   hidden: string[];
   choices?: SetupChoices;
 }
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
 const assignments = (value: unknown): value is Assignments =>
   !!value &&
   typeof value === 'object' &&
@@ -28,20 +34,22 @@ export function openSetup(
   weapons: Piece[],
   store?: Store,
   engine?: Engine,
+  stamp?: DraftRevision,
 ) {
   const { seq, scenarioId } = env.state;
   const decisionId = decision.id;
-  let previous: string | null = null;
+  const record = localDraft(key, store);
   let draft: SetupDraft | null = null;
   const unplaced = Object.fromEntries(weapons.map((w) => [w.id, '-']));
   let newer = false;
-  let unavailable = false;
+  let stale = false;
+
   try {
-    store ??= localStorage;
-    previous = store.getItem(key);
-    if (previous) {
-      const saved = JSON.parse(previous);
-      newer = saved.seq > seq;
+    if (record.raw) {
+      const saved = JSON.parse(record.raw);
+      const issue = stamp ? checkRevision(saved, stamp) : undefined;
+      stale = !!issue;
+      newer = stamp ? issue === 'conflict' : saved.seq > seq;
       const { pending, swAssign, hidden, choices } = saved;
       // Same-decision actions (e.g. placing a Set DC) can advance the event
       // sequence while the player is still arranging the rest of the force.
@@ -61,6 +69,7 @@ export function openSetup(
             )
           : env;
       if (
+        !stale &&
         valid &&
         Number.isSafeInteger(saved.seq) &&
         saved.seq <= seq &&
@@ -83,36 +92,19 @@ export function openSetup(
       }
     }
   } catch {
-    // Malformed data can be replaced on the next edit. Disabled storage must not block play.
-    unavailable = previous === null;
+    // Ignore malformed browser data. Never change the recorded game.
   }
-  // The preview timer may fire after a different tab has edited or confirmed.
-  function current() {
-    try {
-      return !newer && (unavailable || store?.getItem(key) === previous);
-    } catch {
-      return true;
-    }
-  }
+  const current = () => !newer && record.current();
   function save(next: SetupDraft) {
-    try {
-      if (!store || unavailable) return 'unavailable';
-      if (newer || store.getItem(key) !== previous) return 'conflict';
-      if (
-        !previous &&
-        !Object.keys(next.pending).length &&
-        !Object.values(next.choices ?? {}).some((value) => Object.keys(value).length)
-      )
-        return 'saved';
-      const json = JSON.stringify({ seq, scenarioId, decisionId, ...next });
-      if (json !== previous) store.setItem(key, json);
-      previous = json;
-      return 'saved';
-    } catch {
-      return 'unavailable';
-    }
+    if (newer) return 'conflict' as const;
+    const empty =
+      !Object.keys(next.pending).length &&
+      !Object.values(next.choices ?? {}).some((value) => Object.keys(value).length);
+    return record.write(
+      !record.raw && empty ? null : { seq, scenarioId, decisionId, ...stamp, ...next },
+    );
   }
-  return { key, decisionId, draft, save, current };
+  return { key, decisionId, draft, save, current, stale, stamp };
 }
 
 // Only retire a draft behind the recorded position. Unmounting, playback and

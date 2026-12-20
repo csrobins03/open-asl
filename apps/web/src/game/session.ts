@@ -34,6 +34,8 @@ export interface Session {
   mySide?: string | null;
   /** Browser-local setup recovery, scoped to the signed-in player's seat. */
   setupStorageKey?: string;
+  /** Supplied alongside a correspondence view. Live sessions retain sequence-based recovery. */
+  setupRevision?: import('./localDraft').DraftRevision;
   /**
    * Online play: share this browser's work in progress on the current decision (setup counters
    * placed so far) with the opponent, or null to clear it. Absent for a local game.

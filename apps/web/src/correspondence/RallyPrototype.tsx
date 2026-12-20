@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useExercise } from './useExercise';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import type { Action } from '@asl/engine';
 import type { Statics } from '@asl/rules';
 import { BoardView } from '../board/BoardView';
@@ -40,14 +41,72 @@ const hints: Record<string, string> = {
     'Eligible units keep DM by default. Select removals, then finish to apply them at phase end.',
 };
 export default function RallyPrototype() {
-  const [example, choose] = useState<Example>('mixed');
+  type Snapshot = {
+    example: Example;
+    orders: Orders;
+    automatic: boolean;
+    override: boolean;
+    turn?: Omit<Turn, 'engine' | 'state' | 'orders'>;
+  };
+  const exercise = useExercise(
+    'rally',
+    useMemo(() => opening('mixed').engine.ruleset.versionHash, []),
+    (raw) => {
+      const x = raw as Snapshot;
+      if (
+        !Object.hasOwn(examples, x.example) ||
+        !sides.every(
+          (side) =>
+            Array.isArray(x.orders[side]) &&
+            x.orders[side].every((k) => Object.hasOwn(orderLabels, k)),
+        ) ||
+        typeof x.automatic !== 'boolean' ||
+        typeof x.override !== 'boolean'
+      )
+        throw Error('Invalid Rally exercise');
+      if (x.turn) {
+        const base = opening(x.example);
+        x.turn.actions.reduce((state, a) => base.engine.submit(state, a).state, base.state);
+        if (
+          !Number.isInteger(x.turn.index) ||
+          x.turn.index < -1 ||
+          x.turn.index > steps.length * 2 ||
+          !x.turn.log.every((l) => typeof l === 'string')
+        )
+          throw Error('Invalid Rally step');
+      }
+      return x;
+    },
+  );
+  const saved = exercise.saved;
+  const [example, choose] = useState<Example>(saved?.example ?? 'mixed');
   const initial = useMemo(() => opening(example), [example]);
-  const [orders, setOrders] = useState<Orders>({ am: [], ge: [] });
-  const [turn, setTurn] = useState<Turn>();
-  const [automatic, setAutomatic] = useState(false);
-  const [override, setOverride] = useState(false);
+  const [orders, setOrders] = useState<Orders>(saved?.orders ?? { am: [], ge: [] });
+  const [turn, setTurn] = useState<Turn | undefined>(() =>
+    saved?.turn
+      ? {
+          ...saved.turn,
+          orders,
+          engine: initial.engine,
+          state: saved.turn.actions.reduce(
+            (state, a) => initial.engine.submit(state, a).state,
+            initial.state,
+          ),
+        }
+      : undefined,
+  );
+  const [automatic, setAutomatic] = useState(saved?.automatic ?? false);
+  const [override, setOverride] = useState(saved?.override ?? false);
   const [confirm, setConfirm] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const data: Snapshot = { example, orders, automatic, override };
+    if (turn) {
+      const { index, acted, actions, log, last, handoffs } = turn;
+      data.turn = { index, acted, actions, log, last, handoffs };
+    }
+    exercise.save(data);
+  }, [turn, example, orders, automatic, override]);
   const t = turn ?? initial;
   const complete = finished(t);
   const side = actor(t);
@@ -96,6 +155,7 @@ export default function RallyPrototype() {
       </section>
       <aside>
         <small>DEMO CROSSROADS · LOCAL EXERCISE</small>
+        <p role="status">{exercise.notice}</p>
         {!turn ? (
           <>
             <h2>Rally Phase</h2>

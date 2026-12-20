@@ -1,0 +1,288 @@
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import type { MatchDoc } from '@asl/platform';
+import type { Action } from '@asl/engine';
+
+// Server-only pilot storage. No callable accepts these transitions from a client.
+// The referee supplies validated actions and per-seat projections, never raw game states.
+export interface Group {
+  id: string;
+  units: string[];
+  from: string;
+  path: string[];
+  doubleTime: boolean;
+}
+export type Order = 'declineRecovery' | 'declineRepair' | 'declineTransfer' | 'keepDM';
+interface Response {
+  actions: Action[];
+  moverText: string;
+  defenderText: string;
+}
+interface Exchange {
+  mover: string;
+  defender: string;
+  groups: Group[];
+  prompt: string | null;
+  responses: Response[];
+  opened: boolean;
+  revealed: number;
+}
+export interface Position {
+  runtime: string;
+  count: number;
+  revision: number;
+  decisionId: string;
+  actor: string;
+}
+export interface Journal extends Position {
+  version: number;
+  seats: Record<string, string>;
+  orders: Record<string, Order[]>;
+  exchange: Exchange | null;
+  returned: { owner: string; groups: Group[] } | null;
+  // Visible revisions advance only for the seats affected by a transition.
+  // Otherwise polling would leak the number of unrevealed defensive responses.
+  revisions: Record<string, number>;
+  receipt: { uid: string; id: string; version: number } | null;
+}
+export type Transition =
+  | { kind: 'submit'; groups: Group[]; prompt: string }
+  | { kind: 'open' }
+  | { kind: 'withdraw' }
+  | { kind: 'answer'; response: Response; nextPrompt: string | null }
+  | { kind: 'reveal' }
+  | { kind: 'orders'; orders: Order[] }
+  | { kind: 'commit'; count: number; decisionId: string; actor: string; remaining?: Group[] };
+
+function seats(match: MatchDoc) {
+  const players = Object.entries(match.seats);
+  if (
+    match.mode !== 'online' ||
+    match.model !== 'views' ||
+    match.status !== 'active' ||
+    match.competition !== 'friendly' ||
+    players.length !== 2 ||
+    players.some(([, seat]) => !seat?.uid) ||
+    players[0]![1]!.uid === players[1]![1]!.uid
+  )
+    throw Error('Ineligible correspondence table');
+  return Object.fromEntries(players.map(([side, player]) => [side, player!.uid]));
+}
+
+// Called only by future opted-in table creation with its server-resolved runtime.
+export function initialJournal(
+  match: MatchDoc,
+  position: Omit<Position, 'revision'>,
+  ruleset: string,
+): Journal {
+  const players = seats(match);
+  if (
+    ruleset !== 'asl-sk1' ||
+    !Object.hasOwn(players, position.actor) ||
+    !position.runtime ||
+    position.count !== match.actionCount
+  )
+    throw Error('Invalid pilot position');
+  return {
+    ...position,
+    seats: players,
+    revision: 0,
+    version: 0,
+    orders: {},
+    exchange: null,
+    returned: null,
+    revisions: Object.fromEntries(Object.keys(players).map((s) => [s, 0])),
+    receipt: null,
+  };
+}
+function seat(j: Journal, uid: string) {
+  const side = Object.keys(j.seats).find((s) => j.seats[s] === uid);
+  if (!side) throw Error('Not seated');
+  return side;
+}
+
+// Keep the plan, unexposed response count, raw actions and other seat's orders
+// out of all returned payloads. A plain read never starts review.
+export function project(j: Journal, uid: string) {
+  const side = seat(j, uid),
+    x = j.exchange;
+  const base = {
+    runtime: j.runtime,
+    revision: j.revisions[side]!,
+    decisionId: j.decisionId,
+    turn: j.actor === side,
+    orders: j.orders[side] ?? [],
+  };
+  if (!x)
+    return {
+      ...base,
+      stage: 'idle' as const,
+      ...(j.returned?.owner === side ? { groups: j.returned.groups } : {}),
+    };
+  if (side === x.mover)
+    return {
+      ...base,
+      stage: x.prompt === null ? 'review' : 'waiting',
+      groups: x.groups,
+      reviewStarted: x.opened,
+      responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
+    };
+  return {
+    ...base,
+    stage: !x.opened ? 'unopened' : x.prompt === null ? 'waiting' : 'defend',
+    prompt: x.opened ? x.prompt : null,
+    responses: x.responses.map((r) => r.defenderText),
+  };
+}
+
+export function advanceJournal(j: Journal, side: string, change: Transition): Journal {
+  if (change.kind === 'withdraw') return withdraw(j, side);
+  if (j.actor !== side) throw Error('Wrong actor');
+  const x = j.exchange;
+  const privateEdit =
+    change.kind === 'reveal' ||
+    change.kind === 'orders' ||
+    (change.kind === 'answer' && change.nextPrompt !== null);
+  const revisions = { ...j.revisions };
+  if (change.kind !== 'open')
+    for (const player of Object.keys(revisions))
+      if (!privateEdit || player === side) revisions[player] = revisions[player]! + 1;
+  const next = { ...j, revisions, version: j.version + 1, revision: j.revision + 1 };
+  switch (change.kind) {
+    case 'orders':
+      if (x) break;
+      return { ...next, orders: { ...j.orders, [side]: [...new Set(change.orders)] } };
+    case 'submit': {
+      if (x || !change.groups.length || !change.prompt) break;
+      const defender = Object.keys(j.seats).find((s) => s !== side)!;
+      return {
+        ...next,
+        actor: defender,
+        returned: null,
+        exchange: {
+          mover: side,
+          defender,
+          groups: change.groups,
+          prompt: change.prompt,
+          opened: false,
+          revealed: 0,
+          responses: [],
+        },
+      };
+    }
+    case 'open':
+      if (!x || x.opened || side !== x.defender) break;
+      // Opening review races withdrawal, but doesn't invalidate decision drafts.
+      return { ...next, revision: j.revision, exchange: { ...x, opened: true } };
+    case 'answer':
+      if (!x?.opened || !x.prompt || side !== x.defender || change.nextPrompt === '') break;
+      return {
+        ...next,
+        actor: change.nextPrompt === null ? x.mover : side,
+        exchange: { ...x, prompt: change.nextPrompt, responses: [...x.responses, change.response] },
+      };
+    case 'reveal':
+      if (!x || side !== x.mover || x.prompt !== null || x.revealed >= x.responses.length) break;
+      return { ...next, exchange: { ...x, revealed: x.revealed + 1 } };
+    case 'commit':
+      if (
+        (x && (!x.revealed || side !== x.mover)) ||
+        (change.remaining?.length && (!x || change.actor !== side)) ||
+        !Number.isSafeInteger(change.count) ||
+        !change.decisionId ||
+        change.count <= j.count ||
+        !Object.hasOwn(j.seats, change.actor)
+      )
+        break;
+      return {
+        ...next,
+        actor: change.actor,
+        decisionId: change.decisionId,
+        count: change.count,
+        returned: change.remaining?.length ? { owner: side, groups: change.remaining } : null,
+        exchange: null,
+        orders: {},
+      };
+  }
+  throw Error('Invalid exchange transition');
+}
+
+export function checkedJournal(match: MatchDoc, j: Journal, uid: string, runtime: string) {
+  const players = seats(match);
+  if (
+    j.runtime !== runtime ||
+    j.count !== match.actionCount ||
+    Object.keys(j.seats).length !== 2 ||
+    Object.keys(players).some((s) => players[s] !== j.seats[s])
+  )
+    throw Error('Position changed');
+  return seat(j, uid);
+}
+
+export const journalRef = (db: Firestore, matchId: string) =>
+  db.collection('matches').doc(matchId).collection('correspondence').doc('active');
+export function writeJournal(tx: Transaction, db: Firestore, matchId: string, j: Journal) {
+  const json = JSON.stringify(j);
+  if (Buffer.byteLength(json) > 800_000) throw Error('Exchange too large');
+  tx.set(journalRef(db, matchId), { json });
+}
+
+interface Reader {
+  uid: string;
+  matchId: string;
+  runtime: string;
+}
+async function load(db: Firestore, tx: Transaction, { uid, matchId, runtime }: Reader) {
+  if (!matchId || matchId.includes('/')) throw Error('Invalid match');
+  const ref = journalRef(db, matchId);
+  const [parent, record] = await tx.getAll(ref.parent.parent!, ref);
+  if (!parent?.exists || !record?.exists) throw Error('No active correspondence exchange');
+  const j = JSON.parse(record.get('json') as string) as Journal;
+  const side = checkedJournal(parent.data() as MatchDoc, j, uid, runtime);
+
+  return { j, side };
+}
+export function readJournal(db: Firestore, reader: Reader) {
+  return db.runTransaction(async (tx) => project((await load(db, tx, reader)).j, reader.uid));
+}
+interface Request {
+  uid: string;
+  matchId: string;
+  runtime: string;
+  revision: number;
+  id: string;
+}
+// The callback runs inside the retryable transaction. It must be deterministic.
+// A commit must write the accepted recording and views in this same transaction.
+export async function updateJournal(
+  db: Firestore,
+  request: Request,
+  decide: (j: Readonly<Journal>, side: string, tx: Transaction) => Transition | Promise<Transition>,
+) {
+  const { uid, matchId, revision, id } = request;
+  if (!id || id.length > 128 || !matchId || matchId.includes('/')) throw Error('Invalid request');
+  return db.runTransaction(async (tx) => {
+    const { j, side } = await load(db, tx, request);
+    if (j.receipt?.uid === uid && j.receipt.id === id && j.receipt.version === j.version)
+      return project(j, uid);
+    if (revision !== j.revisions[side]) throw Error('Stale draft');
+    const change = await decide(j, side, tx);
+    const next = advanceJournal(j, side, change);
+    next.receipt = { uid, id, version: next.version };
+    writeJournal(tx, db, matchId, next);
+    return project(next, uid);
+  });
+}
+function withdraw(j: Journal, side: string): Journal {
+  if (!j.exchange || j.exchange.mover !== side || j.exchange.opened)
+    throw Error('Immediate withdrawal unavailable');
+  const revisions = Object.fromEntries(Object.entries(j.revisions).map(([id, n]) => [id, n + 1]));
+  return {
+    ...j,
+    revisions,
+    actor: side,
+    revision: j.revision + 1,
+    version: j.version + 1,
+    returned: { owner: side, groups: j.exchange.groups },
+    exchange: null,
+  };
+}

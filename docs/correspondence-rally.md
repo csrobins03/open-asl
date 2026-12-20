@@ -3,7 +3,8 @@
 Start `pnpm --filter @asl/web dev` and open `/?fixture=rally` on the development server.
 The exercise uses modified Demo Crossroads positions, the SK1 engine and seed `rally-1`.
 One person plays both seats. Reset restores the position and retains the checkboxes for
-comparison. Refresh clears everything. The movement exercise remains at `/?fixture=correspondence`.
+comparison. Refresh restores orders, overrides and the current step by replaying the saved actions.
+The movement exercise remains at `/?fixture=correspondence`.
 
 ## Decisions by step
 

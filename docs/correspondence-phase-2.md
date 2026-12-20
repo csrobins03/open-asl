@@ -1,7 +1,7 @@
 # Correspondence Phase 2 investigation
 
 Draft for the opt-in, unranked SK1 pilot. These findings describe the source engine at
-`da1a29a`. The storage and recovery changes below are proposals. Live remains unchanged.
+`da1a29a`. The implementation notes below distinguish the storage layer from the planned multiplayer integration.
 
 ## Rally rules to verify before automation
 
@@ -134,9 +134,48 @@ Test approval, refusal, cancellation, reconnect and duplicate requests. Withdraw
 queue, add a forgotten squad and resubmit. Verify that the old review link cannot
 expose it. Reject a second undo and a withdrawal after a roll, even with an unopened log.
 
-## Proposed private movement storage
+## Implemented storage layer
 
-Keep one server-owned exchange per active match, separate from [shared drafts](../firestore.rules#L219).
+The [browser store](../apps/web/src/game/localDraft.ts) compares the value read at
+open with the current value before replacing or deleting a draft. This detects
+ordinary tab conflicts. Server transactions handle simultaneous submissions.
+[Correspondence drafts](../apps/web/src/correspondence/drafts.ts) separate user, match,
+seat and kind. Check the server decision, runtime and seat revision before restoring.
+[Setup recovery](../apps/web/src/game/setupRecovery.ts) accepts the same revision
+through `Session.setupRevision` while retaining sequence checks for existing games.
+The single-browser exercises use separate demonstration keys and replay recorded
+actions locally. They never connect to the private store.
+
+The [server module](../functions/src/lib/correspondence.ts) stores a bounded JSON
+journal at `matches/{matchId}/correspondence/active`. All client access is denied,
+including commentators. One read of the match and one of the journal establish
+seat, status, recording count and runtime for each transaction. The 800,000-byte
+limit leaves room for Firestore metadata. An oversized write aborts the transaction.
+
+- The internal version serializes writes. Opening review changes that version but
+  leaves decision revisions alone. Each seat receives only its own revision so
+  polling cannot reveal how many hidden answers the other player has submitted.
+- A retry of the last request returns its current projection. Older requests face
+  the revision and stage checks. Generate a fresh request ID for every new intent.
+- An unopened withdrawal returns the original groups privately. After a reveal,
+  the referee can commit a prefix and return remaining groups to the mover. A
+  reconnect never reads the unexposed response list.
+
+**Integration boundary.** No public callable or live lobby route is enabled. Only
+trusted server code may provision the journal for opted-in SK1 matches. Supply the
+authenticated UID, server-pinned runtime and engine-validated transitions. The
+referee must write accepted actions and redacted views in the commit transaction,
+block ordinary play and timeout bypasses, and clean up the journal at match end.
+Consent-based undo and Friendly reversals remain separate work.
+
+**Focused checks.** Run `pnpm exec vitest run functions/test/correspondence.test.ts apps/web/test/correspondence*.test.ts`.
+With a local Firestore emulator running the repository rules, run
+`FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 pnpm exec tsx functions/test/correspondence.emulator.ts`
+using its actual loopback port. The check creates a unique test table and removes it afterward.
+
+## Planned multiplayer integration
+
+Keep one server-owned exchange per active match, separate from [shared drafts](../firestore.rules#L224).
 Deny all direct client access, including list queries. Use authenticated callables that derive
 the seat from the match and return only the information that seat has reached.
 

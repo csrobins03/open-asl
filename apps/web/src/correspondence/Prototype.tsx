@@ -1,6 +1,7 @@
 import type { Action } from '@asl/engine';
 import type { Statics } from '@asl/rules';
-import { useMemo, useState } from 'react';
+import { useExercise } from './useExercise';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { BoardView, type BoardOverlay } from '../board/BoardView';
 import { crossroads, editing, play, retained, type Answer, type Route } from './exchange';
 import './prototype.css';
@@ -13,16 +14,79 @@ type Mode = 'Record movement' | 'Defensive First Fire' | 'Review responses' | 'K
 export default function Prototype() {
   const [demo] = useState(crossroads);
   const { engine } = demo;
-  const [confirmed, confirm] = useState({ state: demo.state, actions: [] as Action[] });
+  type Snapshot = {
+    actions: Action[];
+    history: string[];
+    routes: Route[];
+    mode: Mode;
+    index: number;
+    draft?: Route;
+    answers: Answer[];
+    cursor: number;
+    keep: string[];
+  };
+  const exercise = useExercise('movement', engine.ruleset.versionHash, (raw) => {
+    const x = raw as Snapshot;
+    const base = x.actions.reduce((state, a) => engine.submit(state, a).state, demo.state);
+    const validRoute = (r: Route) =>
+      demo.routes.some(
+        (group) => group.name === r.name && JSON.stringify(group.units) === JSON.stringify(r.units),
+      ) &&
+      typeof r.from === 'string' &&
+      Array.isArray(r.path) &&
+      r.path.every((h) => typeof h === 'string');
+    if (
+      !['Record movement', 'Defensive First Fire', 'Review responses', 'Keep movements'].includes(
+        x.mode,
+      ) ||
+      !x.routes.every(validRoute) ||
+      !x.history.every((h) => typeof h === 'string') ||
+      !Array.isArray(x.keep) ||
+      !x.answers.every((a) => a === 'Pass' || a === 'Fire') ||
+      !Number.isInteger(x.index) ||
+      x.index < -1 ||
+      x.index >= x.routes.length ||
+      (x.draft && (!x.routes[x.index] || !validRoute(x.draft)))
+    )
+      throw Error('Invalid movement draft');
+    const replay = play(engine, base, x.routes, x.answers);
+    if (
+      (x.mode === 'Review responses' && !replay.responses[x.cursor]) ||
+      (x.mode === 'Defensive First Fire' && !replay.prompt)
+    )
+      throw Error('Invalid cursor');
+    return x;
+  });
+  const saved = exercise.saved;
+  const [confirmed, confirm] = useState(() => ({
+    state:
+      saved?.actions.reduce((state, a) => engine.submit(state, a).state, demo.state) ?? demo.state,
+    actions: saved?.actions ?? ([] as Action[]),
+  }));
   const base = confirmed.state;
-  const [history, setHistory] = useState<string[]>([]);
-  const [routes, setRoutes] = useState(demo.routes);
-  const [mode, setMode] = useState<Mode>('Record movement');
-  const [index, select] = useState(-1);
-  const [draft, setDraft] = useState<Route>();
-  const [answers, setAnswers] = useState<Answer[]>([]);
-  const [cursor, seek] = useState(0);
-  const [keep, setKeep] = useState<string[]>([]);
+  const [history, setHistory] = useState<string[]>(saved?.history ?? []);
+  const [routes, setRoutes] = useState(saved?.routes ?? demo.routes);
+  const [mode, setMode] = useState<Mode>(saved?.mode ?? 'Record movement');
+  const [index, select] = useState(saved?.index ?? -1);
+  const [draft, setDraft] = useState<Route | undefined>(saved?.draft);
+  const [answers, setAnswers] = useState<Answer[]>(saved?.answers ?? []);
+  const [cursor, seek] = useState(saved?.cursor ?? 0);
+  const [keep, setKeep] = useState<string[]>(saved?.keep ?? []);
+  useLayoutEffect(
+    () =>
+      exercise.save({
+        actions: confirmed.actions,
+        history,
+        routes,
+        mode,
+        index,
+        ...(draft ? { draft } : {}),
+        answers,
+        cursor,
+        keep,
+      }),
+    [confirmed, history, routes, mode, index, draft, answers, cursor, keep],
+  );
   const recording = mode === 'Record movement',
     defending = mode === 'Defensive First Fire',
     review = mode === 'Review responses';
@@ -144,6 +208,7 @@ export default function Prototype() {
       <aside>
         <small>DEMO CROSSROADS · LOCAL PROTOTYPE</small>
         <h2>{mode}</h2>
+        <small role="status">{exercise.notice}</small>
         <p>{defending ? 'German defender' : 'American mover'} · Turn 1 · Movement</p>
         {history.length > 0 && (
           <details>
@@ -337,7 +402,7 @@ export default function Prototype() {
           </>
         )}
         <hr />
-        <button className="ghost mini" onClick={() => location.reload()}>
+        <button className="ghost mini" onClick={exercise.reset}>
           Reset demonstration
         </button>
       </aside>

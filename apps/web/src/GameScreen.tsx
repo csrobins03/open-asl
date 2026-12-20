@@ -1187,10 +1187,11 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
   const [fortPicks, setFortPicks] = useState<string[]>([]);
   const draftDecision = placing ?? fortifying;
   const storageKey = draftDecision && draftDecision.id === engine.currentDecision(session.state)?.id ? session.setupStorageKey : undefined;
+  const stamp = session.setupRevision;
   const [recovery, setRecovery] = useState<ReturnType<typeof openSetup> | null>(null);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'conflict' | 'unavailable' | null>(null);
   useLayoutEffect(() => {
-    const local = storageKey && draftDecision ? openSetup(storageKey, env, draftDecision, todo, swTodo, undefined, engine) : null;
+    const local = storageKey && draftDecision ? openSetup(storageKey, env, draftDecision, todo, swTodo, undefined, engine, stamp) : null;
     const saved = local?.draft?.choices;
     setFortPicks(saved?.fortPicks ?? []);
     setPendingTca(saved?.tca ?? {});
@@ -1226,7 +1227,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
     // The counters to set up are listed in the orders panel: a panel folded away earlier would hide them.
     if (placing) setSideCollapsed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftDecision?.id, storageKey]);
+  }, [draftDecision?.id, storageKey, stamp?.revision, stamp?.runtime]);
   useEffect(() => {
     if (!recovery) return;
     const changed = (event: StorageEvent) => {
@@ -1237,7 +1238,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
   }, [recovery]);
   // Save before paint, independently of the debounced, redacted opponent preview.
   useLayoutEffect(() => {
-    if (!recovery || recovery.key !== storageKey || recovery.decisionId !== draftDecision?.id) return;
+    if (!recovery || recovery.key !== storageKey || recovery.stamp?.revision !== stamp?.revision || recovery.stamp?.runtime !== stamp?.runtime || recovery.decisionId !== draftDecision?.id) return;
     setSaveStatus(recovery.save({
       pending, swAssign, hidden: [...hiddenFlipped].filter((id) => pending[id]),
       choices: {
@@ -1249,7 +1250,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
         dugIn: [...pendingDugIn],
       },
     }));
-  }, [storageKey, recovery, draftDecision?.id, pending, swAssign, hiddenFlipped, fortPicks, pendingTca, pendingForts, pendingBelts, pendingBeneath, pendingCommissars, setDcDraft, pendingCa, openGuns, pendingConcealed, pendingDummies, pendingDummies58, pendingBig, pendingBigCa, pendingCe, pendingDugIn]);
+  }, [storageKey, stamp?.runtime, stamp?.revision, recovery, draftDecision?.id, pending, swAssign, hiddenFlipped, fortPicks, pendingTca, pendingForts, pendingBelts, pendingBeneath, pendingCommissars, setDcDraft, pendingCa, openGuns, pendingConcealed, pendingDummies, pendingDummies58, pendingBig, pendingBigCa, pendingCe, pendingDugIn]);
   /** The fortification counters this setup places (the `fortifications` special rule), and whether they are already with the engine. */
   const fortRule = placing?.kind === 'setup' ? fortificationsParams(env, placing.owner) : null;
   const fortLocked = !!placing && !!fortRule && fortCounters(env).some((c) => c.side === placing.owner);
@@ -1485,7 +1486,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
   // Our own setup goes out to the opponent as we place it, and is cleared when the decision is answered.
   useEffect(() => {
     if (!session.publishDraft || session.mySide === undefined) return;
-    if (storageKey && (recovery?.key !== storageKey || recovery.decisionId !== draftDecision?.id || !saveStatus || saveStatus === 'conflict')) return;
+    if (storageKey && (recovery?.key !== storageKey || recovery.stamp?.revision !== stamp?.revision || recovery.stamp?.runtime !== stamp?.runtime || recovery.decisionId !== draftDecision?.id || !saveStatus || saveStatus === 'conflict')) return;
     // Whatever may set up hidden or concealed where it stands stays out of the draft the opponent watches, chosen or
     // not: a unit placed first and hidden a moment later would already have been seen there, and a counter's id names
     // it. So: HIP-capable Guns (SK4 6.4) with their crews, units a special rule hides or lets hide (S23 SSR 1, the
@@ -2309,7 +2310,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fortLocked]);
   const draftNotice = storageKey && saveStatus && (
-    <p className="hint" role="status">{t(saveStatus === 'conflict' ? 'screen.setup.localConflict' : saveStatus === 'unavailable' ? 'screen.setup.localUnavailable' : 'screen.setup.localSaved')}</p>
+    <p className="hint" role="status">{t(saveStatus === 'conflict' ? 'screen.setup.localConflict' : saveStatus === 'unavailable' ? 'screen.setup.localUnavailable' : recovery?.stale ? 'screen.setup.localStale' : 'screen.setup.localSaved')}</p>
   );
   const confirmSetup = placing
     ? {

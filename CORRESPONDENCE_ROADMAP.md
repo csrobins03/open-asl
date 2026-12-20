@@ -1,6 +1,6 @@
 # Correspondence play roadmap
 
-**Status** — Phase 1 development prototype on `draft/correspondence`. Live play is unchanged.
+**Status** — Phase 2 storage development on `draft/correspondence`. Live play is unchanged.
 
 **Goal** — Two friends can play a Starter Kit infantry game at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
 
@@ -41,8 +41,9 @@ The example assumes the mover stops **before** viewing the later shot. A player 
 
 Run `pnpm --filter @asl/web dev` and open [Demo Crossroads](http://127.0.0.1:5173/?fixture=correspondence).
 This development-only page uses the source engine, fixture seed `pbem10`, and a single browser
-that switches roles. Refreshing clears the exchange. The defender UI hides future moves.
-Server-enforced privacy and persistence belong to later phases.
+that switches roles. Refresh resumes the exercise, including an unfinished path or review.
+Use **Reset demonstration** for a new run. The UI hides future moves, but this local
+exercise stores both roles together. Never use it for private multiplayer play.
 
 - Inspect A, B or C to see the board before that move, the destination counter, arrows and MF costs.
   **Return to plan** restores the projected board. **Edit** starts a replacement path. Click
@@ -93,7 +94,7 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
 A player can close the game at any decision and resume in the same browser profile on the
 same device without losing work or learning anything beyond the authorized review position.
 
-- Integrate the standalone setup persistence fix before the pilot. Reuse its local recovery approach for unsubmitted movement queues, standing orders and defensive responses.
+- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The server store has separate emulator coverage. Connecting the referee and authenticated match UI remains open.
 - Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
 - See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
 

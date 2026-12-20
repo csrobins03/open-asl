@@ -1,0 +1,77 @@
+import { expect, it } from 'vitest';
+import type { MatchDoc } from '@asl/platform';
+import { initialJournal, advanceJournal, project, checkedJournal } from '../src/lib/correspondence';
+const match = {
+  mode: 'online',
+  model: 'views',
+  status: 'active',
+  competition: 'friendly',
+  actionCount: 5,
+  seats: { am: { uid: 'a' }, ge: { uid: 'b' } },
+} as unknown as MatchDoc;
+const position = { actor: 'am', count: 5, runtime: 'pinned', decisionId: 'd5' };
+const start = initialJournal(match, position, 'asl-sk1');
+const groups = [
+  {
+    id: 'secret-group',
+    units: ['later-unit'],
+    path: ['future-hex'],
+    from: 'start',
+    doubleTime: true,
+  },
+];
+const submit = { kind: 'submit', groups, prompt: 'now' } as const;
+const sent = advanceJournal(start, 'am', submit);
+const opened = advanceJournal(sent, 'ge', { kind: 'open' });
+const first = advanceJournal(opened, 'ge', {
+  kind: 'answer',
+  response: { actions: [], moverText: 'passed', defenderText: 'first' },
+  nextPrompt: 'later',
+});
+const done = advanceJournal(first, 'ge', {
+  kind: 'answer',
+  response: { actions: [], moverText: 'hidden dice', defenderText: 'shot' },
+  nextPrompt: null,
+});
+it('rejects outsiders, stale seats, runtime changes, Live modes and missing eligibility', () => {
+  expect(() => project(sent, 'outsider')).toThrow();
+  for (const patch of [
+    { actionCount: 4 },
+    { competition: 'ranked' },
+    { mode: 'hotseat' },
+    { seats: { am: { uid: 'c' }, ge: { uid: 'b' } } },
+  ])
+    expect(() => checkedJournal({ ...match, ...patch } as MatchDoc, sent, 'a', 'pinned')).toThrow();
+  expect(() => checkedJournal(match, sent, 'a', 'other')).toThrow();
+  expect(() => initialJournal(match, position, 'asl-sk2')).toThrow();
+});
+it('only releases the current prompt after review starts and hides progress', () => {
+  expect(JSON.stringify(project(sent, 'b'))).not.toMatch(/now|future-hex|later-unit/);
+  expect(project(opened, 'b')).toMatchObject({ prompt: 'now' });
+  expect(project(first, 'a')).toEqual(project(opened, 'a'));
+  expect(project(done, 'a')).toMatchObject({ responses: [] });
+  const one = advanceJournal(done, 'am', { kind: 'reveal' });
+  expect(project(one, 'a')).toMatchObject({ responses: ['passed'] });
+  expect(JSON.stringify(project(one, 'a'))).not.toContain('hidden dice');
+  expect(project(advanceJournal(one, 'am', { kind: 'reveal' }), 'a')).toMatchObject({
+    responses: ['passed', 'hidden dice'],
+  });
+  expect(() => advanceJournal(first, 'am', { kind: 'reveal' })).toThrow();
+});
+it('withdraws an unopened submission once and keeps the returned plan private', () => {
+  const back = advanceJournal(sent, 'am', { kind: 'withdraw' });
+  expect(project(back, 'a')).toMatchObject({ groups, revision: 2 });
+  expect(project(back, 'b')).not.toHaveProperty('groups');
+  for (const j of [back, opened, first, done])
+    expect(() => advanceJournal(j, 'am', { kind: 'withdraw' })).toThrow();
+});
+it('preserves submitted orders privately and retires provisional work on acceptance', () => {
+  const orders = advanceJournal(start, 'am', { kind: 'orders', orders: ['keepDM'] });
+  expect(project(orders, 'a').orders).toEqual(['keepDM']);
+  expect(project(orders, 'b')).toEqual(project(start, 'b'));
+  const commit = { kind: 'commit', count: 6, decisionId: 'd6', actor: 'am' } as const;
+  expect(() => advanceJournal(done, 'am', commit)).toThrow();
+  const accepted = advanceJournal(advanceJournal(done, 'am', { kind: 'reveal' }), 'am', commit);
+  expect(accepted.exchange).toBeNull();
+  expect(accepted.count).toBe(6);
+});

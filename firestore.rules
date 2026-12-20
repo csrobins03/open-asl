@@ -153,6 +153,11 @@ service cloud.firestore {
         }
       }
 
+      // Submitted plans and unrevealed responses are server-only, even for commentators.
+      match /correspondence/{document=**} {
+        allow read, write: if false;
+      }
+
       // The dice seed of a live online match: the server's, and a commentator's, who replays the recording with it,
       // except where the room follows the served full view (`roomServedLive`).
       match /private/{document=**} {
