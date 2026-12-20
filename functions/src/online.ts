@@ -1,3 +1,4 @@
+import { automaticPasses, emptyRallyReason } from './lib/automaticPass';
 import { journalRef, type Journal } from './lib/correspondence';
 import { requireRuntimeRelease, activeRuntimeId } from './lib/runtimeRelease';
 import { replayStoredMatch, runtimes } from './lib/recordingRuntime';
@@ -112,12 +113,27 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     if (e instanceof Error && (e instanceof RuleError || e.name === 'RuleError')) throw new HttpsError('invalid-argument', e.message, { code: 'illegal' });
     throw e;
   }
-  const seq = before.actionCount + 1;
+  const manualSeq = before.actionCount + 1;
+  const automatic = before.pace === 'daily' && before.competition === 'friendly' && usesViews(before) && !usesRoom(before)
+    ? automaticPasses(pos.engine, next.state, pos.runtimeId) : [];
+  const seq = manualSeq + automatic.length;
+  const finalState = automatic.at(-1)?.transition.state ?? next.state;
   // Under the views model the lobby summary counts actions, not events: the real event count would tell a seat how
   // much happened out of its sight.
-  const summary = usesViews(before) ? { ...summaryOf(pos.engine, next.state), seq } : summaryOf(pos.engine, next.state);
+  const summary = usesViews(before) ? { ...summaryOf(pos.engine, finalState), seq } : summaryOf(pos.engine, next.state);
   // The views model: what each viewer gets of this action, built outside the transaction like the position.
-  const views = usesViews(before) ? stepsOf(pos.engine, pos.state, next, seq, decision.owner, viewersOf(before, next.state.sides), pos.seed, pos.viewSeqs, pos.viewMemo) : null;
+  const views = usesViews(before) ? stepsOf(pos.engine, pos.state, next, manualSeq, decision.owner, viewersOf(before, next.state.sides), pos.seed, pos.viewSeqs, pos.viewMemo) : null;
+  // Record every pass but publish one final snapshot and one deadline.
+  if (views) {
+    let previous = next.state;
+    for (const [i, { action, transition }] of automatic.entries()) {
+      const bases = Object.fromEntries(views.snapshots.map((v) => [v.viewer, v.eventSeq]));
+      const extra = stepsOf(pos.engine, previous, transition, manualSeq + i + 1, action.side, viewersOf(before, previous.sides), pos.seed, bases, pos.viewMemo);
+      views.steps.push(...extra.steps.map(step => ({ ...step, automaticReason: emptyRallyReason })));
+      views.snapshots = extra.snapshots;
+      previous = transition.state;
+    }
+  }
   // How the screens play this action, timed on its public events, which never depend on what either side holds: a
   // window's fixed wait begins once every screen at Full has shown it, after everything still playing before it (ASLRB
   // A12.1 footnote 18, A14.2-A14.4: the dr, the hexes, the result).
@@ -128,7 +144,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
   // A window no secret can shape, answered by its owner's standing order, is played at once (ASLRB A14.2: the Sniper's
   // forfeit); every other window keeps its fixed wait (`czClosesAtOnce`). One played at once is marked so: no screen
   // announces or counts down a wait that is not kept (its deadline stays, so a close can still be asked for).
-  const opened = next.state.result ? undefined : pos.engine.currentDecision(next.state);
+  const opened = finalState.result ? undefined : pos.engine.currentDecision(finalState);
   const atOnce = opened?.kind === CZ_WINDOW && czSecretFree(opened) ? atOnceChoice(pos.engine, next.state, seq, (await ref.collection(COL.seatPrefs).doc(opened.owner).get()).data() as CzPrefs | undefined) : null;
   const writeViews = (tx: Transaction) => {
     if (views) {
@@ -153,7 +169,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     if (before.recording) await requireRuntimeRelease(tx, pos.runtimeId!);
     if (!match || match.status !== 'active') throw new HttpsError('failed-precondition', 'That match is over.');
     if (match.actionCount !== before.actionCount) throw new HttpsError('failed-precondition', 'The position has moved on; your board is being refreshed.', { code: 'stale' });
-    const actionDoc: MatchActionDoc = { seq, json: JSON.stringify(full), at: now(), ...(before.recording ? { runtimeId: pos.runtimeId!, ...(pos.migrationId ? { migrationId: pos.migrationId } : {}) } : {}) };
+    const actionDoc: MatchActionDoc = { seq: manualSeq, json: JSON.stringify(full), at: now(), ...(before.recording ? { runtimeId: pos.runtimeId!, ...(pos.migrationId ? { migrationId: pos.migrationId } : {}) } : {}) };
     if (next.state.result) {
       const [p1, p2] = match.playerIds as [string, string];
       const players = { [p1]: await readUser(tx, p1), [p2]: await readUser(tx, p2) };
@@ -162,22 +178,26 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
       // A finished match opens its recording: the seed comes back onto the document for replays and the report.
       return applyMatchResult(tx, ref, match, players, next.state.result, { summary, actionCount: seq, deadline: null, ...(views ? { seed: pos.seed } : {}) });
     }
-    tx.set(ref.collection(COL.actions).doc(actionDocId(seq)), actionDoc);
+    tx.set(ref.collection(COL.actions).doc(actionDocId(manualSeq)), actionDoc);
+    automatic.forEach(({ action }, i) => {
+      const n = manualSeq + i + 1;
+      tx.create(ref.collection(COL.actions).doc(actionDocId(n)), { seq: n, json: JSON.stringify(action), runtimeId: pos.runtimeId, at: now(), automaticReason: emptyRallyReason });
+    });
     writeViews(tx);
     // The presentation clock, read in this transaction so that no two commits move it back.
     const at = Date.now();
     const clock = presentationClock(match.playbackEnd, at, timing);
-    const clockOn = deadlineAfter(before, pos.engine, next.state, seq, clock.shownAt, at);
+    const clockOn = deadlineAfter(before, pos.engine, finalState, seq, clock.shownAt, at);
     const deadline = atOnce && clockOn ? { ...clockOn, atOnce: true as const } : clockOn;
     tx.update(ref, { summary, actionCount: seq, deadline, playbackEnd: clock.playbackEnd, undo: null, updatedAt: now() });
     return null;
   });
   const viewSeqs = views ? Object.fromEntries(views.snapshots.map((v) => [v.viewer, v.eventSeq])) : {};
-  const after = { runtimeId: pos.runtimeId, seed: pos.seed, engine: pos.engine, state: next.state, viewSeqs, room: room?.mark ?? null, viewMemo: pos.viewMemo };
+  const after = { runtimeId: pos.runtimeId, seed: pos.seed, engine: pos.engine, state: finalState, viewSeqs, room: room?.mark ?? null, viewMemo: pos.viewMemo };
   remember(matchId, { count: seq, ...after });
   if (atOnce && !scored) await playAction(matchId, { ...before, actionCount: seq }, after, { type: 'cz.window', choice: atOnce });
   // The report follows from the completion marker (`writeAarOnMatchCompleted`); the player already sees the result on their own board.
-  return { seq, result: scored ? (scored.result satisfies MatchResult) : null, steps: views?.steps ?? null, snapshots: views?.snapshots ?? null };
+  return { seq, result: scored ? (scored.result satisfies MatchResult) : null, steps: automatic.length ? null : views?.steps ?? null, snapshots: views?.snapshots ?? null };
 }
 
 /**

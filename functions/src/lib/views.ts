@@ -32,6 +32,7 @@ export interface ViewSnapshot {
 }
 
 export interface ViewStep {
+  automaticReason?: string;
   viewer: string;
   seq: number;
   side: SideId;

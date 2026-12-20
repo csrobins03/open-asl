@@ -485,6 +485,8 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
   };
   for (const [i, e] of events.entries()) {
     at = i;
+    const autoSide = (e as LoggedEvent & { automaticSide?: string }).automaticSide;
+    if (autoSide) out.push({ seq: e.seq, kind: 'info', text: t('game.describe.emptyRally', { side: sideNameOf(env, autoSide) }) });
     const p = e.payload as Record<string, unknown>;
     switch (e.type) {
       case 'turn.phaseStarted': {

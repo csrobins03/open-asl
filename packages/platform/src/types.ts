@@ -284,6 +284,7 @@ export interface UndoRequest {
 
 /** matches/{matchId}/actions/{seq}: a recorded player action, JSON-encoded. */
 export interface MatchActionDoc {
+  automaticReason?: string;
   /** Executable rules artifact that accepted this action. */
   runtimeId?: string;
   /** Migration applied before this action, only at a runtime boundary. */
@@ -314,6 +315,7 @@ export interface ViewDoc {
 
 /** matches/{matchId}/views/{viewer}/steps/{seq}: the events of action `seq` as the viewer may see them, JSON-encoded. */
 export interface ViewStepDoc {
+  automaticReason?: string;
   seq: number;
   /** The side that played the action. */
   side: string;

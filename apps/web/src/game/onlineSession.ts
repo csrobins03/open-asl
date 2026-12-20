@@ -79,7 +79,12 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
           const next = new Map<number, { side: string; events: LoggedEvent[] }>();
           for (const d of snap.docs) {
             const s = d.data() as ViewStepDoc;
-            next.set(s.seq, cur.get(s.seq) ?? { side: s.side, events: JSON.parse(s.json) as LoggedEvent[] });
+            const existing = cur.get(s.seq);
+            if (existing) { next.set(s.seq, existing); continue; }
+            const events = JSON.parse(s.json) as LoggedEvent[];
+            // Attach display metadata without inserting an event or changing replay numbering.
+            if (s.automaticReason && events[0]) Object.assign(events[0], { automaticSide: s.side });
+            next.set(s.seq, { side: s.side, events });
           }
           return next;
         });

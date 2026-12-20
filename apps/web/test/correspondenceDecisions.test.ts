@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
+import { describeEvents } from '../src/game/describe';
 
 function opening() {
   const { engine, state } = newGame(DEMO_SCENARIO, 'pbem10');
@@ -38,4 +39,17 @@ it('SK1 3.6 and 3.8 enter empty Rout and Close Combat without handing off', () =
   expect(phases).toContain('CCPh');
   expect(f.state.phase).toBe('RPh');
   expect(f.state.attacker).toBe('ge');
+});
+
+it('labels automatic Rally passes without changing the replay event sequence', () => {
+  const f = opening();
+  f.pass();
+  const before = f.events.length;
+  f.pass();
+  const events = f.events.slice(before);
+  const original = events.map((e) => e.seq);
+  Object.assign(events[0]!, { automaticSide: 'ge' });
+  const lines = describeEvents(f.engine.env(f.state), events);
+  expect(lines.filter((l) => l.text.includes('no legal Rally action'))).toHaveLength(1);
+  expect(events.map((e) => e.seq)).toEqual(original);
 });
