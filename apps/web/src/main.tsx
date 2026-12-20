@@ -20,6 +20,8 @@ installStaleBuildReload();
 function developmentFixture() {
   if (location.pathname !== '/') return null;
   switch (new URLSearchParams(location.search).get('fixture')) {
+    case 'correspondence-v2':
+    case 'correspondence-v3':
     case 'correspondence':
       return lazy(() => import('./correspondence/Prototype'));
     case 'rally':

@@ -4,7 +4,13 @@ import { useExercise } from './useExercise';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { BoardView, type BoardOverlay } from '../board/BoardView';
 import { crossroads, editing, play, retained, type Answer, type Route } from './exchange';
+import { groups, reviewMovement, type Choice } from './movement';
 import './prototype.css';
+
+const fixture = new URLSearchParams(location.search).get('fixture');
+const version =
+  fixture === 'correspondence-v3' ? 'v3' : fixture === 'correspondence-v2' ? 'v2' : undefined;
+type Decision = Answer | Choice;
 
 const placements = [{ board: 'y', x: 0, y: 0 }];
 const end = (r: Route) => r.path.at(-1) ?? r.from;
@@ -14,6 +20,20 @@ type Mode = 'Record movement' | 'Defensive First Fire' | 'Review responses' | 'K
 export default function Prototype() {
   const [demo] = useState(crossroads);
   const { engine } = demo;
+  const roster = useMemo(() => (version ? groups(demo.routes) : demo.routes), [demo]);
+  const [source, pick] = useState('');
+  const [weapon, arm] = useState<number>();
+  const [target, aim] = useState('');
+  function clearSelection() {
+    pick('');
+    arm(undefined);
+    aim('');
+  }
+  function resolve(state: typeof demo.state, paths: Route[], decisions: Decision[]) {
+    return version
+      ? reviewMovement(engine, state, paths, decisions as Choice[], version)
+      : play(engine, state, paths, decisions as Answer[]);
+  }
   type Snapshot = {
     actions: Action[];
     history: string[];
@@ -21,42 +41,51 @@ export default function Prototype() {
     mode: Mode;
     index: number;
     draft?: Route;
-    answers: Answer[];
+    answers: Decision[];
     cursor: number;
     keep: string[];
   };
-  const exercise = useExercise('movement', engine.ruleset.versionHash, (raw) => {
-    const x = raw as Snapshot;
-    const base = x.actions.reduce((state, a) => engine.submit(state, a).state, demo.state);
-    const validRoute = (r: Route) =>
-      demo.routes.some(
-        (group) => group.name === r.name && JSON.stringify(group.units) === JSON.stringify(r.units),
-      ) &&
-      typeof r.from === 'string' &&
-      Array.isArray(r.path) &&
-      r.path.every((h) => typeof h === 'string');
-    if (
-      !['Record movement', 'Defensive First Fire', 'Review responses', 'Keep movements'].includes(
-        x.mode,
-      ) ||
-      !x.routes.every(validRoute) ||
-      !x.history.every((h) => typeof h === 'string') ||
-      !Array.isArray(x.keep) ||
-      !x.answers.every((a) => a === 'Pass' || a === 'Fire') ||
-      !Number.isInteger(x.index) ||
-      x.index < -1 ||
-      x.index >= x.routes.length ||
-      (x.draft && (!x.routes[x.index] || !validRoute(x.draft)))
-    )
-      throw Error('Invalid movement draft');
-    const replay = play(engine, base, x.routes, x.answers);
-    if (
-      (x.mode === 'Review responses' && !replay.responses[x.cursor]) ||
-      (x.mode === 'Defensive First Fire' && !replay.prompt)
-    )
-      throw Error('Invalid cursor');
-    return x;
-  });
+  const exercise = useExercise(
+    version ? 'movement-' + version : 'movement',
+    engine.ruleset.versionHash,
+    (raw) => {
+      const x = raw as Snapshot;
+      const base = x.actions.reduce((state, a) => engine.submit(state, a).state, demo.state);
+      const validRoute = (r: Route) =>
+        roster.some(
+          (group) =>
+            group.name === r.name && JSON.stringify(group.units) === JSON.stringify(r.units),
+        ) &&
+        typeof r.from === 'string' &&
+        Array.isArray(r.path) &&
+        r.path.every((h) => typeof h === 'string');
+      if (
+        !['Record movement', 'Defensive First Fire', 'Review responses', 'Keep movements'].includes(
+          x.mode,
+        ) ||
+        !x.routes.every(validRoute) ||
+        !x.history.every((h) => typeof h === 'string') ||
+        !Array.isArray(x.keep) ||
+        !x.answers.every(
+          (a) =>
+            a === 'Pass' ||
+            (version ? Number.isInteger(a) || a === 'Continue' || a === 'Return' : a === 'Fire'),
+        ) ||
+        !Number.isInteger(x.index) ||
+        x.index < -1 ||
+        (!x.draft && x.index >= x.routes.length) ||
+        (x.draft && (x.index < 0 || x.index > x.routes.length || !validRoute(x.draft)))
+      )
+        throw Error('Invalid movement draft');
+      const replay = resolve(base, x.routes, x.answers);
+      if (
+        (x.mode === 'Review responses' && !replay.responses[x.cursor]) ||
+        (x.mode === 'Defensive First Fire' && !replay.prompt)
+      )
+        throw Error('Invalid cursor');
+      return x;
+    },
+  );
   const saved = exercise.saved;
   const [confirmed, confirm] = useState(() => ({
     state:
@@ -65,11 +94,11 @@ export default function Prototype() {
   }));
   const base = confirmed.state;
   const [history, setHistory] = useState<string[]>(saved?.history ?? []);
-  const [routes, setRoutes] = useState(saved?.routes ?? demo.routes);
+  const [routes, setRoutes] = useState(saved?.routes ?? (version ? [] : demo.routes));
   const [mode, setMode] = useState<Mode>(saved?.mode ?? 'Record movement');
   const [index, select] = useState(saved?.index ?? -1);
   const [draft, setDraft] = useState<Route | undefined>(saved?.draft);
-  const [answers, setAnswers] = useState<Answer[]>(saved?.answers ?? []);
+  const [answers, setAnswers] = useState<Decision[]>(saved?.answers ?? []);
   const [cursor, seek] = useState(saved?.cursor ?? 0);
   const [keep, setKeep] = useState<string[]>(saved?.keep ?? []);
   useLayoutEffect(
@@ -92,11 +121,13 @@ export default function Prototype() {
     review = mode === 'Review responses';
   const plan = useMemo(() => play(engine, base, routes), [engine, base, routes]);
   const exchange = useMemo(
-    () => (defending || review ? play(engine, base, routes, answers) : undefined),
+    () => (defending || review ? resolve(base, routes, answers) : undefined),
     [engine, base, routes, answers, defending, review],
   );
   const current = exchange?.responses[cursor];
   const prompt = exchange?.prompt;
+  const windowDff = prompt && 'options' in prompt ? prompt : undefined;
+  const shot = windowDff?.options.find((o) => o.index === weapon);
   const entry = recording ? (draft ?? routes[index]) : undefined;
   const row = plan.rows[index];
   const before = row?.before ?? plan.state;
@@ -113,6 +144,17 @@ export default function Prototype() {
         : recording
           ? plan.state
           : base;
+  const available = useMemo(() => {
+    if (!version)
+      return roster.filter(
+        (r) => !routes.some((q) => q.name === r.name) && !history.some((h) => h.startsWith(r.name)),
+      );
+    if (!recording || plan.error) return [];
+    const starts = engine.legalActions(plan.state, 'am').filter((a) => a.type === 'move.start');
+    return roster.filter((r) =>
+      starts.some((a) => JSON.stringify(a['units']) === JSON.stringify(r.units)),
+    );
+  }, [plan, recording, engine, roster, routes, history]);
   const overlay: BoardOverlay = {};
   if (entry) {
     overlay.selectedHex = entry.from;
@@ -138,11 +180,39 @@ export default function Prototype() {
       overlay.ghost = new Set([id]);
     }
   }
+  if (windowDff) {
+    overlay.selectedHex = target || source || windowDff.hex;
+    overlay.selectedPieces = new Set(shot?.ids ?? []);
+    if (shot && target) overlay.arrows = shot.sources.map((from) => ({ from, to: target }));
+  }
+  function boardClick(hex: string) {
+    if (draft) return append(hex);
+    if (!version) return;
+    if (recording && !entry && !plan.error) {
+      const choices = available.filter((r) => r.from === hex);
+      if (choices.length === 1) edit(routes.length, choices[0]!);
+      else pick(choices.length ? hex : '');
+    }
+    if (windowDff) {
+      if (shot?.target === hex) aim(hex);
+      else {
+        clearSelection();
+        pick(hex);
+      }
+    }
+  }
+  if (version && recording && !entry) {
+    overlay.highlights = new Map(available.map((r) => [r.from, 0x9cbb4e]));
+    if (source) overlay.selectedHex = source;
+  }
+
   function close() {
+    clearSelection();
     select(-1);
     setDraft(undefined);
   }
   function edit(i: number, r: Route) {
+    clearSelection();
     select(i);
     setDraft({ ...r, path: [] });
   }
@@ -167,10 +237,11 @@ export default function Prototype() {
       setRoutes([]);
     } else setMode('Defensive First Fire');
   }
-  function answer(a: Answer) {
+  function answer(a: Decision) {
+    clearSelection();
     const next = [...answers, a];
     setAnswers(next);
-    const result = play(engine, base, routes, next);
+    const result = resolve(base, routes, next);
     if (!result.prompt && result.responses.length) setMode('Review responses');
   }
   function accept(resume: boolean) {
@@ -189,9 +260,8 @@ export default function Prototype() {
     seek(0);
     setMode(rest.length ? 'Keep movements' : 'Record movement');
   }
-  const available = demo.routes.filter(
-    (r) => !routes.some((q) => q.name === r.name) && !history.some((h) => h.startsWith(r.name)),
-  );
+  const sample = !history.length && JSON.stringify(routes[0]) === JSON.stringify(demo.routes[0]);
+  const next = review ? current?.remaining.find((r) => !r.ongoing) : undefined;
   const visible = exchange?.responses.slice(0, review ? cursor : undefined) ?? [];
   return (
     <main className="correspondence">
@@ -202,20 +272,40 @@ export default function Prototype() {
           placements={placements}
           overlay={overlay}
           animate={false}
-          onHexClick={append}
+          onHexClick={boardClick}
         />
       </section>
       <aside>
-        <small>DEMO CROSSROADS · LOCAL PROTOTYPE</small>
+        <small>DEMO CROSSROADS · LOCAL PROTOTYPE {version}</small>
         <h2>{mode}</h2>
         <small role="status">{exercise.notice}</small>
         <p>{defending ? 'German defender' : 'American mover'} · Turn 1 · Movement</p>
-        {history.length > 0 && (
-          <details>
-            <summary>Confirmed actions ({history.length})</summary>
-            {history.map((h, i) => (
-              <p key={i}>{h}</p>
-            ))}
+        {version && (
+          <details className="movement-guide" open>
+            <summary>
+              Exercise guide · {version === 'v2' ? 'Immediate handoff' : 'Friendly continuation'}
+            </summary>
+            <div>
+              {recording
+                ? history.length
+                  ? 'Inspect the remaining routes, edit a path or send them unchanged. Check residual FP before entering a marked hex.'
+                  : 'Select K8, L9 or J8 on the board, then choose highlighted hexes. For the guided exercise, load the sample and send it.'
+                : defending
+                  ? windowDff?.handoff
+                    ? 'Return now or reveal one more safe step. Movement into new residual fire pauses for the mover.'
+                    : windowDff?.log.length
+                      ? 'Check the attack below. Select another firer or pass to end fire here.'
+                      : sample && windowDff?.hex === 'yO7' && windowDff.label.startsWith('A')
+                        ? 'Try P5 → 467 + LMG → O7. Expect a passed MC and 2 residual FP.'
+                        : windowDff?.hex === 'yO8' && windowDff.label.startsWith('B')
+                          ? 'Try P1 → 447 + MMG → O8. Expect a pin.'
+                          : 'Pass to advance, or select a firing hex, a weapon group and the moving target.'
+                  : review
+                    ? 'Read the result below. Continue to accept it or resume here to revise the remaining queue.'
+                    : routes[0]?.from === 'yO7'
+                      ? 'Keep A and C, clear B and try changing A’s next step to O6.'
+                      : 'Keep the paths you want to reuse. Review them before sending again.'}
+            </div>
           </details>
         )}
         {recording && (
@@ -235,6 +325,7 @@ export default function Prototype() {
                     className={index === i ? 'active' : ''}
                     onClick={() => select(i)}
                   >
+                    {version && i + 1 + '. '}
                     {r.name} · {summary(r)} ·{' '}
                     {plan.rows[i]?.costs.reduce((a, b) => a + b, 0) ?? '–'} MF
                   </button>
@@ -270,12 +361,17 @@ export default function Prototype() {
                       {r.ongoing ? 'End here' : 'Remove'}
                     </button>
                   </div>
+                  {version && !plan.rows[i] && (
+                    <p role="alert">Blocked by an earlier invalid path</p>
+                  )}
                   {plan.error && i === plan.rows.length - 1 && <p role="alert">{plan.error}</p>}
                 </article>
               ))}
             {draft && (
               <article>
-                <strong>{draft.name}</strong>
+                <strong>
+                  {draft.name} · {costs?.reduce((a, b) => a + b, 0) ?? 0} MF
+                </strong>
                 <p>{[draft.from, ...draft.path].map((h) => h.slice(1)).join(' → ')}</p>
                 <div>
                   {legal.map((h) => (
@@ -308,15 +404,43 @@ export default function Prototype() {
             {entry && <button onClick={close}>Return to plan</button>}
             {!draft && (
               <>
-                {available.map((r) => (
+                {version && !history.length && !routes.length && (
                   <button
-                    key={r.name}
-                    disabled={!!plan.error}
-                    onClick={() => edit(routes.length, r)}
+                    className="primary"
+                    onClick={() => {
+                      close();
+                      setRoutes(demo.routes);
+                    }}
                   >
-                    Record movement · {r.name}
+                    Load sample A → B → C
                   </button>
-                ))}
+                )}
+                {version === 'v3' && !history.length && !routes.length && (
+                  <button
+                    onClick={() => {
+                      close();
+                      setRoutes(
+                        demo.routes.map((r, i) =>
+                          i === 1 ? { ...r, path: ['yL8', 'yM8', 'yN7', 'yO7'] } : r,
+                        ),
+                      );
+                    }}
+                  >
+                    Load residual test · B follows A
+                  </button>
+                )}
+                {version && source && <button onClick={clearSelection}>Show all groups</button>}
+                {available
+                  .filter((r) => !source || r.from === source)
+                  .map((r) => (
+                    <button
+                      key={r.name}
+                      disabled={!!plan.error}
+                      onClick={() => edit(routes.length, r)}
+                    >
+                      {version ? r.from.slice(1) : 'Record movement'} · {r.name}
+                    </button>
+                  ))}
                 {routes.length > 0 ? (
                   <button className="primary" disabled={!!plan.error} onClick={send}>
                     Send for review
@@ -328,21 +452,85 @@ export default function Prototype() {
             )}
           </>
         )}
-        {visible.length > 0 && (
-          <details open={visible.length <= 4}>
-            <summary>
-              {defending ? 'Defensive responses' : 'Accepted responses'} ({visible.length})
-            </summary>
-            {visible.map((r, i) => (
-              <p key={i}>{r.label}</p>
-            ))}
-          </details>
+        {windowDff && (
+          <article>
+            <strong className="movement-step">{windowDff.label}</strong>
+            <div>
+              {windowDff.handoff ? (
+                <button className="primary" onClick={() => answer('Continue')}>
+                  Continue one step
+                </button>
+              ) : (
+                <button className="primary" onClick={() => answer('Pass')}>
+                  {windowDff.log.length ? 'Finish fire here' : 'Pass'}
+                </button>
+              )}
+              {windowDff.canReturn && <button onClick={() => answer('Return')}>Hand back</button>}
+            </div>
+            {!windowDff.handoff && (
+              <>
+                <small>1 · Select firing hex on board</small>
+                <div>
+                  {[...new Set(windowDff.options.flatMap((o) => o.sources))].map((h) => (
+                    <button
+                      key={h}
+                      className={source === h ? 'active mini' : 'mini'}
+                      onClick={() => {
+                        clearSelection();
+                        pick(h);
+                      }}
+                    >
+                      {h.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                {!windowDff.options.length && <p>No legal attacks.</p>}
+                {source && (
+                  <>
+                    <small>2 · Choose firers and weapons</small>
+                    <div>
+                      {windowDff.options
+                        .filter((o) => o.sources.includes(source))
+                        .map((o) => (
+                          <button
+                            key={o.index}
+                            className={weapon === o.index ? 'active mini' : 'mini'}
+                            onClick={() => {
+                              arm(o.index);
+                              aim('');
+                            }}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                    </div>
+                    {!windowDff.options.some((o) => o.sources.includes(source)) && (
+                      <p>No legal declaration from this hex.</p>
+                    )}
+                  </>
+                )}
+                {shot && (
+                  <>
+                    <small>3 · Select moving target</small>
+                    <div>
+                      <button className={target ? 'active' : ''} onClick={() => aim(shot.target)}>
+                        {shot.target.slice(1)}
+                      </button>
+                      <button
+                        disabled={target !== shot.target}
+                        className="primary"
+                        onClick={() => answer(shot.index)}
+                      >
+                        Fire
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </article>
         )}
-        {defending && visible.length > 4 && <p>{visible.at(-1)?.label}</p>}
-        {exchange?.error && (!review || cursor === exchange.responses.length - 1) && (
-          <p role="alert">{exchange.error}</p>
-        )}
-        {defending && prompt && (
+        {defending && prompt && 'scripted' in prompt && (
           <article>
             <strong>{prompt.label}</strong>
             <p>Suggested response · {prompt.scripted && prompt.fire ? 'Fire' : 'Pass'}</p>
@@ -354,8 +542,9 @@ export default function Prototype() {
         )}
         {review && current && (
           <article>
-            <strong>{current.label}</strong>
-            <p>Continuing accepts this response.</p>
+            <strong>
+              Response {cursor + 1} · {current.label.split(' · ').slice(0, 3).join(' · ')}
+            </strong>
             <button
               className="primary"
               onClick={() =>
@@ -401,7 +590,49 @@ export default function Prototype() {
             </button>
           </>
         )}
+        {review && current && (
+          <article aria-live="polite">
+            {current.label}
+            {next && <p>Next group · {next.name}</p>}
+          </article>
+        )}
+        {!!windowDff?.log.length && (
+          <article aria-live="polite">
+            {windowDff.log.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </article>
+        )}
+        {exchange?.error && (!review || cursor === exchange.responses.length - 1) && (
+          <p role="alert">{exchange.error}</p>
+        )}
+        {visible.length > 0 && (
+          <details open>
+            <summary>
+              {defending ? 'Defensive responses' : 'Accepted responses'} ({visible.length})
+            </summary>
+            {visible
+              .slice()
+              .reverse()
+              .map((r, i) => (
+                <p key={i}>{r.label}</p>
+              ))}
+          </details>
+        )}
+
+        {history.length > 0 && (
+          <details>
+            <summary>Confirmed actions ({history.length})</summary>
+            {history.map((h, i) => (
+              <p key={i}>{h}</p>
+            ))}
+          </details>
+        )}
         <hr />
+        <nav>
+          <a href="/?fixture=correspondence-v2">V2 · Immediate</a> ·{' '}
+          <a href="/?fixture=correspondence-v3">V3 · Friendly</a>
+        </nav>
         <button className="ghost mini" onClick={exercise.reset}>
           Reset demonstration
         </button>

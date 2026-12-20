@@ -50,3 +50,27 @@
     grid-template-rows: 50% 50%;
   }
 }
+.movement-guide {
+  background: var(--panel-2);
+  border-left: 3px solid var(--brass);
+  padding: 10px;
+  line-height: 1.4;
+}
+.movement-guide summary,
+.correspondence nav a {
+  color: var(--brass-hi);
+  cursor: pointer;
+}
+.movement-guide div {
+  height: 5.6em;
+  overflow: auto;
+  margin-top: 6px;
+}
+.correspondence aside {
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.movement-step {
+  display: block;
+  min-height: 2.6em;
+}

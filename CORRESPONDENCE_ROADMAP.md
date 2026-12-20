@@ -83,7 +83,31 @@ exercise stores both roles together. Never use it for private multiplayer play.
   C keeps its original path. The first attack remains in the confirmed log. B's provisional pin
   is discarded. Sending the revision starts fresh defensive review.
 
-#### Next prototype
+#### Compare the movement prototypes
+
+Use the same development server. Each version saves its own exercise in this browser.
+The original link above still runs the preset experiment.
+
+- [V2 · Immediate handoff](http://127.0.0.1:5173/?fixture=correspondence-v2)
+- [V3 · Friendly continuation](http://127.0.0.1:5173/?fixture=correspondence-v3)
+
+Start empty. Select K8, L9 or J8 on the map. J8 lets you choose the squad, leader or
+stack. Plot highlighted steps and save each path. Try reordering or editing before sending.
+These exercises use the Crossroads infantry counters and Double Time.
+
+For a repeatable comparison, load the A → B → C sample. Send it and pass three times.
+Select P5, choose 467 + LMG, select O7 and fire. A passes its MC. Try another legal
+attack at O7, or finish fire here after the first shot to compare the two handoffs.
+
+- V2 returns to mover review. Accept through O7, retain all three paths and send again.
+  A should continue to N6 without replotting.
+- V3 lets the defender hand back or continue. Pass up to B at O8, fire the P1 squad
+  with its MMG and finish any remaining fire. B pins and C stays private.
+- Reset V3 and load the residual test. Repeat the P5 shot, finish fire and continue
+  with passes. B pauses at N7 before the queued step into the 2 residual FP at O7.
+  Check the warning under the review buttons and edit B's remaining route.
+
+#### Prototype design goals
 
 - Put the exercise, suggested actions and expected results on screen. Identify the active group, expenditure and next group in the mover’s queue. Label each attack, check, roll and outcome so players can distinguish a passed MC from a miss.
 - Start with an empty queue. Select individual counters or a legal stack on the board, plot a path, add another group, reorder, edit and remove moves. Make order, start and end hexes, costs and invalidated paths readable. Use engine decisions for selection and legality as the prototype grows beyond fixed groups.
