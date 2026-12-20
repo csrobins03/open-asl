@@ -19,18 +19,23 @@ The example assumes the mover stops **before** viewing the later shot. A player 
 
 ## How this compares with VASL PBEM
 
-[VASL’s introduction, section 3](https://vasl.info/intro.htm) describes a play-by-email convention. The mover logs movement costs and the defender steps through the file, stopping to fire at the current expenditure. Advancing gives up that opportunity. VASL relies on fair play to prevent looking ahead. Our server should release only the current step and visible history.
+[VASL PBEM guide, section 3 — Play-by-Email with VASL](https://vasl.info/intro.htm) describes a play-by-email convention. The mover logs movement costs and the defender steps through the file, stopping to fire at the current expenditure. Advancing gives up that opportunity. VASL relies on fair play to prevent looking ahead. Our server should release only the current step and visible history.
 
 VASL recommends rolling routine checks for the opponent and continuing after harmless fire. Players may skip a pinned or broken unit’s remaining moves and review independent moves. They return the file when residual fire threatens the next mover, a key loss changes the plan or they are unsure. Our engine can resolve automatic checks, but it cannot judge which squad mattered to the plan.
 
 The example above stops on a pin but lets the defender see B’s route through O8 before the mover can reconsider A at O7. Discarding B’s attack cannot erase that knowledge.
 
-### Handoff options to test
+### When to hand movement back after fire
 
-- **Return after fire.** Try this first. After a shot, hold the queue at the same expenditure. Resolve checks and let the defender take any further legal shots there until they pass or the engine closes the opportunity. Respect intervening mandatory decisions. Return the complete sequence to the mover before revealing another step, even if every shot missed. Keep the unplayed queue private and ready to continue or edit. Revalidate it against the resulting board.
-- **Standing instructions for later.** Let the mover authorize continuation by outcome, for example a clean miss or a passed morale check (MC) with no change to the mover. Treat new residual fire separately. Even an unharmed squad may leave a dangerous route for the next unit. Pause by default and always return before revealing a step that would enter that residual fire. Stop on a pin, break, invalid move, required choice or unclassified result. Evaluate the whole sequence before continuing.
+Resolve the whole sequence at the current expenditure. Allow further legal shots until the defender passes or the engine closes the opportunity. Respect any intervening mandatory decisions. Keep the unused queue private for the mover to resume or edit, and revalidate it against the resulting board.
 
-Compare handoffs, paths the mover must rebuild and future moves exposed under each policy. With A at O7, verify that the first policy keeps B private and that continuing the saved plan requires no re-entry.
+- **Prototype test.** Test immediate handoff first. After any fire, return control before revealing another step, even if every shot missed.
+- **Friendly games.** After ineffective fire, let the defender continue one step at a time or hand back voluntarily. Examples include a miss or a passed morale check (MC) that leaves the mover unaffected. No standing order is needed, but the option to set them would be good.
+- **Future ranked games.** If ranked correspondence is introduced, require the immediate handoff tested above. The defender cannot continue after firing until the mover resumes the queue.
+
+Even a miss can leave residual fire. In friendly games, check the queue privately and pause before revealing a step that would enter new residual fire. Always stop on a pin, break, invalid continuation or required mover choice. Later, consider standing instructions for specific outcomes.
+
+Compare handoffs, paths the mover must rebuild and future moves exposed. After ineffective fire at O7, verify that immediate handoff keeps B private and that the mover can resume without re-entry. In friendly play, verify that the defender can continue through safe steps or return early.
 
 ## Current behavior and code map
 
@@ -199,6 +204,7 @@ withdrawal rules still apply before disclosure.
 ### 4. Connect the lobby, clocks and notifications
 
 - Offer the daily pace for eligible invitations. Track correspondence games separately so finishing or abandoning one cannot clear a Live seat. Keep scheduled Live games unchanged.
+- Consider showing expected response times in the invitation and at each handoff. Let players agree on a rhythm such as “usually within 24 hours” and note weekend availability or time zones. Show whose decision is pending and the actual clock deadline separately. Missing an informal target should never trigger a forced pass or a timeout claim.
 - Show **Your move** with a resume link. Start the clock when responsibility passes to the next player. Use manual coordination first, then evaluate the [notification service](functions/src/notifications.ts) for one optional alert per handoff.
 - Test simultaneous Live and correspondence games, declined invitations, timeout claims, completion, concessions and stale notifications. Check computer and hotseat saves.
 
