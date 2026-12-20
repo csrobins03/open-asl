@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Timestamp, collection, getDocs, limit, onSnapshot, orderBy, query, startAfter, where, type DocumentData, type QueryDocumentSnapshot } from 'firebase/firestore';
 import { Link, useNavigate } from 'react-router';
 import { SCENARIO_CATALOG, scenarioById, type ScenarioCatalogEntry } from '@asl/content';
@@ -249,6 +249,8 @@ export function ListingComposer({ scenarioId, competition, visibility, side, bal
 
 const dayLabel = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 const timeLabel = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** Two times on one calendar day where the viewer is: a window or a list of starts that runs past midnight names the new day. */
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
 /** Every start the host's window still allows (`bookableStarts`), up to the window's end. The session may run past it. */
 function startSlots(block: { start: unknown; end: unknown }, now = Date.now()): Date[] {
@@ -269,7 +271,12 @@ function stillOpen(listing: GameListingDoc, now: number): boolean {
 function ListingRow({ listing, host, own, hostBooked, myBooked, onSchedule }: { listing: GameListingDoc; host?: PublicProfileDoc; own: boolean; hostBooked: Booked[]; myBooked: Booked[]; onSchedule(start: string): void }) {
   const [picked, setPicked] = useState<number | null>(null);
   const scenario = scenarioById(listing.scenarioId);
-  const blocks = listing.availability.map((block) => ({ start: toDate(block.start), end: toDate(block.end), slots: startSlots(block) }));
+  const blocks = listing.availability.map((block) => {
+    const slots = startSlots(block);
+    // The heading names the starts still open, not the host's whole window: its start may be past already.
+    const start = toDate(block.start);
+    return { slots, first: slots[0] ?? start, last: slots[slots.length - 1] ?? toDate(block.end) };
+  });
   const hours = listing.durationMinutes / 60;
   const chosen = picked === null ? null : new Date(picked);
   const length = listing.durationMinutes * 60_000;
@@ -290,12 +297,12 @@ function ListingRow({ listing, host, own, hostBooked, myBooked, onSchedule }: { 
     </div>
     <div className="listing-slots">
       {blocks.map((block, index) => <div className="slot-block" key={index}>
-        <div className="slot-block__head"><b>{block.start ? dayLabel(block.start) : ''}</b><small>{block.start && block.end ? `${timeLabel(block.start)} – ${timeLabel(block.end)}` : ''}</small></div>
+        <div className="slot-block__head"><b>{block.first ? dayLabel(block.first) : ''}</b><small>{block.first && block.last ? t('lobby.gameListings.startsBetween', { from: timeLabel(block.first), to: `${sameDay(block.first, block.last) ? '' : `${dayLabel(block.last)} `}${timeLabel(block.last)}` }) : ''}</small></div>
         {own || !block.slots.length
           ? <small className="slot-none">{own ? t('lobby.gameListings.ownWindow') : t('lobby.gameListings.passed')}</small>
           : block.slots.every((slot) => blocked(slot))
             ? <small className="slot-none">{t('lobby.gameListings.noFreeStart', { reason: blocked(block.slots[0]!)?.toLowerCase() ?? '' })}</small>
-            : <div className="slot-chips">{block.slots.map((slot) => { const why = blocked(slot); return <button type="button" key={slot.getTime()} className={`${picked === slot.getTime() ? 'on' : ''} ${why ? 'busy' : ''}`} disabled={!!why} onClick={() => setPicked(slot.getTime())} title={why ?? t('lobby.gameListings.slotTip', { start: timeLabel(slot), end: timeLabel(new Date(slot.getTime() + length)) })}>{timeLabel(slot)}</button>; })}</div>}
+            : <div className="slot-chips">{block.slots.map((slot, i) => { const why = blocked(slot); const newDay = i > 0 && !sameDay(block.slots[i - 1]!, slot); return <Fragment key={slot.getTime()}>{newDay && <small className="slot-day">{dayLabel(slot)}</small>}<button type="button" className={`${picked === slot.getTime() ? 'on' : ''} ${why ? 'busy' : ''}`} disabled={!!why} onClick={() => setPicked(slot.getTime())} title={why ?? t('lobby.gameListings.slotTip', { start: timeLabel(slot), end: timeLabel(new Date(slot.getTime() + length)) })}>{timeLabel(slot)}</button></Fragment>; })}</div>}
       </div>)}
       {own
         ? <div className="listing-own">{t('lobby.gameListings.yourPost')}</div>

@@ -33,6 +33,49 @@ describe('U.S. Marine Corps (SK4 8.4)', () => {
     expect(env.query('deploy.allowed', { side: 'am', unit: 'g' }, false)).toBe(false);
   });
 
+  it('a 7-6-8 reinforcement may deploy as it is set up offboard to enter, "at setup (including reinforcements)"; one not yet due may not', () => {
+    const ENTER = { force: 0, entryTurn: 1, entryEdge: 'N' };
+    const LATER = { force: 1, entryTurn: 3, entryEdge: 'N' };
+    const { engine, state } = makeEngine({
+      scenario: { ...SC, forces: [{ id: 'entry', side: 'am', units: [], setup: { kind: 'enter', turn: 1, edge: 'N' } }, { id: 'later', side: 'am', units: [], setup: { kind: 'enter', turn: 3, edge: 'N' } }] } as never,
+      extra,
+      terrain: {},
+      startPhase: 'RPh',
+      pieces: [
+        { id: 'r', def: 'am.768', side: 'am', tags: ENTER },
+        { id: 'l', def: 'am.L91', side: 'am', tags: ENTER },
+        { id: 'z', def: 'am.768', side: 'am', tags: LATER },
+        { id: 'j', def: 'ja.447', side: 'ja', hex: 'yP9' },
+      ],
+      dice: [],
+    });
+    expect(engine.currentDecision(state)).toMatchObject({ kind: 'offboardSetup', owner: 'am' });
+    expect(types(engine, state).filter((a) => a.type === 'setup.deploy').map((a) => a['unit'])).toEqual(['r']);
+    expect(engine.validate(state, { type: 'setup.deploy', unit: 'z', side: 'am', decisionId: engine.currentDecision(state)!.id } as never)).toMatch(/still to be set up/);
+    let s = act(engine, state, { type: 'setup.deploy', unit: 'r' }).state;
+    expect(s.pieces['r']!.defId).toBe('am.348h');
+    expect(s.pieces['r.d']).toMatchObject({ defId: 'am.348h', side: 'am', loc: s.pieces['r']!.loc });
+    expect(s.pieces['r.d']!.tags['entryTurn']).toBe(1);
+    // Both half-squads are set up offboard and enter the map in the MPh.
+    const [auto] = engine.legalActions(s, 'am').filter((a) => a.type === 'setup.offboard') as unknown as [{ placements: Record<string, string> }];
+    expect(Object.keys(auto.placements).sort()).toEqual(['l', 'r', 'r.d']);
+    const hex = auto.placements['r']!;
+    s = act(engine, s, { type: 'setup.offboard', placements: { r: hex, 'r.d': hex, l: hex }, sw: {} }).state;
+    for (let i = 0; i < 10 && s.phase !== 'MPh'; i++) s = act(engine, s, { type: 'endPhase', side: engine.currentDecision(s)!.owner }).state;
+    expect(s.phase).toBe('MPh');
+    s = act(engine, s, { type: 'move.start', units: ['r', 'r.d', 'l'] }).state;
+    const entry = engine.legalActions(s, 'am').find((a) => a.type === 'move.step')!['to'] as string;
+    s = act(engine, s, { type: 'move.step', to: entry }).state;
+    for (const id of ['r', 'r.d', 'l']) expect(s.pieces[id]!.loc).toMatchObject({ kind: 'hex', hex: entry });
+    // The next American RPh: no setup deploy is left to offer, and the two HS rally phase goes on as usual.
+    for (let i = 0; i < 60 && !(s.phase === 'RPh' && s.attacker === 'am' && s.turn === 2); i++) {
+      const d = engine.currentDecision(s)!;
+      s = act(engine, s, { type: d.kind === 'firstFire' ? 'defPass' : d.kind === 'offboardSetup' ? 'setup.offboard' : 'endPhase', side: d.owner, ...(d.kind === 'offboardSetup' ? { placements: {}, sw: {} } : {}) } as never).state;
+    }
+    expect(s).toMatchObject({ phase: 'RPh', attacker: 'am', turn: 2 });
+    expect(types(engine, s).some((a) => a.type === 'setup.deploy')).toBe(false);
+  });
+
   it('deploys by NTC in the American RPh as its sole action: a pass splits it, a fail costs the action', () => {
     const { engine, state: s0 } = game([{ id: 's', def: 'am.768', side: 'am', hex: 'yK5' }, { id: 't', def: 'am.768', side: 'am', hex: 'yL5' }, { id: 'l', def: 'am.L91', side: 'am', hex: 'yK5' }], { dice: [4, 4, 6, 5] });
     expect(types(engine, s0).filter((a) => a.type === 'rally.deploy').map((a) => a['unit'])).toEqual(['s', 't']);

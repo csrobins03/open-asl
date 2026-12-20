@@ -433,13 +433,6 @@ export const panels = {
   'panels.stackInspector.firstFire': 'First Fire',
   'panels.stackInspector.finalFire': 'Final Fire',
   'panels.stackInspector.opportunityFire': 'Opportunity Fire',
-  /** Hexspine directions (north-east, east…), as a Covered Arc's: "CA NE". */
-  'panels.stackInspector.spineNe': 'NE',
-  'panels.stackInspector.spineE': 'E',
-  'panels.stackInspector.spineSe': 'SE',
-  'panels.stackInspector.spineSw': 'SW',
-  'panels.stackInspector.spineW': 'W',
-  'panels.stackInspector.spineNw': 'NW',
   /** A side's own "?" counters in a hex: `n` is how many, `count` the concealed units beneath them. */
   'panels.stackInspector.ownCzOver': {
     one: '"?" ×{n} over {count} concealed unit (ASLRB A12.11)',

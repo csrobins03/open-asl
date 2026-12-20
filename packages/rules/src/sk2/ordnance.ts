@@ -115,6 +115,9 @@ export interface OrdnanceShot {
   asHero?: true;
 }
 
+/** Tag: the vehicle's MA suffers Low Ammo (SK4 7.2.1; `T3.lowAmmo`, lasting). */
+const LOW_AMMO = 'lowAmmo';
+
 /** Everything the To Hit queries need to know about a shot. */
 export interface ShotCtx {
   shot: OrdnanceShot;
@@ -241,6 +244,11 @@ declare module '@asl/engine' {
     'ordnance.smokeDispersed': { ctx: ShotCtx; value: boolean };
     /** Effective breakdown number for the shot (original TH DR ≥ it malfunctions the Gun). */
     'ordnance.breakdown': { ctx: ShotCtx; value: number };
+    /**
+     * A vehicle MA with a circled B# (SK4 7.2.1): `circled` when its B# is circled, `under` when it already suffers Low
+     * Ammo. Null for any other weapon.
+     */
+    'ordnance.lowAmmo': { ctx: ShotCtx; value: { circled: boolean; under: boolean } | null };
     /** Added to the final To Hit DR besides the DRM (SK3 case 16: the lower die again for Motion/Non-Stopped fire). */
     'ordnance.thExtra': { ctx: { sc: ShotCtx; dice: [number, number] }; value: number };
     /** Whether this shot gains Target Acquisition (never Bounding First Fire or a Motion vehicle, SK4 6.10). */
@@ -1035,6 +1043,22 @@ function fireOrdnance(ctx: Ctx, shot: OrdnanceShot, mode: FireMode, opts: { movi
     if ((shot.intensive || sc.nonQualified || sc.captured || inexperienced) && original >= printedB) removed = true;
     else malfunctioned = true;
   }
+  // Low Ammo (SK4 7.2.1): "A MA with a circled B# malfunctions on an original 12 TH DR and suffers Low Ammo on any other TH
+  // DR greater than or equal to the circled B#"; Low Ammo makes "a new B# one less than the original circled B# and causes
+  // the MA to be permanently disabled on any TH DR greater than or equal to the original circled B#".
+  let lowAmmo = false;
+  const circled = removed ? null : ctx.query('ordnance.lowAmmo', sc, null);
+  if (circled?.circled) {
+    if (circled.under) {
+      if (original >= printedB) {
+        removed = true;
+        malfunctioned = false;
+      }
+    } else if (original >= printedB && original < 12) {
+      malfunctioned = false;
+      lowAmmo = true;
+    }
+  }
 
   // Limited ammunition (SK4 6.2): the original TH DR against the Depletion Number. Below it the Gun
   // has the ammo; equal, for this shot only; above, it never had it and has not fired. A malfunction
@@ -1170,6 +1194,10 @@ function fireOrdnance(ctx: Ctx, shot: OrdnanceShot, mode: FireMode, opts: { movi
   if (malfunctioned) {
     setTags(ctx, g.id, { [T.malf]: true });
     ctx.emit('sk2.gun.malf', { gun: g.id, dr: original, removed: false });
+  }
+  if (lowAmmo) {
+    setTags(ctx, g.id, { [LOW_AMMO]: true });
+    ctx.emit('sk2.gun.lowAmmo', { gun: g.id, dr: original, b: printedB });
   }
   if (removed) {
     ctx.emit('sk2.gun.malf', { gun: g.id, dr: original, removed: true });
@@ -1457,6 +1485,8 @@ export const ordnanceModule: RuleModule = {
     r.event<{ weapon: PieceId; colored: number; rof: number; kept: boolean; why: string | null }>({ type: 'sk2.ordnance.rof', apply() {} });
     r.event<{ weapon: PieceId; hex: HexId; type: 'ITT' | 'ATT'; units: PieceId[]; level: number }>({ type: 'sk2.acquired', apply() {} });
     r.event<{ gun: PieceId; dr: number; removed: boolean }>({ type: 'sk2.gun.malf', apply() {} });
+    // A circled B# MA's Low Ammo (SK4 7.2.1): its new B# is one less, and the original B# disables it for good.
+    r.event<{ gun: PieceId; dr: number; b: number }>({ type: 'sk2.gun.lowAmmo', apply() {} });
 
     r.procedure<OrdnanceFireFn>(OP.fire, () => (ctx, shot, mode, opts) => fireOrdnance(ctx, shot, mode, opts));
     r.procedure<OrdnancePauseFn>(OP.pause, () => () => false);

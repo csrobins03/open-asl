@@ -3606,7 +3606,7 @@ export function BoardView({
       const setDcs = list.filter((p) => p.tags['dcSet'] === true);
       stack.push(...list.filter((p) => isWeaponDef(defOf(env, p)) && p.tags['dcSet'] !== true));
       const people = list.filter((p) => !isWeaponDef(defOf(env, p)));
-      // A side's vehicle lies under its Infantry (its MGs are part of it, not counters), its "?" under its Known units.
+      // A side's Infantry lie under its vehicle (A5.3: only riders go on top; its MGs are part of it, not counters), its "?" under its Known units.
       let personnel = personnelStack(env as never, people, o.selectedPieces);
       // Units beneath a foxhole, trench or Wire counter are drawn under it, the others on top (ASLRB B27.1, B26.4).
       const entrenchment = !onCorner && !inPillbox ? fortByHex.get(h.id)?.find((f) => f.kind === 'foxhole' || f.kind === 'trench' || f.kind === 'ditch' || f.kind === 'wire') : undefined;

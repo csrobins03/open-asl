@@ -468,29 +468,7 @@ export const vehicleCcModule: RuleModule = {
       },
     });
 
-    // ---------------------------------------------------------------- Interdiction by vehicles (SK1 3.6, SK4 3.6)
-    r.contribute({
-      id: 'sk3.rout.interdictor',
-      query: 'rout.canInterdict',
-      when: ({ interdictor }, env) => !!vehicleOf(env, interdictor),
-      apply(_v, { interdictor, hex }, env) {
-        const v = pieceOf(env, interdictor);
-        const d = vehicle(env, v)!;
-        const at = hexOf(env.state, v);
-        if (!at || inMotion(v) || !crewCanAct(v) || inMelee(env, at)) return false;
-        const dist = statics(env).map.distance(at, hex);
-        const mgs = vehicleMgs(env, v.id);
-        for (const [kind, mg] of Object.entries(mgs)) {
-          if (!mg || mg.tags[T.malf] || mg.tags[T3.mgDisabled]) continue;
-          if (kind === 'aamg' && !isCe(v)) continue;
-          const def = sw(env, mg);
-          if (def && def.fp >= 1 && def.range >= dist) return true;
-        }
-        // A BU vehicle's MA fires with a +1 DRM and cannot interdict; a CE one can, within 17 hexes.
-        if (d.ma && isCe(v) && !v.tags[T.malf] && !v.tags[T3.maDisabled] && dist < 17) return true;
-        return false;
-      },
-    });
+    // Interdiction by vehicles: `sk3.rout.interdictor` in vehicleMg.ts, beside the arcs it reads.
     // Vehicles are never Good Order "Infantry": the base rule's CX/pinned checks do not apply to them.
     void isCx;
     void isGoodOrder;

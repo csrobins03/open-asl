@@ -5,7 +5,7 @@ import { moveInternals, moveState, type MoveState, type VehicleMoveState } from 
 import { T, pieceOf } from '../sk1/status';
 import { inPlay } from '../sk1/terrain';
 import { arcNeighbours, spineChange } from '../sk2/arc';
-import { T3, isBogged, isRecalled, isWreck, vcaOf, vehicle } from './status';
+import { T3, isImmobile, isRecalled, isWreck, vcaOf, vehicle } from './status';
 import { allMpOpen, vehicleEntryCost, vehicleTurnCost } from './vehicleMove';
 
 /*
@@ -145,10 +145,12 @@ export function recallStepIllegal(env: QueryEnv, p: Piece, from: HexId, to: HexI
 
 /**
  * Why the moving Recalled vehicle may not stop, Delay or end its move yet: it can still make progress toward its friendly
- * board edge with the MP it has (turning first if it must), or leave the map. Null when it may.
+ * board edge with the MP it has (turning first if it must), or leave the map. Null when it may. An Immobilized or Bogged
+ * vehicle may not leave its hex nor change its VCA (ASLRB D8.1, D8.2): it heads nowhere, however it is Recalled, and so
+ * may always end a move it opened to turn its turret or change CE.
  */
 export function recallMustMoveOn(env: QueryEnv, ms: MoveState & { vehicle: VehicleMoveState }, p: Piece): string | null {
-  if (!isRecalled(p) || !ms.hex || ms.halted || isBogged(p) || ms.vehicle.ending) return null;
+  if (!isRecalled(p) || !ms.hex || ms.halted || isImmobile(p) || ms.vehicle.ending) return null;
   const dist = recallDistances(env, p);
   if (!dist.has(ms.hex)) return null;
   const map = statics(env).map;

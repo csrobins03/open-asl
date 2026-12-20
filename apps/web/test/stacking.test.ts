@@ -40,6 +40,26 @@ describe('board stacking', () => {
     expect(order).toEqual(['b', 'c', 'a']);
   });
 
+  it('draws a side’s Infantry beneath its vehicle, as only riders sit on top of one (ASLRB A5.3); a wreck stays at the bottom', () => {
+    const { engine, state } = makeEngine({
+      scenario: RU_VS_GE,
+      extra: [...sk2CoreModules, ...sk3CoreModules],
+      pieces: [
+        { id: 'a', def: 'ru.447', side: 'ru', hex: 'yK5' },
+        { id: 'l', def: 'ru.L91', side: 'ru', hex: 'yK5' },
+        { id: 't', def: 'ru.T34M43', side: 'ru', hex: 'yK5', tags: { vca: 0, ca: 0 } },
+        { id: 'w', def: 'ru.T34M43', side: 'ru', hex: 'yK5', tags: { vca: 0, ca: 0, wreck: true } },
+        { id: 'g', def: 'ge.467', side: 'ge', hex: 'yK8' },
+      ],
+    });
+    const people = Object.values(state.pieces).filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yK5');
+    const order = personnelStack(engine.env(state), people).map((p) => p.id);
+    expect(order[0]).toBe('w');
+    expect(order[order.length - 1]).toBe('t');
+    expect(order.indexOf('a')).toBeLessThan(order.indexOf('t'));
+    expect(order.indexOf('l')).toBeLessThan(order.indexOf('t'));
+  });
+
   it('puts a concealed unit’s "?" on it first, so its Pin, CX and TI markers sit on top of it', () => {
     const unit = (tags: Record<string, unknown>) => ({ id: 'a', defId: 'ja.447', side: 'ja', loc: { kind: 'hex', hex: 'yK5' }, tags }) as never;
     expect(unitMarkers(unit({ concealed: true, pinned: true, cx: true, ti: true }), 'ja')).toEqual(['qmark-ja', 'pin', expect.stringMatching(/CX/i), 'TI']);

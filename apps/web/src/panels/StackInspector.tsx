@@ -15,6 +15,7 @@ import { isUninspectedStandIn, type LastSeenBook } from '../game/lastSeen';
 import { UninspectedRow } from './UninspectedCard';
 import { sniperCounters } from '../game/sniper';
 import { t, tx, type MessageKey } from '../i18n';
+import { spineCompass } from '../game/weatherView';
 
 interface Props {
   env: QueryEnv;
@@ -78,20 +79,8 @@ const STATUS = [
 ] as const satisfies readonly (readonly [string, MessageKey])[];
 /** A vehicular MG piece: part of its vehicle, not a counter of its own. */
 const isFixedMg = (d: { kind: string; fixed?: boolean }) => d.kind === 'sw' && !!d.fixed;
-/** The hexspines' compass names, clockwise from the north-east: a Covered Arc's direction. */
-const SPINE_NAME = [
-  'panels.stackInspector.spineNe',
-  'panels.stackInspector.spineE',
-  'panels.stackInspector.spineSe',
-  'panels.stackInspector.spineSw',
-  'panels.stackInspector.spineW',
-  'panels.stackInspector.spineNw',
-] as const satisfies readonly MessageKey[];
-/** A hexspine's compass name ("undefined", as before, for a direction out of range). */
-const spineName = (i: number) => {
-  const key = SPINE_NAME[i];
-  return key ? t(key) : String(key);
-};
+/** A hexspine's compass point as the compass rose shows it: a Covered Arc's or a vehicle's facing. */
+const spineName = (env: QueryEnv, i: number) => spineCompass((env.statics as Statics).scenario, i);
 /** The chit colour of each nationality's own markers (CE, the hidden "?"), as the board draws them (art/markers). */
 const CHIT: Record<string, string> = { ge: '#97d0f5', ru: '#d78f1e', am: '#cad842', br: '#e5d0a5', it: '#aab0b5', al: '#8aefc2' };
 /** Where the board's marker for a status says something more particular (Mired, not Bogged; Unconfirmed Kill, not Shocked). */
@@ -138,8 +127,9 @@ export function StackInspector({ env, hex, selected, onToggle, actingSide, swWit
   const here = off
     ? Object.values(env.state.pieces).filter((p) => p.loc.kind === 'offboard' && p.loc.hex === hex && !isWeaponDef(defOf(env, p)))
     : unitsInHex(env, hex);
-  // Read from the top of each side's stack down, as the board stacks it: a vehicle at the bottom, a leader on
-  // the MMC he is stacked on (SK1 3.8), and each unit's SW above it (ASLRB A4.43: a SW belongs to the unit beneath it).
+  // Read from the top of each side's stack down, as the board stacks it: a vehicle on top of the Infantry in its hex
+  // (ASLRB A5.3: only riders go above it), a wreck at the bottom, a leader on the MMC he is stacked on (SK1 3.8), and
+  // each unit's SW above it (ASLRB A4.43: a SW belongs to the unit beneath it).
   const isVeh = (p: Piece) => defOf(env, p).kind === 'vehicle';
   // Units halted for this Game Turn by a card's once-per-game dr, with the rule's name.
   const halted = haltedUnits(env);
@@ -147,7 +137,7 @@ export function StackInspector({ env, hex, selected, onToggle, actingSide, swWit
     .sort()
     .flatMap((side) => {
       const mine = here.filter((p) => p.side === side);
-      return [...mine.filter(isVeh), ...stackOrder(env, mine.filter((p) => !isVeh(p)))].reverse();
+      return [...mine.filter((p) => isVeh(p) && p.tags['wreck']), ...stackOrder(env, mine.filter((p) => !isVeh(p))), ...mine.filter((p) => isVeh(p) && !p.tags['wreck'])].reverse();
     })
     // Full ASL: a Guard's prisoners listed directly above it (ASLRB A20.5), read-only.
     .flatMap((u) => [...Object.values(env.state.pieces).filter((x) => x.loc.kind === 'guarded' && x.loc.by === u.id).sort((a, b) => (a.id < b.id ? -1 : 1)), u]);
@@ -257,15 +247,15 @@ export function StackInspector({ env, hex, selected, onToggle, actingSide, swWit
               <span className="muted small">
                 {' '}
                 {gunIdent(env, p) ? `${gunIdent(env, p)} · ` : ''}{t('panels.stackInspector.mp', { n: d.mp })} · {t('panels.stackInspector.af', { front: d.af.hull.front, side: d.af.hull.side })}{d.ma ? ` · ${d.ma.caliber}${d.ma.barrel ?? ''}${d.ma.rof ? ` ${t('panels.stackInspector.rof', { n: d.ma.rof })}` : ''}` : ''}
-                {p.tags['vca'] !== undefined ? ` · ${t('panels.stackInspector.vca', { dir: spineName(Number(p.tags['vca'])) })}` : ''}
-                {d.turret !== 'NT' && p.tags['ca'] !== undefined && p.tags['ca'] !== p.tags['vca'] ? ` · ${t('panels.stackInspector.tca', { dir: spineName(Number(p.tags['ca'])) })}` : ''}
+                {p.tags['vca'] !== undefined ? ` · ${t('panels.stackInspector.vca', { dir: spineName(env, Number(p.tags['vca'])) })}` : ''}
+                {d.turret !== 'NT' && p.tags['ca'] !== undefined && p.tags['ca'] !== p.tags['vca'] ? ` · ${t('panels.stackInspector.tca', { dir: spineName(env, Number(p.tags['ca'])) })}` : ''}
                 {p.tags['acqHex'] ? ` · ${t('panels.stackInspector.acquiredHex', { hex: hexName(env, String(p.tags['acqHex'])), level: String(p.tags['acqLevel']) })}` : ''}
               </span>
             )}
             {d.kind === 'gun' && (
               <span className="muted small">
                 {' '}
-                {t('panels.stackInspector.gun', { gun: gunIdent(env, p) })} · {d.rof ? `${t('panels.stackInspector.rof', { n: d.rof })} ` : ''}{d.ife ? `${t('panels.stackInspector.ife', { n: d.ife })} ` : ''}· {t('panels.stackInspector.ca', { dir: spineName(coveredArc(p)) })}{p.tags['acqHex'] ? ` · ${t('panels.stackInspector.acquiredHex', { hex: hexName(env, String(p.tags['acqHex'])), level: String(p.tags['acqLevel']) })}` : ''}
+                {t('panels.stackInspector.gun', { gun: gunIdent(env, p) })} · {d.rof ? `${t('panels.stackInspector.rof', { n: d.rof })} ` : ''}{d.ife ? `${t('panels.stackInspector.ife', { n: d.ife })} ` : ''}· {t('panels.stackInspector.ca', { dir: spineName(env, coveredArc(p)) })}{p.tags['acqHex'] ? ` · ${t('panels.stackInspector.acquiredHex', { hex: hexName(env, String(p.tags['acqHex'])), level: String(p.tags['acqLevel']) })}` : ''}
               </span>
             )}
             {p.loc.kind === 'hex' && d.kind !== 'vehicle' && d.kind !== 'sw' && (() => {

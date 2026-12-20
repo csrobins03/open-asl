@@ -147,8 +147,7 @@ import {
   smokeDispenser,
   vehicleEntryTerrain,
   vehicleIfe,
-  turretTurnFor,
-  hullTurnFor,
+  armamentTurnFor,
   ordnanceDirectorIllegal,
   swDirectorIllegal,
   ordnanceOf,
@@ -2521,15 +2520,13 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
 
   // ------------------------------------------------------------------ fire composer
   /**
-   * The turn a vehicle's weapons make before they fire at `target`: the turret for its CMG/RMG/IFE (case 8, SK4 3.2.4),
-   * else the hull for its BMG (NT case 8, SK4 7.8); none with Infantry in the group.
+   * The turns a vehicle's weapons make before they fire at `target`: the hull for its BMG (NT case 8), carrying the
+   * turret round, and the turret on from there for its CMG/RMG/IFE (case 8, SK4 3.2.4); fired together they pay the worst
+   * DRM (SK4 7.8). None with Infantry in the group, nor when some weapon cannot be brought to bear (the check says why).
    */
   const armTurn = (sw: PieceId[], target: HexId, units: PieceId[]): { tca?: number; vca?: number } => {
     if (units.length > 0) return {};
-    const tca = turretTurnFor(env, { sw, target });
-    if (tca !== undefined) return { tca };
-    const vca = hullTurnFor(env, { sw, target });
-    return vca !== undefined ? { vca } : {};
+    return armamentTurnFor(env, { sw, target }) ?? {};
   };
   /** A declaration without its turn, to be worked out again for what is left of it. */
   const unturned = (d: FireDeclaration): FireDeclaration => {

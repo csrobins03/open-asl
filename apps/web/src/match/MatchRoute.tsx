@@ -192,6 +192,31 @@ function HotseatMatch({ matchId, match, scenario, actions, runtimeId, onReload }
  * A game against the computer: recorded like a hotseat game, but the player commands only their
  * side, there is no undo (decisions stand, as online), and the computer answers its own decisions.
  */
+/** The match strip folded down to whose move it is, remembered on this device: on a phone or tablet it hides the board. */
+const STRIP_KEY = 'asl.matchStripFolded';
+function useStripFolded(): [boolean, () => void] {
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(STRIP_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggle = useCallback(() => setFolded((f) => {
+    try {
+      localStorage.setItem(STRIP_KEY, f ? '0' : '1');
+    } catch {
+      /* private mode etc.: not remembered */
+    }
+    return !f;
+  }), []);
+  return [folded, toggle];
+}
+
+function StripFold({ folded, onToggle }: { folded: boolean; onToggle(): void }) {
+  return <button type="button" className="ghost small strip-fold" onClick={onToggle} title={folded ? t('match.matchRoute.stripUnfold') : t('match.matchRoute.stripFold')} aria-label={folded ? t('match.matchRoute.stripUnfold') : t('match.matchRoute.stripFold')}>{folded ? '▸' : '◂'}</button>;
+}
+
 function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload }: { matchId: string; onReload(): void } & Loaded) {
   const { user } = useMember();
   const navigate = useNavigate();
@@ -205,6 +230,7 @@ function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload 
   const mySide = Object.keys(match.seats).find((s) => s !== ai?.side) ?? null;
   const [revealing, setRevealing] = useState(false);
   const [conceding, setConceding] = useState<'ask' | 'busy' | null>(null);
+  const [folded, toggleFold] = useStripFolded();
   const [concedeError, setConcedeError] = useState<string | null>(null);
   const [speed, setSpeed] = useState<ComputerSpeed>(() => {
     try {
@@ -247,7 +273,8 @@ function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload 
     <>
       <GameScreen scenario={scenario} players={seatNames(match)} session={session} matchId={matchId} onQuit={() => navigate(match.campaign ? '/app/starter-kit/season' : '/app')} quitLabel={match.campaign ? t('match.matchRoute.backToCampaign') : undefined} onResolvingChange={setRevealing} slow={speed === 'slow'} aar={aarCue(matchId, match, scored === 'done' || match.status === 'complete', scoreFailure(scored))} awards={myAwards(match, user.uid)} />
       {!session.state.result && (
-        <div className={`online-strip ${computer.thinking ? '' : 'mine'}`}>
+        <div className={`online-strip ${computer.thinking ? '' : 'mine'} ${folded ? 'folded' : ''}`}>
+          <StripFold folded={folded} onToggle={toggleFold} />
           <span>
             {tx('match.matchRoute.vsComputer', { side: <b className={`side-${mySide}`}>{sideName(mySide ?? undefined)}</b>, computer: COMPUTER_NAME, computerSide: <small className="muted">({sideName(ai?.side)})</small> })}
           </span>
@@ -400,6 +427,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const { user } = useMember();
   const navigate = useNavigate();
   const [conceding, setConceding] = useState<'ask' | 'busy' | null>(null);
+  const [folded, toggleFold] = useStripFolded();
   const [concedeError, setConcedeError] = useState<string | null>(null);
   const [claiming, setClaiming] = useState<'ask' | 'busy' | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -472,7 +500,8 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   return (
     <>
       <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey } : {}), canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
-      <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''}`}>
+      <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''} ${folded ? 'folded' : ''}`}>
+        <StripFold folded={folded} onToggle={toggleFold} />
         {mySide ? (
           <span>
             {tx('match.matchRoute.vsOpponent', { side: <b className={`side-${mySide}`}>{sideName(mySide)}</b>, opponent: opponent ? <Link to={`/app/profile/${opponent.uid}`}>{opponent.displayName}</Link> : '—' })}

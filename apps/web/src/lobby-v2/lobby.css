@@ -749,6 +749,7 @@ button.scenario-link:active:not(:disabled) { transform: none; box-shadow: none; 
 .slot-block__head b { font: 700 13px var(--font-head); text-transform: uppercase; letter-spacing: .08em; }
 .slot-block__head small { color: var(--ops-muted); font-size: 12px; }
 .slot-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.slot-chips .slot-day { flex-basis: 100%; margin-top: 4px; color: var(--muted); font: 600 11px var(--font-head); letter-spacing: .06em; text-transform: uppercase; }
 .slot-chips button { padding: 5px 9px; border: 1px solid var(--line-hi); border-radius: 999px; background: var(--panel-2); color: var(--text); box-shadow: none; font: 600 12px var(--font-head); letter-spacing: .02em; text-transform: none; }
 .slot-chips button:hover:not(:disabled) { filter: none; border-color: var(--brass); color: var(--brass-hi); }
 .slot-chips button.on { background: var(--brass); border-color: var(--brass); color: var(--brass-ink); }

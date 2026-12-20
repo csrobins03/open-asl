@@ -1288,13 +1288,15 @@ export const game = {
   'game.ordnance.removedOnX': 'X{x}: removed on an original TH DR ≥ {x}',
   'game.ordnance.oneShot': 'one shot',
   'game.ordnance.malfunctionsOnB': 'B{b}: malfunctions on an original TH DR ≥ {b}',
-  /** Compass points, naming the way a hexspine points away from the map. */
-  'game.ordnance.n': 'N',
-  'game.ordnance.ne': 'NE',
-  'game.ordnance.se': 'SE',
-  'game.ordnance.s': 'S',
-  'game.ordnance.sw': 'SW',
-  'game.ordnance.nw': 'NW',
+  /** The compass points, in the card's directions: a hexspine's way (a vehicle's facing, a Covered Arc). */
+  'game.compass.n': 'N',
+  'game.compass.ne': 'NE',
+  'game.compass.e': 'E',
+  'game.compass.se': 'SE',
+  'game.compass.s': 'S',
+  'game.compass.sw': 'SW',
+  'game.compass.w': 'W',
+  'game.compass.nw': 'NW',
   /** A hexspine named by its number, when its Gun's hex is unknown. */
   'game.ordnance.spine': 'spine {spine}',
   /** `direction` is a compass point. */
@@ -3103,6 +3105,8 @@ export const game = {
   /** A Gun's malfunction; `dr` is the original To Hit DR. */
   'game.describe.gunRemoved': '{gun} is permanently removed (original DR {dr})',
   'game.describe.gunMalfunctions': '{gun} malfunctions (original DR {dr})',
+  /** A circled B# MA's Low Ammo (SK4 7.2.1): `b` its circled B#, `next` the new one. */
+  'game.describe.gunLowAmmo': '{gun} is low on ammo (original DR {dr} ≥ its circled B{b}): it now malfunctions on {next}+, and is disabled for good on {b}+',
 
   /** The Environmental Conditions (ASLRB B25.5), as `ec` in the next messages. */
   'game.describe.ecSnow': 'Snow',

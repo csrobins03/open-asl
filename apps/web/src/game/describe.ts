@@ -2356,6 +2356,9 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
       case 'sk2.gun.malf':
         out.push({ seq: e.seq, kind: 'info', text: `  ✖ ${t(p['removed'] ? 'game.describe.gunRemoved' : 'game.describe.gunMalfunctions', { gun: name(p['gun'] as string), dr: dr2(p['dr'], 'To Hit') })}` });
         break;
+      case 'sk2.gun.lowAmmo':
+        out.push({ seq: e.seq, kind: 'info', text: `  ✖ ${t('game.describe.gunLowAmmo', { gun: name(p['gun'] as string), dr: dr2(p['dr'], 'To Hit'), b: String(p['b']), next: String((p['b'] as number) - 1) })}` });
+        break;
       case 'sk3.toKill': {
         const dr = p['dr'] as [number, number] | null;
         const r = p['result'] as string;

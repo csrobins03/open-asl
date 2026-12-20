@@ -24,6 +24,7 @@ import { commissarCardLines } from '../game/commissar';
 import { elrCardLines, nationalityCardLines } from '../game/nationality';
 import { alliedCardLines, gurkhaHthMarkers } from '../game/gurkha';
 import { t, type MessageKey } from '../i18n';
+import { spineCompass } from '../game/weatherView';
 
 /** A counter that is not Infantry (a weapon, a vehicle): no Lax status. */
 const mmcLess = (env: QueryEnv, p: Piece) => { const k = defOf(env, p).kind; return k !== 'squad' && k !== 'hs' && k !== 'crew' && k !== 'leader'; };
@@ -57,12 +58,8 @@ interface Props {
   lastSeen?: LastSeenBook;
 }
 
-const SPINE_NAME = ['board.stackPeek.spineNe', 'board.stackPeek.spineE', 'board.stackPeek.spineSe', 'board.stackPeek.spineSw', 'board.stackPeek.spineW', 'board.stackPeek.spineNw'] as const satisfies readonly MessageKey[];
-/** A vehicle's facing, by spine direction (0 to 5): its compass abbreviation, "?" when unknown. */
-const spineName = (dir: number): string => {
-  const key = SPINE_NAME[dir];
-  return key ? t(key) : '?';
-};
+/** A vehicle's facing, by spine direction (0 to 5): its compass point as the compass rose shows it, "?" when unknown. */
+const spineName = (env: QueryEnv, dir: number): string => (Number.isInteger(dir) && dir >= 0 && dir < 6 ? spineCompass((env.statics as Statics).scenario, dir) : '?');
 
 /** A vehicle's vehicular MGs (SK4 7.8) and their state: pieces held by the vehicle, never drawn themselves. */
 function vehicleMgStates(env: QueryEnv, p: Piece): { type: string; state: 'malfunctioned' | 'disabled' | null; fire: ReturnType<typeof fireMarker> }[] {
@@ -471,9 +468,14 @@ export function StackPeek({ env, hex, at, bounds, placements, rotation, interact
   // The card's drawn height, so a tall card (a vehicle's) is kept on screen; estimated until measured.
   const card = useRef<HTMLDivElement>(null);
   const [drawnH, setDrawnH] = useState<number | null>(null);
+  // The match strip floating over the board's bottom (`--strip-clear`, as the board's own bottom layer keeps clear of
+  // it): the card stays above it, not beneath it.
+  const [clear, setClear] = useState(0);
   useLayoutEffect(() => {
     const h = card.current?.offsetHeight ?? null;
     if (h !== drawnH) setDrawnH(h);
+    const c = card.current ? parseFloat(getComputedStyle(card.current).getPropertyValue('--strip-clear')) || 0 : 0;
+    if (c !== clear) setClear(c);
   });
   const stack = stackIn(env, hex);
   const forts = fortLines(env, hex);
@@ -502,7 +504,7 @@ export function StackPeek({ env, hex, at, bounds, placements, rotation, interact
   // Just beside the pointer (close enough to slide onto), flipped to stay inside the pane.
   const GAP = 10;
   const left = at.x + GAP + W > bounds.w ? Math.max(4, at.x - GAP - W) : at.x + GAP;
-  const top = Math.max(4, Math.min(at.y - 12, bounds.h - H - 4));
+  const top = Math.max(4, Math.min(at.y - 12, bounds.h - clear - H - 4));
   const row = (p: Piece, nested: boolean) => {
     const d = defOf(env, p);
     // A prisoner shows its prisoner face (the back of the white Unarmed counter; ASLRB A20.5).
@@ -521,9 +523,9 @@ export function StackPeek({ env, hex, at, bounds, placements, rotation, interact
           : statusOf(env, p);
     const crew = d.kind === 'vehicle' ? crewOf(p) : null;
     if (d.kind === 'vehicle' && p.tags['vca'] !== undefined && !p.tags['wreck']) {
-      const vca = spineName(Number(p.tags['vca']));
+      const vca = spineName(env, Number(p.tags['vca']));
       const turned = d.turret !== 'NT' && p.tags['ca'] !== undefined && p.tags['ca'] !== p.tags['vca'];
-      st.unshift({ label: turned ? t('board.stackPeek.facesTurret', { hull: vca, turret: spineName(Number(p.tags['ca'])) }) : t('board.stackPeek.faces', { hull: vca }) });
+      st.unshift({ label: turned ? t('board.stackPeek.facesTurret', { hull: vca, turret: spineName(env, Number(p.tags['ca'])) }) : t('board.stackPeek.faces', { hull: vca }) });
     }
     // A Gun a SMC holds (A21.13) lies above him (A4.43), where another unit's Gun would be: the card names its holder.
     const gunHolder = d.kind === 'gun' && p.loc.kind === 'held' ? env.state.pieces[p.loc.by] : undefined;

@@ -1234,7 +1234,8 @@ p.cc-hint { margin: 0; text-transform: none; letter-spacing: 0.02em; font-size: 
 .keys .plus { color: var(--muted); margin: 0 4px; }
 kbd { display: inline-block; min-width: 1.6em; padding: 2px 6px; text-align: center; font-family: var(--font-head); font-size: 11px; letter-spacing: 0.06em; color: var(--brass-hi); background: var(--panel); border: 1px solid var(--line-hi); border-bottom-width: 2px; border-radius: 4px; }
 .set-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; backdrop-filter: blur(2px); }
-.set-panel { width: min(440px, calc(100vw - 32px)); background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line-hi); border-radius: 8px; padding: 16px 18px 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); animation: rise 0.25s cubic-bezier(0.22, 1, 0.36, 1) both; }
+/* A dialog never runs past the window: taller than it (the shortcut list on a short screen), it scrolls inside. */
+.set-panel { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; width: min(440px, calc(100vw - 32px)); background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--line-hi); border-radius: 8px; padding: 16px 18px 18px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); animation: rise 0.25s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .set-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .set-head .kicker { font-family: var(--font-head); letter-spacing: 0.3em; text-transform: uppercase; color: var(--brass); font-size: 13px; }
 .set-panel section { padding: 10px 0 4px; border-top: 1px solid var(--line); }
@@ -1753,11 +1754,16 @@ button.google:hover:not(:disabled) { filter: none; background: #f2f2f2; }
 /* The match strip (online seat, computer game) floats over the bottom of the board: the board's own bottom layer
    (hex readout, compass, dice, ROF choice) moves up above it rather than being hidden. */
 .game:has(~ .online-strip) { --strip-clear: 46px; }
-.online-strip { position: fixed; left: calc((100vw - var(--side-w)) / 2); bottom: 14px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; padding: 6px 8px 6px 14px; background: color-mix(in srgb, var(--panel) 92%, black); border: 1px solid var(--line-hi); border-radius: 4px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.online-strip { position: fixed; left: calc((100vw - var(--side-w)) / 2); bottom: 14px; transform: translateX(-50%); z-index: 58; display: flex; align-items: center; gap: 14px; padding: 6px 8px 6px 6px; background: color-mix(in srgb, var(--panel) 92%, black); border: 1px solid var(--line-hi); border-radius: 4px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
 /* The collapsed Orders button spans the bottom on phones; keep the status strip above it. */
 @media (max-width: 900px) {
   :root.side-collapsed .online-strip { bottom: 56px; max-width: calc(100vw - 16px); }
 }
+/* Below the dialogs (.set-backdrop, z-index 60): a briefing or settings dialog is never covered by the strip. Folded,
+   it keeps only whose move it is and the button that opens it out again. */
+.online-strip .strip-fold { padding: 2px 6px; min-width: 0; }
+.online-strip.folded { gap: 8px; padding-right: 10px; }
+.online-strip.folded > :not(.status):not(.strip-fold) { display: none; }
 .online-strip .status { font: 600 11px var(--font-head); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
 .online-strip.mine { border-color: var(--green); }
 .online-strip.mine .status { color: var(--green); }
@@ -1858,7 +1864,7 @@ button.google:hover:not(:disabled) { filter: none; background: #f2f2f2; }
 .ch-popout { font-size: 12px; letter-spacing: 0.04em; }
 /* The charts in a window of their own (/charts): the binder fills it. */
 .charts-window { position: fixed; inset: 0; display: grid; background: var(--panel); }
-.set-panel.charts.windowed { width: 100vw; height: 100vh; border: 0; border-radius: 0; box-shadow: none; animation: none; }
+.set-panel.charts.windowed { max-height: none; width: 100vw; height: 100vh; border: 0; border-radius: 0; box-shadow: none; animation: none; }
 .ch-page-body { flex: 1; overflow: auto; padding: 16px 18px 22px; animation: rise 0.2s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; align-items: start; }
 .set-panel .ch-card { background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px 14px; min-width: 0; }

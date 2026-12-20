@@ -182,6 +182,9 @@ export const match = {
   'match.matchRoute.campaignConcedeTip':
     'Campaign battles cannot be conceded before half their Player Turns have been played',
   'match.matchRoute.concede': 'Concede',
+  /** The match strip's fold button: it folds down to whose move it is, and opens out again. */
+  'match.matchRoute.stripFold': 'Fold the match bar down to whose move it is',
+  'match.matchRoute.stripUnfold': 'Show the whole match bar',
   'match.matchRoute.concedeGame': 'Concede the game?',
   'match.matchRoute.surrender': 'Surrender',
   /** `lost` is the sentence below, in bold. */

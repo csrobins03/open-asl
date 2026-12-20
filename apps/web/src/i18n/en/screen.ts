@@ -1544,7 +1544,7 @@ export const screen = {
   'screen.vehicleFire.mg': 'fire {mg}',
   'screen.vehicleFire.mgs': 'fire MGs ({mgs})',
   'screen.vehicleFire.mgsHint':
-    'BMG through the hull arc, CMG through the turret arc, AAMG only CE; then pick the target. A target outside the arc turns the turret (or, for the BMG alone, the hull at the NT DRM) first (SK4 7.8)',
+    'BMG through the hull arc, CMG through the turret arc, AAMG only CE; then pick the target. A target outside an arc turns the hull for the BMG (the turret riding round with it) and the turret for the CMG first; firing together, the attack pays the worst Covered Arc DRM (SK4 7.8)',
   /** `ma` is the MA's caliber, `ife` its IFE FP. */
   'screen.vehicleFire.ife': 'fire MA IFE + MGs ({ma} IFE {ife} + {mgs})',
   'screen.vehicleFire.ifeHint':

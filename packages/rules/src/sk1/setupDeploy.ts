@@ -87,10 +87,12 @@ export function deployIllegal(env: QueryEnv, side: SideId, unit: PieceId): strin
   const granted = env.query('deploy.allowed', { side, unit }, false);
   if (!granted && quota?.refused) return quota.refused;
   if (!quota && !granted) return 'No special rule lets this side deploy squads at setup';
-  // Entering units are deployed before their offboard setup, in the RPh of their entry turn (ASLRB A2.9).
-  const entering = !granted && !!quota?.entry && p.loc.kind === 'offboard' && !p.loc.hex && p.loc.edge !== 'setup' && p.tags['entryTurn'] === env.state.turn;
+  // Entering units are deployed before their offboard setup, in the RPh of their entry turn: by the full ASL allowance
+  // (ASLRB A2.9), or by the rule that grants the squad itself ("at setup (including reinforcements)", SK4 8.4).
+  const due = p.loc.kind === 'offboard' && !p.loc.hex && p.loc.edge !== 'setup' && p.tags['entryTurn'] === env.state.turn;
+  const entering = due && (granted || !!quota?.entry);
   if (!granted && !entering && env.state.phase !== 'setup') return 'Squads are deployed during setup only';
-  if (p.loc.kind !== 'offboard' || (!granted && !entering && p.loc.edge !== 'setup') || (granted && p.loc.edge !== 'setup' && !p.loc.hex)) return 'Only a squad still to be set up may be deployed';
+  if (p.loc.kind !== 'offboard' || (!entering && p.loc.edge !== 'setup' && !(granted && p.loc.hex))) return 'Only a squad still to be set up may be deployed';
   const d = mmc(env, p);
   if (d?.kind !== 'squad' || !d.reducesTo) return 'Only a squad may be deployed as two half-squads';
   if (!granted && quota && quota.used >= quota.max) return quota.full ?? `At most ${quota.max} squads may be deployed (${quota.rule})`;

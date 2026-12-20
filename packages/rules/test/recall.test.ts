@@ -80,6 +80,29 @@ describe('Recall (SK4 7.10)', () => {
     expect(why(engine, s, { type: 'endPhase' })).toBeNull();
   });
 
+  it('an Immobilized Recalled AFV heads nowhere: a move it opens (to turn its turret) it may end, and the MPh ends (ASLRB D8.1)', () => {
+    const { engine, state } = game([t34('yM5', { immob: true }), { id: 'ge1', def: 'ge.467', side: 'ge', hex: 'yGG2' }]);
+    expect(why(engine, state, { type: 'endPhase' })).toBeNull();
+    expect(why(engine, state, { type: 'vmove.begin', vehicle: 't34' })).toBeNull();
+    let s = play(engine, state, { type: 'vmove.begin', vehicle: 't34' });
+    expect(steps(engine, s)).toEqual([]);
+    expect(engine.legalActions(s, 'ru').length).toBeGreaterThan(0);
+    expect(why(engine, s, { type: 'vmove.end' })).toBeNull();
+    s = play(engine, s, { type: 'vmove.end' });
+    expect(moveState(engine.env(s))).toBeFalsy();
+    expect(s.pieces['t34']!.loc).toEqual({ kind: 'hex', hex: 'yM5' });
+    // Through the rest of the turn into the next Russian MPh: still Recalled, still immobile, and the phase still ends.
+    for (let i = 0; i < 80 && !(s.turn === 2 && s.attacker === 'ru' && s.phase === 'MPh'); i++) {
+      const d = engine.currentDecision(s)!;
+      const legal = engine.legalActions(s, d.owner);
+      const pass = legal.find((a) => a.type === 'endPhase') ?? legal.find((a) => a.type === 'defPass') ?? legal.find((a) => /pass|end|done|skip/i.test(a.type)) ?? legal[0]!;
+      s = engine.submit(s, pass).state;
+    }
+    expect(s).toMatchObject({ turn: 2, attacker: 'ru', phase: 'MPh' });
+    expect(s.pieces['t34']!.tags).toMatchObject({ recall: true, immob: true });
+    expect(why(engine, s, { type: 'endPhase' })).toBeNull();
+  });
+
   it('the Movement Phase does not end until the Recalled AFV has moved; next turn it must go on again', () => {
     // A Stunned (crew unable to act) AFV is not held to it: it cannot move this Player Turn.
     const stunned = game([t34('yM5', { stun: 'fresh' })]);

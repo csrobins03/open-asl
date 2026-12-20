@@ -1,4 +1,5 @@
 import type { ScenarioDef, Weather, WindFrom } from '@asl/rules';
+import { t, type MessageKey } from '../i18n';
 
 /** Card-compass directions as clockwise degrees from the card's north. */
 const DIR_ANGLE: Record<WindFrom, number> = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
@@ -48,4 +49,18 @@ export function weatherFxKind(weather: Weather): WeatherFxKind {
     default:
       return null;
   }
+}
+
+/** The eight compass points, clockwise from north. */
+const POINT = ['game.compass.n', 'game.compass.ne', 'game.compass.e', 'game.compass.se', 'game.compass.s', 'game.compass.sw', 'game.compass.w', 'game.compass.nw'] as const satisfies readonly MessageKey[];
+
+/**
+ * The compass point a hexspine (0 to 5) points to, in the card's directions: those of the compass rose. On the board's
+ * own grid spine `k` points 30 + 60k degrees clockwise from the board's north; the scenario compass turns that to the
+ * card's north (card north may be board east), and the nearest of the eight points names it.
+ */
+export function spineCompass(scenario: Pick<ScenarioDef, 'compass'>, spine: number): string {
+  const cardToBoard = { N: 0, E: 90, S: 180, W: 270 }[scenario.compass?.N ?? 'N'];
+  const card = (((30 + 60 * spine - cardToBoard) % 360) + 360) % 360;
+  return t(POINT[Math.round(card / 45) % 8]!);
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Engine, GameState } from '@asl/engine';
 import { sk2CoreModules } from '../src/sk2';
 import { sk3CoreModules } from '../src/sk3';
-import { caChangeDrm, hullTurnFor, inCoveredArc, nearestSpine, spineChange, statics } from '../src';
+import { armamentTurnFor, caChangeDrm, hullTurnFor, inCoveredArc, nearestSpine, spineChange, statics } from '../src';
 import { T3, tcaOf } from '../src/sk3/status';
 import { T2 } from '../src/sk2/status';
 import { RU_VS_GE, act, makeEngine, type PieceSpec } from './fixtures';
@@ -74,6 +74,51 @@ describe('a bow MG turning the hull to fire (SK4 3.2.4, 3.3.2, 7.8)', () => {
     expect(labels(ev(r, 'sk1.fire.attack')[0]!)).toContain(`+${caChangeDrm('NT', spines)} Covered Arc change`);
   });
 
+  it('the BMG and CMG fired together turn the hull, the turret riding round, then the turret on if it must; the worst DRM applies (SK4 7.8)', () => {
+    // "If fired together the worst applicable CA DRM applies to the total attack ... These same principles apply to
+    // bow-mounted weapons if changing the VCA to fire. If the VCA changes, the TCA changes the same number of hexspines".
+    const mgs = ['pziv.bmg', 'pziv.cmg'];
+    const fp = (r: { events: { type: string; payload: unknown }[] }) => ev(r, 'sk1.fire.attack')[0]!['fp'];
+    const arcDrms = (r: { events: { type: string; payload: unknown }[] }) => labels(ev(r, 'sk1.fire.attack')[0]!).filter((l) => /Covered Arc change/.test(l));
+
+    // Hull and turret both facing spine 0; the squad in H9 lies outside both arcs. The hull turn alone brings both to bear.
+    const a = geGame([pziv('yM8'), squad('yH9')], Array(12).fill(3), 'PFPh');
+    const vca = spineFor(a.engine, a.state, 'yM8', 'yH9');
+    const hull = spineChange(0, vca);
+    expect(armamentTurnFor(a.engine.env(a.state), { sw: mgs, target: 'yH9' })).toEqual({ vca });
+    expect(refusal(a.engine, a.state, { type: 'fire', decl: { units: [], sw: mgs, target: 'yH9', tca: vca } })).toMatch(/BMG fires through the Vehicle Covered Arc/);
+    const r1 = act(a.engine, a.state, { type: 'fire', decl: { units: [], sw: mgs, target: 'yH9', vca } });
+    expect(fp(r1)).toBe(3 + 5);
+    expect(arcDrms(r1)).toEqual([`+${caChangeDrm('NT', hull)} Covered Arc change`]);
+    expect(r1.state.pieces['pziv']!.tags[T3.vca]).toBe(vca);
+    expect(tcaOf(a.engine.env(r1.state), r1.state.pieces['pziv']!)).toBe(vca);
+
+    // The turret pointing back over the engine deck: carried round, it still misses, and turns on from there.
+    const b = geGame([pziv('yM8', { ca: 3 }), squad('yH9')], Array(12).fill(3), 'PFPh');
+    const turns = armamentTurnFor(b.engine.env(b.state), { sw: mgs, target: 'yH9' })!;
+    expect(turns.vca).toBe(vca);
+    expect(turns.tca).toBeDefined();
+    const carried = (3 + vca) % 6;
+    const turret = spineChange(carried, turns.tca!);
+    expect(refusal(b.engine, b.state, { type: 'fire', decl: { units: [], sw: mgs, target: 'yH9', ...turns } })).toBeNull();
+    const r2 = act(b.engine, b.state, { type: 'fire', decl: { units: [], sw: mgs, target: 'yH9', ...turns } });
+    expect(fp(r2)).toBe(3 + 5);
+    const worst = Math.max(caChangeDrm('NT', hull), caChangeDrm('T', turret));
+    expect(arcDrms(r2)).toEqual([`+${worst} Covered Arc change`]);
+    expect(r2.state.pieces['pziv']!.tags[T3.vca]).toBe(vca);
+    expect(tcaOf(b.engine.env(r2.state), r2.state.pieces['pziv']!)).toBe(turns.tca);
+
+    // A turret turn alone never brings the BMG with it; the CMG alone still turns just the turret.
+    expect(armamentTurnFor(b.engine.env(b.state), { sw: ['pziv.cmg'], target: 'yH9' })).toEqual({ tca: expect.any(Number) });
+
+    // Into the next Player Turn: the turn records are gone, and the vehicle fires and is fired at as usual.
+    let s = toPhase(b.engine, r2.state, 'CCPh');
+    s = toPhase(b.engine, passDff(b.engine, act(b.engine, s, { type: 'endPhase' }).state), 'PFPh');
+    expect(s.attacker).toBe('ru');
+    for (const k of ['tcaTurnPhase', 'tcaTurnSpines', 'tcaTurnPaid', 'vcaTurnPhase', 'vcaTurnSpines', 'vcaTurnPaid']) expect(s.pieces['pziv']!.tags[k]).toBeUndefined();
+    expect(refusal(b.engine, s, { type: 'fire', decl: { units: ['sq'], sw: [], target: 'yM8' } })).toBeNull();
+  });
+
   it('an NT vehicle: the MA turning the hull first leaves the BMG the same NT penalty; a tank\'s turret weapons owe none', () => {
     const { engine, state } = geGame([stug('yM8'), squad('yH9')], Array(12).fill(3), 'PFPh');
     const ca = spineFor(engine, state, 'yM8', 'yH9');
@@ -110,7 +155,7 @@ describe('a bow MG turning the hull to fire (SK4 3.2.4, 3.3.2, 7.8)', () => {
     expect(refusal(engine, s, { type: 'vmove.bffMg', decl: { units: [], sw: ['pziv.bmg'], target: 'yH9', vca } })).toMatch(/turns its hull only by spending MP/);
     const p = geGame([pziv('yM8'), squad('yH9')], [], 'PFPh');
     expect(refusal(p.engine, p.state, { type: 'fire', decl: { units: [], sw: ['pziv.cmg'], target: 'yH9', vca } })).toMatch(/Only the bow-mounted weapons/);
-    expect(refusal(p.engine, p.state, { type: 'fire', decl: { units: [], sw: ['pziv.bmg'], target: 'yH9', vca, tca: vca } })).toMatch(/hull or the turret, not both/);
+    expect(refusal(p.engine, p.state, { type: 'fire', decl: { units: [], sw: ['pziv.bmg'], target: 'yH9', vca, tca: vca } })).toMatch(/both the hull and the turret only when its BMG fires with a turret weapon/);
     // Immobilized or Bogged: the hull may not turn (SK4 glossary, 7.6), for the BMG nor for an NT MA.
     for (const tag of [{ [T3.immob]: true }, { [T3.bog]: 'bogged' }] as Record<string, string | boolean>[]) {
       const t = geGame([pziv('yM8', tag), squad('yH9')], [], 'PFPh');

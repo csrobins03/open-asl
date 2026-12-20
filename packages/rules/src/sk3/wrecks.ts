@@ -2,14 +2,17 @@ import type { PieceId, RuleModule } from '@asl/engine';
 import { isVehicleDef, defOf, statics, vehiclesInHex } from '../common/pieces';
 import { pieceOf } from '../sk1/status';
 import { hexOfLoc } from '../common/location';
-import { isMovingTarget, isWreck, vehicle } from './status';
+import { inMotion, isMovingTarget, isWreck, vehicle } from './status';
+
+/** The phases of a Player Turn after its Advancing Fire Phase. */
+const AFTER_AFPH = new Set(['RtPh', 'APh', 'CCPh']);
 import { heightOf } from '../sk2/elevation';
 
 /*
  * AFVs and wrecks as terrain (SK4 7.4, 7.4.1): Infantry in a hex with a friendly AFV or a wreck get
  * +1 TEM when they have no other positive TEM (and FFMO does not apply to them); a same-level LOS
  * through (not into or out of) a hex holding an AFV or wreck is hindered +1. A Moving Target gives
- * neither until the Advancing Fire Phase after it stops.
+ * neither until it stops, and then only after the Advancing Fire Phase.
  */
 
 declare module '@asl/engine' {
@@ -32,9 +35,13 @@ export const wrecksModule: RuleModule = {
   summary: 'AFVs and wrecks as cover and as LOS Hindrances.',
   requires: ['sk1.terrain', 'sk1.fire', 'sk3.vehicles'],
   install(r) {
-    /** A vehicle or wreck in `hex` that counts as cover/hindrance now (not a Moving Target this turn). */
+    /**
+     * A vehicle or wreck in `hex` that counts as cover/hindrance now. A Moving Target gives none "until it stops and then
+     * only after the AFPh" (SK4 7.4): one that has stopped (not in Motion) counts again from the Rout Phase of the Player
+     * Turn it moved in.
+     */
     const coverAt = (env: Parameters<typeof vehiclesInHex>[0], hex: string, side?: string) =>
-      vehiclesInHex(env, hex, side).filter((v) => (isWreck(v) || !isMovingTarget(v)) && env.query('vehicle.isTerrain', { vehicle: v.id }, true));
+      vehiclesInHex(env, hex, side).filter((v) => (isWreck(v) || !isMovingTarget(v) || (!inMotion(v) && AFTER_AFPH.has(env.state.phase))) && env.query('vehicle.isTerrain', { vehicle: v.id }, true));
     /** The vehicles and wrecks of `hex` that give the +1 TEM: those of `coverAt` a rule does not exclude. */
     const tem = (env: Parameters<typeof vehiclesInHex>[0], hex: string) => coverAt(env, hex).filter((v) => env.query('vehicle.givesCover', { vehicle: v.id }, true));
     r.contribute({

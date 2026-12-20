@@ -408,6 +408,8 @@ export const lobby = {
   /** `day` is a date ("Mon, Dec 14"), `time` a time of day. */
   'lobby.gameListings.scheduleAt': 'Schedule {day}, {time}',
   'lobby.gameListings.pickStart': 'Pick a start time',
+  /** Above a window's start chips: the first and last start still open (`to` names its day when past midnight). */
+  'lobby.gameListings.startsBetween': 'starts {from} – {to}',
   'lobby.gameListings.playsUntil': 'Plays until about {time} your time.',
 
   'lobby.scenarioExplorer.january': 'January',

@@ -53,6 +53,7 @@ import {
   type TargetType,
 } from '@asl/rules';
 import { t, type MessageKey } from '../i18n';
+import { spineCompass } from './weatherView';
 import { latwToHit } from './counterNotes';
 import { mayDirect } from './heatOfBattle';
 import { targetDrmRange, targetOwnDrms } from './targetDrm';
@@ -112,9 +113,6 @@ export function caChangeFor(env: QueryEnv, gunId: PieceId, target: HexId, helper
   return nearestSpine(from.cube, coveredArc(g), to.cube);
 }
 
-/** The compass point of each hexspine, 0 to 5. */
-const COMPASS = ['game.ordnance.n', 'game.ordnance.ne', 'game.ordnance.se', 'game.ordnance.s', 'game.ordnance.sw', 'game.ordnance.nw'] as const satisfies readonly MessageKey[];
-
 /** "N5 / O5": the two hexes a Gun's hexspine points between, for naming a Covered Arc. */
 export function spineLabel(env: QueryEnv, gunHex: HexId, spine: number): string {
   const map = statics(env).map as HexGridMap;
@@ -122,7 +120,7 @@ export function spineLabel(env: QueryEnv, gunHex: HexId, spine: number): string 
   if (!h) return t('game.ordnance.spine', { spine });
   const [a, b] = arcNeighbours(h.cube, spine).map((c) => map.atCube(c)?.id);
   // From an offboard hex only the map side has names: say which way it points instead.
-  if (!a && !b) return t('game.ordnance.awayFromMap', { direction: t(COMPASS[spine]!) });
+  if (!a && !b) return t('game.ordnance.awayFromMap', { direction: spineCompass(statics(env).scenario, spine) });
   const name = (id: HexId | undefined) => (id ? hexName(env, id) : t('game.ordnance.off'));
   return `${name(a)} / ${name(b)}`;
 }

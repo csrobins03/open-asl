@@ -289,6 +289,16 @@ export const vehicleFireModule: RuleModule = {
         return 'Only vehicles are in the target hex: use the Vehicle Target Type (or the Area Target Type)';
       },
     });
+    // A circled B# (SK4 7.2.1): Low Ammo before a malfunction, and the MA disabled under it.
+    r.contribute({
+      id: 'sk3.ordnance.lowAmmo',
+      query: 'ordnance.lowAmmo',
+      when: (sc, env) => !!vehicle(env, pieceOf(env, sc.weapon)),
+      apply: (_v, sc, env) => {
+        const p = pieceOf(env, sc.weapon);
+        return vehicle(env, p)!.ma?.lowAmmo ? { circled: true, under: p.tags[T3.lowAmmo] === true } : null;
+      },
+    });
     // The MA's breakdown number: its printed B# (12 when none), one less under Low Ammo (SK4 7.2.1).
     r.contribute({
       id: 'sk3.sw.breakdown.ma',

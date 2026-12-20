@@ -1,17 +1,17 @@
 import { hexOfLoc } from '../common/location';
 import { isFireTargetFor } from '../sk1/known';
-import type { Action, Ctx, Piece, PieceId, QueryEnv, RuleModule } from '@asl/engine';
+import type { Action, Ctx, HexId, Piece, PieceId, QueryEnv, RuleModule } from '@asl/engine';
 import { defOf, hexOf, statics, swHeldBy } from '../common/pieces';
 import { PHASE_DECISION } from '../common/turn';
 import { FP, firedAt, isRofShot, type FireAttackCtx, type FireDeclaration, type FireMode, type FirePart, type ResolveFireFn } from '../sk1/fire';
 import { moveState, movingInfo, moveInternals } from '../sk1/movement';
-import { fireMarker, pieceOf, setTags, sw, vehicleIfe } from '../sk1/status';
+import { T, fireMarker, inMelee, pieceOf, setTags, sw, vehicleIfe } from '../sk1/status';
 import { isWoodsRoad, terrainOf } from '../sk1/terrain';
 import { SPINES, caChangeDrm, inCoveredArc, nearestSpine, spineChange } from '../sk2/arc';
 import { OP, woodsBuildingOrRubble, type OrdnanceFireFn, type ShotCtx } from '../sk2/ordnance';
 import { ACQ_CLEAR, acqClearOf, T2, caTurnedIllegal, coveredArc, ordnanceOf } from '../sk2/status';
 import type { VehicleDef } from '../common/statics';
-import { BOW_TURN, FIRED_PHASE, T3, crewCanAct, firePhaseKeyOf, firedThisPhase, inMotion, isCe, isWreck, stunWord, tcaOf, vcaOf, vehicle, type VehicleMgKind } from './status';
+import { BOW_TURN, FIRED_PHASE, T3, crewCanAct, firePhaseKeyOf, firedThisPhase, inMotion, isCe, isWreck, stunWord, tcaOf, vcaOf, vehicle, vehicleMgs, type VehicleMgKind } from './status';
 import { recallPrepRefusal } from './recall';
 import { hullTurnRefusal, movingVehicle, turnRiskingBog, closeTerrain } from './vehicleMove';
 import { firerNonStoppedVehicle, maRmgRefusal } from './vehicleFire';
@@ -188,6 +188,42 @@ export function hullTurnFor(env: QueryEnv, decl: Pick<FireDeclaration, 'sw' | 't
 }
 
 /**
+ * The turns a vehicle's MG/IFE attack makes for all its weapons to bear on `target` (SK4 7.8): the hull for a BMG outside
+ * the VCA, the turret carried round with it, then the turret on from there for the CMG/RMG/IFE that still miss; the
+ * turret alone when the BMG bears or does not fire. Empty when everything bears; null when some weapon cannot be brought
+ * to bear in one attack.
+ */
+export function armamentTurnFor(env: QueryEnv, decl: Pick<FireDeclaration, 'sw' | 'target'>): { tca?: number; vca?: number } | null {
+  const bw = bowWeapons(env, decl.sw);
+  const tw = turretWeapons(env, decl.sw);
+  const bmg = !!bw && decl.sw.some((id) => vehicleMgOf(env, id)?.kind === 'bmg');
+  if (!bmg || !tw || tw.v.id !== bw!.v.id) {
+    const tca = turretTurnFor(env, decl);
+    if (tca !== undefined) return { tca };
+    const vca = hullTurnFor(env, decl);
+    return vca !== undefined ? { vca } : {};
+  }
+  const v = bw!.v;
+  const at = hexOf(env.state, v);
+  const map = statics(env).map;
+  const me = at ? map.hex(at) : undefined;
+  const target = map.hex(hexOfLoc(decl.target));
+  if (!me || !target || at === decl.target) return {};
+  const vca0 = vcaOf(v);
+  const vca = inCoveredArc(me.cube, vca0, target.cube) ? vca0 : nearestSpine(me.cube, vca0, target.cube);
+  if (vca === null || vca === undefined) return null;
+  const carried = (tcaOf(env, v) + vca - vca0 + SPINES) % SPINES;
+  const d = vehicle(env, v)!;
+  const bears = (t: number) => tw.ids.every((id) => inCoveredArc(me.cube, vehicleMgOf(env, id)?.kind === 'rmg' ? rmgSpine(d, t) : t, target.cube));
+  let tca: number | undefined;
+  if (!bears(carried)) {
+    for (let t = 0; t < SPINES; t++) if (bears(t) && (tca === undefined || spineChange(carried, t) < spineChange(carried, tca))) tca = t;
+    if (tca === undefined) return null;
+  }
+  return { ...(vca !== vca0 ? { vca } : {}), ...(tca !== undefined ? { tca } : {}) };
+}
+
+/**
  * Why a vehicle MG may not fire now whatever its target (disabled, or barred by the crew's posture: the AAMG only
  * Crew Exposed, SK4 7.8; ASLRB D1.83), or null. The wheel offers only the MGs this passes.
  */
@@ -245,12 +281,17 @@ export function vehicleMgIllegal(env: QueryEnv, decl: FireDeclaration, mode: Fir
   const me = map.hex(at)!;
   // Turning the turret to fire (SK4 3.2.4: a CMG "may ... change its CA prior to firing (and suffer the resulting ...
   // IFT ... Firer Based penalties)"): the CMG/RMG and the MA's IFE then fire through the new TCA.
-  if (decl.tca !== undefined && decl.vca !== undefined) return 'One attack turns the hull or the turret, not both';
+  // Both turns in one attack: the BMG's hull turn carries the turret round, which then turns on for its own weapons
+  // (SK4 7.8: "If the VCA changes, the TCA changes the same number of hexspines relative to the VCA"; "If fired together
+  // the worst applicable CA DRM applies to the total attack").
+  if (decl.tca !== undefined && decl.vca !== undefined && !(mgs.some((x) => x.mg!.kind === 'bmg') && (ife.length || mgs.some((x) => x.mg!.kind === 'cmg' || x.mg!.kind === 'rmg'))))
+    return 'One attack turns both the hull and the turret only when its BMG fires with a turret weapon';
+  const carried = decl.vca !== undefined ? (tcaOf(env, v) + decl.vca - vcaOf(v) + 6) % 6 : tcaOf(env, v);
   if (decl.tca !== undefined) {
     if (!Number.isInteger(decl.tca) || decl.tca < 0 || decl.tca > 5) return 'The turret turns to a hexspine 0-5';
     if (d.turret === 'NT') return 'This vehicle has no turret: its weapons turn with the hull';
     if (mode === 'bounding') return 'In its MPh a vehicle turns its turret before firing (no Covered Arc change DRM)';
-    if (decl.tca === tcaOf(env, v)) return 'The turret already points that way';
+    if (decl.tca === carried) return 'The turret already points that way';
     if (!ife.length && !mgs.some((x) => x.mg!.kind === 'cmg' || x.mg!.kind === 'rmg')) return 'Only the turret weapons (CMG, RMG, MA) turn with the turret';
   }
   // Turning the hull to fire (SK4 3.2.4: a BMG "may ... change its CA prior to firing"; 3.3.2: "A TCA/VCA may also be
@@ -267,7 +308,7 @@ export function vehicleMgIllegal(env: QueryEnv, decl: FireDeclaration, mode: Fir
     if (never) return never;
   }
   const vca = decl.vca ?? vcaOf(v);
-  const tca = decl.tca ?? (decl.vca !== undefined ? (tcaOf(env, v) + decl.vca - vcaOf(v) + 6) % 6 : tcaOf(env, v));
+  const tca = decl.tca ?? carried;
   for (const { id, mg } of mgs) {
     const kind = mg!.kind;
     const unavailable = vehicleMgUnavailable(env, id);
@@ -300,6 +341,35 @@ export function vehicleMgIllegal(env: QueryEnv, decl: FireDeclaration, mode: Fir
   return armamentFgIllegal(env, v.id, decl, mode, !!moving);
 }
 
+/**
+ * Whether a vehicle may interdict a rout into `hex` (SK1 3.6, SK4 3.6): "A unit in Melee cannot interdict, nor can a
+ * unit/Weapon which has any form of halved FP or positive DRM (e.g., ... a BU vehicle's MA, a Motion vehicle or a Gun/MA
+ * that must change its CA)". A vehicle MG firing outside its current CA adds the Covered Arc change DRM (SK4 7.8: "BMG =
+ * NT, CMG/RMG = T or ST"), so only a MG whose own arc already holds the hex counts: the BMG through the VCA, the CMG
+ * through the TCA, a turret RMG through its own (`rmgSpine`); the AAMG fires all round, only while CE. Beyond its normal
+ * range a MG's FP is halved. The MA counts only CE (BU it adds +1), within its CA and 16 hexes.
+ */
+export function vehicleMayInterdict(env: QueryEnv, id: PieceId, hex: HexId): boolean {
+  const v = pieceOf(env, id);
+  const d = vehicle(env, v);
+  const at = hexOf(env.state, v);
+  if (!d || !at || inMotion(v) || !crewCanAct(v) || inMelee(env, at)) return false;
+  const map = statics(env).map;
+  const me = map.hex(at);
+  const to = map.hex(hex);
+  if (!me || !to) return false;
+  const dist = map.distance(at, hex);
+  const bears = (spine: number) => at === hex || inCoveredArc(me.cube, spine, to.cube);
+  const tca = tcaOf(env, v);
+  for (const [kind, mg] of Object.entries(vehicleMgs(env, v.id)) as [VehicleMgKind, Piece | undefined][]) {
+    if (!mg || mg.tags[T.malf] || vehicleMgUnavailable(env, mg.id)) continue;
+    const def = sw(env, mg);
+    if (!def || def.fp < 1 || def.range < dist) continue;
+    if (kind === 'aamg' || bears(kind === 'bmg' ? vcaOf(v) : kind === 'rmg' ? rmgSpine(d, tca) : tca)) return true;
+  }
+  return !!d.ma && isCe(v) && !v.tags[T.malf] && !v.tags[T3.maDisabled] && dist < 17 && bears(tca);
+}
+
 export const vehicleMgModule: RuleModule = {
   id: 'sk3.vehicleMg',
   ref: 'SK4 3.3.2.2, 7.8',
@@ -307,6 +377,14 @@ export const vehicleMgModule: RuleModule = {
   requires: ['sk1.fire', 'sk2.ordnance', 'sk3.vehicleMove'],
   install(r) {
     r.contribute({ id: 'sk3.fire.illegal.vehicle-mg', query: 'fire.illegal', apply: (v, { decl, mode, side, moving }, env) => v ?? vehicleMgIllegal(env, decl, mode, side, moving) });
+    // Interdiction by vehicles (SK1 3.6, SK4 3.6): the base rule's CX and pinned checks are for Infantry; a vehicle
+    // interdicts by a weapon that would fire with no positive DRM (`vehicleMayInterdict`).
+    r.contribute({
+      id: 'sk3.rout.interdictor',
+      query: 'rout.canInterdict',
+      when: ({ interdictor }, env) => !!vehicle(env, pieceOf(env, interdictor)),
+      apply: (_v, { interdictor, hex }, env) => vehicleMayInterdict(env, interdictor, hex),
+    });
     // A vehicle MG whose arc misses the target is offered with the turn that brings it to bear: the turret for a CMG or
     // RMG, the hull for the BMG (SK4 3.2.4: it "may ... change its CA prior to firing"; 7.8), never in its own MPh
     // (3.3.2). The availability of Defensive First Fire and every candidate list are built from these.
@@ -336,8 +414,12 @@ export const vehicleMgModule: RuleModule = {
       const tw = mode === 'bounding' ? null : turretWeapons(ctx, declared.sw);
       const bw = mode === 'bounding' ? null : bowWeapons(ctx, declared.sw);
       let decl = declared;
+      // The turns this attack makes: the hull first (the turret riding round with it), then the turret on from there;
+      // fired together, the worst applicable Covered Arc DRM applies to the whole attack (SK4 7.8).
+      let hullSpines = 0;
+      let turretSpines = 0;
+      const turns: NonNullable<FireDeclaration['caChange']>[] = [];
       if (bw && declared.vca !== undefined) {
-        // The hull turns first, the turret riding round with it (SK4 7.8), then the attack pays the NT case 8 for it.
         // In woods or a building each hexspine takes a Bog Check (SK4 7.6; ASLRB D8.2): bogging stops the hull, and
         // the attack is not made.
         const v = bw.v;
@@ -346,20 +428,23 @@ export const vehicleMgModule: RuleModule = {
         const hex = hexOf(ctx.state, v);
         const reached = closeTerrain(ctx, hex) ? turnRiskingBog(ctx, v, hex!, declared.vca) : { vca: declared.vca, bogged: false };
         const delta = (reached.vca - from + 6) % 6;
-        const spines = spineChange(from, declared.vca);
-        ctx.emit('sk3.vehicle.hullTurnToFire', { vehicle: v.id, from, to: reached.vca, spines, bogged: reached.bogged });
+        hullSpines = spineChange(from, declared.vca);
+        ctx.emit('sk3.vehicle.hullTurnToFire', { vehicle: v.id, from, to: reached.vca, spines: hullSpines, bogged: reached.bogged });
         setTags(ctx, v.id, { [T3.vca]: reached.vca, [T2.ca]: turreted(ctx, v) ? (tca0 + delta) % 6 : reached.vca });
         if (reached.vca !== declared.vca) return { column: null, dr: [0, 0], cowered: false, results: {}, rofKept: [], malfunctioned: [], residualFp: 0 };
-        const { vca: _vca, ...rest } = declared;
-        decl = { ...rest, caChange: { weapon: v.id, spines, mount: 'NT' } };
+        turns.push({ weapon: v.id, spines: hullSpines, mount: 'NT' });
       }
       if (tw && declared.tca !== undefined) {
-        // The MGs' own turn comes first, then the attack pays for it as a Gun's IFE does (case 8, doubled in a building).
+        // The MGs' own turn (from where the hull carried the turret), paid as a Gun's IFE pays (case 8, doubled in a building).
         const from = tcaOf(ctx, tw.v);
-        const spines = spineChange(from, declared.tca);
-        ctx.emit('sk2.gun.ca', { gun: tw.v.id, from, to: declared.tca, spines, reason: 'fire' });
-        const { tca: _tca, ...rest } = declared;
-        decl = { ...rest, caChange: { weapon: tw.v.id, spines, mount: vehicle(ctx, tw.v)!.turret } };
+        turretSpines = spineChange(from, declared.tca);
+        ctx.emit('sk2.gun.ca', { gun: tw.v.id, from, to: declared.tca, spines: turretSpines, reason: 'fire' });
+        turns.push({ weapon: tw.v.id, spines: turretSpines, mount: vehicle(ctx, tw.v)!.turret });
+      }
+      if (turns.length) {
+        const { tca: _tca, vca: _vca, ...rest } = declared;
+        const worst = turns.reduce((a, b) => (caChangeDrm(b.mount, b.spines) > caChangeDrm(a.mount, a.spines) ? b : a));
+        decl = { ...rest, caChange: worst };
       }
       const out = next!(ctx, decl, mode, opts);
       // ASLRB D1.82 (`FIRED_PHASE`): the phase the MA's IFE or a turret RMG fired in.
@@ -379,11 +464,12 @@ export const vehicleMgModule: RuleModule = {
       }
       // The hull turned for this attack (a bow weapon's own turn, or an NT MA's IFE fired with a new CA), or it paid.
       // (An NT MA's IFE fired with a new CA turned the hull through the ordnance rules, which recorded it with the VCA.)
-      if (bw && ctx.state.pieces[bw.v.id]?.loc.kind === 'hex') recordTurn(ctx, bw.v.id, BOW, bw.ids, declared.vca !== undefined && decl.caChange?.weapon === bw.v.id ? decl.caChange.spines : 0);
+      if (bw && ctx.state.pieces[bw.v.id]?.loc.kind === 'hex') recordTurn(ctx, bw.v.id, BOW, bw.ids, declared.vca !== undefined ? hullSpines : 0);
       if (tw && ctx.state.pieces[tw.v.id]?.loc.kind === 'hex') {
-        if (decl.caChange && decl.caChange.spines > 0 && decl.caChange.weapon === tw.v.id && declared.vca === undefined) {
+        const own = declared.tca !== undefined ? turretSpines : declared.vca === undefined && decl.caChange && decl.caChange.weapon === tw.v.id ? decl.caChange.spines : 0;
+        if (own > 0) {
           // The turret turned for this attack (the MGs' own turn, or the MA's IFE fired with a new CA).
-          setTags(ctx, tw.v.id, { [TURN.phase]: phaseKey(ctx), [TURN.spines]: decl.caChange.spines, [TURN.paid]: tw.ids.join(',') });
+          setTags(ctx, tw.v.id, { [TURN.phase]: phaseKey(ctx), [TURN.spines]: own, [TURN.paid]: tw.ids.join(',') });
         } else {
           const turn = turnThisPhase(ctx, pieceOf(ctx, tw.v.id));
           if (turn) setTags(ctx, tw.v.id, { [TURN.paid]: [...new Set([...turn.paid, ...tw.ids])].join(',') });
@@ -426,10 +512,14 @@ export const vehicleMgModule: RuleModule = {
       return out;
     });
     // Case 8 on the IFT for the MGs' own turn, as declared (previews); once resolving, the turn is a `caChange`.
-    const turnOf = (env: QueryEnv, attack: FireAttackCtx) => {
+    // Declared together, the hull's turn and the turret's after it: the worst DRM applies to the attack (SK4 7.8).
+    const turretOwn = (env: QueryEnv, attack: FireAttackCtx) => {
       const tw = turretWeapons(env, attack.parts.map((p) => p.piece));
-      return tw && attack.tca !== undefined ? turretDrm(env, tw.v, spineChange(tcaOf(env, tw.v), attack.tca)) : 0;
+      if (!tw || attack.tca === undefined) return 0;
+      const from = attack.vca !== undefined ? (tcaOf(env, tw.v) + attack.vca - vcaOf(tw.v) + 6) % 6 : tcaOf(env, tw.v);
+      return turretDrm(env, tw.v, spineChange(from, attack.tca));
     };
+    const turnOf = (env: QueryEnv, attack: FireAttackCtx) => (turretOwn(env, attack) > hullOwn(env, attack) ? turretOwn(env, attack) : 0);
     r.contribute({
       id: 'sk3.drm.turret-turn',
       query: 'fire.drm',
@@ -462,10 +552,11 @@ export const vehicleMgModule: RuleModule = {
       apply: (v, { attack }, env) => v + owedBowIft(env, attack),
     });
     // Case 8 on the IFT for a bow weapon's own hull turn, as declared (previews); once resolving, the turn is a `caChange`.
-    const hullTurnOf = (env: QueryEnv, attack: FireAttackCtx) => {
+    function hullOwn(env: QueryEnv, attack: FireAttackCtx): number {
       const bw = bowWeapons(env, attack.parts.map((p) => p.piece));
       return bw && attack.vca !== undefined ? hullDrm(env, bw.v, spineChange(vcaOf(bw.v), attack.vca)) : 0;
-    };
+    }
+    const hullTurnOf = (env: QueryEnv, attack: FireAttackCtx) => (hullOwn(env, attack) >= turretOwn(env, attack) ? hullOwn(env, attack) : 0);
     r.contribute({
       id: 'sk3.drm.hull-turn',
       query: 'fire.drm',

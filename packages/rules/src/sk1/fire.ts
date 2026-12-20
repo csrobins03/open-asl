@@ -1,5 +1,5 @@
 import type { Ctx, HexId, Piece, PieceId, QueryEnv, QueryResult, RuleModule, SideId } from '@asl/engine';
-import { isMmcDef, byId, defOf, hexOf, isVehicleDef, otherSide, personnelAt, statics, swHeldBy, unitsAt, vehiclesAt } from '../common/pieces';
+import { isMmcDef, byId, defOf, hexOf, isGunDef, isVehicleDef, otherSide, personnelAt, statics, swHeldBy, unitsAt, vehiclesAt } from '../common/pieces';
 import type { IftResult, Mount, SwDef } from '../common/statics';
 import { adjacentLocs, hexOfLoc, locExists, locOf, type LocId } from '../common/location';
 import { P as MP, casualtyMc, eliminate, type AfterOriginalTwoFn, type CasualtyFn, type CheckGroupFn, type CheckOutcome, type CheckUnitFn, type FailMcFn, type FlushFn, type RandomSelectFn, type UnitFn } from './morale';
@@ -660,6 +660,15 @@ const vehicleArmament = (env: QueryEnv, id: PieceId): boolean => {
   const p = env.state.pieces[id];
   return !!p && ((p.loc.kind === 'hex' && !!vehicleIfe(env, p)) || !!sw(env, p)?.fixed);
 };
+/**
+ * A part that never joins its Location's Mandatory Fire Group (SK1 1.2.4, ASLRB A7.55): a vehicle's own armament, which
+ * forms Fire Groups only with itself (SK4 7.8), and a Gun firing its IFE, which "may not form a FG with other units"
+ * (SK4 6.8; ASLRB C2.29). Its attack binds none of the other units of its Location, and none of theirs binds it.
+ */
+const outsideHexFg = (env: QueryEnv, id: PieceId): boolean => {
+  const p = env.state.pieces[id];
+  return vehicleArmament(env, id) || (!!p && isGunDef(defOf(env, p)));
+};
 const firerLoc = (env: QueryEnv, id: PieceId): LocId => locOf(env.state, pieceOf(env, id))!;
 /**
  * The Location a fire part is fired from, which its LOS is traced from (ASLRB A6.1: the firer's own Location, its height
@@ -707,6 +716,16 @@ export const swFiredEarlier = (env: QueryEnv, holder: PieceId, now: PieceId[]): 
  * (Q&A to A7.351 & C13.31; to A7.352 & A8.4, a HS that fired its PSK in the MPh may not fire a PF in the DFPh). A SW only
  * marked, as a unit firing again flips all its SW to Final Fire (SK1 3.3.1), has not been used.
  */
+/**
+ * A unit that used a SW this Player Turn and so forfeits its own FP in an attack on `targetHex` (SK1 4.0): the forfeit
+ * does not apply to SFF, FPF, or Final Fire vs an adjacent hex.
+ */
+const ownFpForfeited = (env: QueryEnv, p: Piece, mode: FireMode, targetHex: HexId): boolean => {
+  if (!p.tags[T.ownFpForfeit]) return false;
+  const at = hexOf(env.state, p);
+  const adjacent = !!at && statics(env).map.distance(at, targetHex) === 1;
+  return !(mode === 'subsequentFirst' || mode === 'fpf' || (mode === 'final' && adjacent));
+};
 /** The SW ids a unit's `swUsed` tag lists (a comma-separated string, as tags are scalars). */
 const swUsedBy = (p: Piece | undefined): PieceId[] => (typeof p?.tags[T.swUsed] === 'string' && p.tags[T.swUsed] ? String(p.tags[T.swUsed]).split(',') : []);
 
@@ -1623,14 +1642,7 @@ function basicIllegal(env: QueryEnv, decl: FireDeclaration, mode: FireMode, side
     const p = env.state.pieces[id];
     if (!p || p.side !== side) return `${id} is not yours`;
     if (!inherentOf(env, p)) return `${id} has no inherent FP to fire`;
-    // SK1 4.0: the forfeit does not apply to SFF, FPF, or Final Fire vs an adjacent hex.
-    if (p.tags[T.ownFpForfeit]) {
-      const at = hexOf(env.state, p);
-      const adjacent = !!at && statics(env).map.distance(at, targetHex) === 1;
-      if (!(mode === 'subsequentFirst' || mode === 'fpf' || (mode === 'final' && adjacent))) {
-        return `${id} forfeited its own FP this Player Turn`;
-      }
-    }
+    if (ownFpForfeited(env, p, mode, targetHex)) return `${id} forfeited its own FP this Player Turn`;
     firers.add(id);
   }
   const swByHolder = new Map<PieceId, PieceId[]>();
@@ -1878,11 +1890,11 @@ function basicIllegal(env: QueryEnv, decl: FireDeclaration, mode: FireMode, side
   const exp = moving ? expenditureKey(env) : undefined;
   for (const hex of locs) {
     // A vehicle's IFE and MGs never join the other units in their hex, so their attacks bind only each other (sk3.vehicleMg),
-    // whichever fired first (SK4 7.8: they form Fire Groups only with each other).
-    if ([...decl.units, ...decl.sw].filter((id) => firerLoc(env, id) === hex).every((id) => vehicleArmament(env, id))) continue;
+    // whichever fired first (SK4 7.8: they form Fire Groups only with each other); a Gun's IFE joins nobody (SK4 6.8).
+    if ([...decl.units, ...decl.sw].filter((id) => firerLoc(env, id) === hex).every((id) => outsideHexFg(env, id))) continue;
     // "A SMC may attack alone with a MOL without combining into a FG" (ASLRB A22.611): his Location binds no Fire Group.
     if (decl.mol !== undefined && smcMolAlone(env, decl, hex)) continue;
-    const used =log.pairs[pairKey(hex, fgTarget(decl), exp)]?.filter((id) => !(env.state.pieces[id] && isFt(env, id)) && !vehicleArmament(env, id));
+    const used = log.pairs[pairKey(hex, fgTarget(decl), exp)]?.filter((id) => !(env.state.pieces[id] && isFt(env, id)) && !outsideHexFg(env, id));
     if (used?.length === 0) continue;
     if (used && exp && !hasFt) {
       // Defensive First Fire, Subsequent First Fire and FPF alike: MF spent at once (two to enter a building) are one
@@ -1893,7 +1905,7 @@ function basicIllegal(env: QueryEnv, decl: FireDeclaration, mode: FireMode, side
       const times = (id: PieceId) => used.filter((u) => u === id).length;
       const most = Math.max(...used.map(times));
       // Only this Location's units: those of another hex of a multi-hex FG answer to their own Location's record.
-      const late = [...decl.units, ...decl.sw, ...(decl.mol !== undefined && !decl.units.includes(decl.mol) ? [decl.mol] : [])].filter((id) => firerLoc(env, id) === hex && !(env.state.pieces[id] && isFt(env, id)) && !vehicleArmament(env, id) && times(id) < most);
+      const late = [...decl.units, ...decl.sw, ...(decl.mol !== undefined && !decl.units.includes(decl.mol) ? [decl.mol] : [])].filter((id) => firerLoc(env, id) === hex && !(env.state.pieces[id] && isFt(env, id)) && !outsideHexFg(env, id) && times(id) < most);
       if (late.length) return `Units in ${hex} already fired at this stack on this MF expenditure without ${late.join(', ')} (must form one Fire Group)`;
       continue;
     }
@@ -2713,7 +2725,9 @@ export function simpleDeclarations(env: QueryEnv, side: SideId, targets: LocId[]
       // Likewise a unit that cannot reach the target itself, a 5-2-7 six hexes from it, stays out while its LMG
       // fires (or enemies walk past an LMG in range that is never offered the shot).
       const reaches = (id: PieceId) => !env.query('fire.illegal', { decl: { units: [id], sw: [], target: t }, mode, side, ...(moving ? { moving } : {}) }, null);
-      const base: FireDeclaration = { units: units.filter((id) => !forfeits(id) && (iftSw.length === 0 || reaches(id))), sw: iftSw, target: t };
+      // A unit whose own FP is already forfeit this Player Turn (a crew that fired its Gun's IFE) stays out too, so the rest of
+      // its Location still fires (SK1 4.0; SK4 6.8: that IFE shot formed no Fire Group with them).
+      const base: FireDeclaration = { units: units.filter((id) => !forfeits(id) && !ownFpForfeited(env, pieceOf(env, id), mode, hexOfLoc(t)) && (iftSw.length === 0 || reaches(id))), sw: iftSw, target: t };
       // Each FT fires alone (SK1 4.2), at the Location or predesignating an enemy vehicle there (SK4 4.2): a leader
       // holding one is the stack's only firer, and with no FT attack offered he was never asked to First Fire it.
       const fts = sws.filter((id) => sw(env, pieceOf(env, id))?.type === 'FT');

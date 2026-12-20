@@ -411,6 +411,8 @@ export const fx = {
   'fx.useGameFx.gunMalfunction': 'GUN MALFUNCTION',
   'fx.useGameFx.removed': 'removed',
   'fx.useGameFx.malfunctioned': 'malfunctioned',
+  'fx.useGameFx.lowAmmo': 'LOW AMMO',
+  'fx.useGameFx.lowAmmoAffected': 'low on ammo',
   'fx.useGameFx.gunDestroyed': 'GUN DESTROYED',
   'fx.useGameFx.destroyed': 'destroyed',
   'fx.useGameFx.captured': 'CAPTURED',

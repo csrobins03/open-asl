@@ -1430,6 +1430,12 @@ export function useGameFx(env: QueryEnv, log: LoggedEvent[], decision: Decision 
           affected(gun, p['removed'] ? t('fx.useGameFx.removed') : t('fx.useGameFx.malfunctioned'), 'bad');
           break;
         }
+        case 'sk2.gun.lowAmmo': {
+          const gun = p['gun'] as PieceId;
+          unitText(gun, t('fx.useGameFx.lowAmmo'), 0xffb74d, true, 'hit.break');
+          affected(gun, t('fx.useGameFx.lowAmmoAffected'), 'bad');
+          break;
+        }
         case 'sk2.gun.destroyed': {
           const gun = p['gun'] as PieceId;
           unitText(gun, t('fx.useGameFx.gunDestroyed'), 0xff3b30, true, 'hit.kia');
