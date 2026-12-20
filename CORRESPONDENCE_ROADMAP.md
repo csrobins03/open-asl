@@ -143,6 +143,28 @@ unlock earlier decisions. A new submission gets its own eligibility check.
 and edited, review requires consent, and neither retries nor reconnects allow a player
 to reverse a revealed result or walk backward through a queue.
 
+#### Future option for unranked games — Friendly undo
+
+Keep the **Strict** policy above for the pilot. Later, consider letting both players
+agree at match creation to **Friendly** undo. Evaluate Friendly as the default for
+unranked games after playtesting.
+
+Friendly would let a player request reversal of the latest manual decision even
+after a result is revealed, for example a shot at the wrong squad. The ordinary
+withdrawal rules still apply before disclosure.
+
+- Require explicit consent from both players. Show the action and its effects to
+  each player within their existing visibility limits. If hidden information was
+  revealed, warn that reversing the board cannot erase what either player learned.
+- Pause playback until approval, refusal or cancellation. Keep the one-step limit
+  across reconnects. Never undo an automatic pass or reopen an earlier decision.
+- On approval, restore the prior board and random generator state so repeating the
+  identical shot produces the same dice. Issue a fresh revision, invalidate stale
+  drafts and permanently log the reversal without exposing private information.
+- Before rollout, test changed targets and fire groups after a reversal. A player
+  who knows the next roll could use it for a different action. Decide whether
+  those changes need additional limits.
+
 #### Standing pass orders for Rally
 
 - Let a player opt in ahead of time to passing on selected optional Rally actions. During log review, show the pending order at the position where the choice arises. Allow the player to override it and act instead.
