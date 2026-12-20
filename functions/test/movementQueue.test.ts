@@ -94,6 +94,7 @@ it('keeps multiple shots together and hands back before the next step', () => {
   j = answer(j, 'yP5');
   expect(j.exchange?.prompt).toBe('yO7');
   expect(project(j, 'a')).toEqual(mover);
+  expect(() => advanceJournal(j, 'am', { kind: 'requestWithdrawal', confirmed: true })).toThrow();
   j = answer(j, 'yP1');
   expect(j.exchange?.prompt).toBe('yO7');
   j = answer(j);

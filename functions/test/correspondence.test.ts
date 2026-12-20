@@ -80,3 +80,29 @@ it('preserves submitted orders privately and retires provisional work on accepta
   expect(accepted.exchange).toBeNull();
   expect(accepted.count).toBe(6);
 });
+
+it('requires confirmed consent after opening and freezes both seats until resolution', () => {
+  const request = { kind: 'requestWithdrawal', confirmed: true } as const;
+  expect(() => advanceJournal(sent, 'am', request)).toThrow();
+  expect(() => advanceJournal(opened, 'ge', request)).toThrow();
+  const pending = advanceJournal(opened, 'am', request);
+  expect(project(pending, 'b')).toMatchObject({ withdrawal: 'pending', turn: false });
+  expect(() =>
+    advanceJournal(pending, 'ge', {
+      kind: 'answer',
+      nextPrompt: null,
+      response: { actions: [], moverText: '', defenderText: '' },
+    }),
+  ).toThrow();
+  expect(() => advanceJournal(pending, 'am', { kind: 'approveWithdrawal' })).toThrow();
+  const refused = advanceJournal(pending, 'ge', { kind: 'refuseWithdrawal' });
+  expect(() => advanceJournal(refused, 'am', request)).toThrow();
+  const cancelled = advanceJournal(pending, 'am', { kind: 'cancelWithdrawal' });
+  expect(project(cancelled, 'b').turn).toBe(true);
+  const restored = advanceJournal(pending, 'ge', { kind: 'approveWithdrawal' });
+  expect(project(restored, 'a')).toMatchObject({ stage: 'idle', groups, turn: true });
+  expect(project(restored, 'b')).not.toHaveProperty('groups');
+  expect(() => advanceJournal(restored, 'am', { kind: 'withdraw' })).toThrow();
+  for (const state of [first, done, advanceJournal(done, 'am', { kind: 'reveal' })])
+    expect(() => advanceJournal(state, 'am', request)).toThrow();
+});

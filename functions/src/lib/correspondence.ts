@@ -31,6 +31,7 @@ interface Response {
   defenderText: string;
 }
 interface Exchange {
+  undo?: 'pending' | 'refused';
   schedule?: Schedule;
   mover: string;
   defender: string;
@@ -63,6 +64,8 @@ export type Transition =
   | { kind: 'shot'; action: Action }
   | { kind: 'open' }
   | { kind: 'withdraw' }
+  | { kind: 'requestWithdrawal'; confirmed: true }
+  | { kind: 'approveWithdrawal' | 'refuseWithdrawal' | 'cancelWithdrawal' }
   | { kind: 'answer'; response: Response; nextPrompt: string | null }
   | { kind: 'reveal' }
   | { kind: 'orders'; orders: Order[] }
@@ -121,10 +124,12 @@ export function project(j: Journal, uid: string) {
   const side = seat(j, uid),
     x = j.exchange;
   const base = {
+    side,
     runtime: j.runtime,
     revision: j.revisions[side]!,
     decisionId: j.decisionId,
-    turn: j.actor === side,
+    turn: j.actor === side && x?.undo !== 'pending',
+    ...(x?.undo ? { withdrawal: x.undo } : {}),
     orders: j.orders[side] ?? [],
   };
   if (!x)
@@ -151,7 +156,13 @@ export function project(j: Journal, uid: string) {
 }
 
 export function advanceJournal(j: Journal, side: string, change: Transition): Journal {
-  if (change.kind === 'withdraw') return withdraw(j, side);
+  if (change.kind === 'withdraw') {
+    if (!j.exchange || j.exchange.mover !== side || j.exchange.opened)
+      throw Error('Immediate withdrawal unavailable');
+    return restoreQueue(j, j.exchange);
+  }
+  if (change.kind === 'requestWithdrawal' || j.exchange?.undo === 'pending')
+    return withdrawalDecision(j, side, change);
   if (j.actor !== side) throw Error('Wrong actor');
   const x = j.exchange;
   const privateEdit =
@@ -304,9 +315,32 @@ export async function updateJournal(
     return project(next, uid);
   });
 }
-function withdraw(j: Journal, side: string): Journal {
-  if (!j.exchange || j.exchange.mover !== side || j.exchange.opened)
-    throw Error('Immediate withdrawal unavailable');
+// An open prompt is the limit. Even a private pass or an unfinished volley
+// closes consent. Do not expose the opponent's progress in the waiting view.
+function withdrawalDecision(j: Journal, side: string, change: Transition): Journal {
+  const x = j.exchange;
+  if (!x?.opened || !x.prompt || x.responses.length || x.schedule?.volley.length)
+    throw Error('Withdrawal unavailable');
+  const pending = x.undo === 'pending';
+  if (pending && side === x.defender && change.kind === 'approveWithdrawal')
+    return restoreQueue(j, x);
+  const request =
+    change.kind === 'requestWithdrawal' && change.confirmed === true && side === x.mover && !x.undo;
+  const cancel = pending && side === x.mover && change.kind === 'cancelWithdrawal';
+  const refuse = pending && side === x.defender && change.kind === 'refuseWithdrawal';
+  if (!request && !cancel && !refuse) throw Error('Withdrawal unavailable');
+  const revisions = Object.fromEntries(Object.entries(j.revisions).map(([id, n]) => [id, n + 1]));
+  return {
+    ...j,
+    version: j.version + 1,
+    revision: j.revision + 1,
+    revisions,
+    exchange: { ...x, undo: request ? 'pending' : refuse ? 'refused' : undefined },
+  };
+}
+
+function restoreQueue(j: Journal, x: Exchange): Journal {
+  const side = x.mover;
   const revisions = Object.fromEntries(Object.entries(j.revisions).map(([id, n]) => [id, n + 1]));
   return {
     ...j,
@@ -314,7 +348,7 @@ function withdraw(j: Journal, side: string): Journal {
     actor: side,
     revision: j.revision + 1,
     version: j.version + 1,
-    returned: { owner: side, groups: j.exchange.groups },
+    returned: { owner: side, groups: x.groups },
     exchange: null,
   };
 }

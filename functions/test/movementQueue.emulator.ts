@@ -84,11 +84,26 @@ async function check() {
     assert(!JSON.stringify(view).includes('secret-'));
     assert(!JSON.stringify(view).includes(seed));
     await assert.rejects(call('a', 'withdraw', { revision: sent.revision }));
+    await assert.rejects(call('a', 'requestWithdrawal', { revision: sent.revision }));
+    const requested = await call('a', 'requestWithdrawal', {
+      revision: sent.revision,
+      confirmed: true,
+    });
+    const paused = await call('b', 'read');
+    assert.equal(paused.withdrawal, 'pending');
+    assert(!paused.options && !paused.snapshot);
+    await assert.rejects(call('b', 'answer', { revision: paused.revision, option: 0 }));
+    await assert.rejects(call('a', 'approveWithdrawal', { revision: requested.revision }));
+    await call('a', 'cancelWithdrawal', { revision: requested.revision });
+    view = await call('b', 'read');
     const waiting = await call('a', 'read');
     const pass = () => view.options.find((o: { type: string }) => o.type === 'defPass').index;
     const first = { id: randomUUID(), revision: view.revision, option: pass() };
     view = await call('b', 'answer', first);
     assert.deepEqual(await call('b', 'answer', first), view);
+    await assert.rejects(
+      call('a', 'requestWithdrawal', { revision: waiting.revision, confirmed: true }),
+    );
     await assert.rejects(call('b', 'answer', { ...first, id: randomUUID() }));
     for (let i = 0; i < 2; i++)
       view = await call('b', 'answer', { revision: view.revision, option: pass() });
@@ -112,6 +127,7 @@ async function check() {
     assert.equal((await ref.collection(COL.actions).get()).size, count);
     const commit = { revision: review.revision, id: randomUUID() };
     const result = await call('a', 'commit', commit);
+    assert.equal(result.confirmedBoard.pieces[groups[0]!.units[0]!].loc.hex, 'yO7');
     assert.deepEqual(result.groups[0].path, ['yN6']);
     assert.deepEqual(await call('a', 'commit', commit), result);
     assert.equal((await ref.collection(COL.actions).get()).size, result.count);

@@ -1,13 +1,14 @@
 import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { decodeRecordedAction } from '@asl/content';
-import type { Action } from '@asl/engine';
+import type { Action, GameState } from '@asl/engine';
 import { COL, actionDocId, type MatchDoc, type MatchActionDoc } from '@asl/platform';
 import { REPLAYS, db, now } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { summaryOf } from './lib/scenarios';
 import { replayStoredMatch } from './lib/recordingRuntime';
 import {
+  snapshotsOf,
   stepsOf,
   viewersOf,
   opaqueDecisionId,
@@ -37,7 +38,19 @@ import {
 
 interface Command {
   matchId: string;
-  kind: 'read' | 'submit' | 'open' | 'withdraw' | 'answer' | 'reveal' | 'commit';
+  confirmed?: boolean;
+  kind:
+    | 'requestWithdrawal'
+    | 'approveWithdrawal'
+    | 'refuseWithdrawal'
+    | 'cancelWithdrawal'
+    | 'read'
+    | 'submit'
+    | 'open'
+    | 'withdraw'
+    | 'answer'
+    | 'reveal'
+    | 'commit';
   count: number;
   revision: number;
   id: string;
@@ -128,6 +141,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     requirePilot(doc.get('seq') === j.count && Number.isSafeInteger(doc.get('eventSeq')));
     bases[doc.id] = doc.get('eventSeq') as number;
   }
+  let committedBoard: GameState | undefined;
   function commit(prefix: Action[], remaining?: Group[]) {
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
     const d = engine.currentDecision(accepted.state);
@@ -149,6 +163,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       });
     });
     writeSteps(tx, ref, accepted.steps);
+    committedBoard = accepted.snapshots.find((v) => v.viewer === side)!.state;
     writeSnapshots(tx, ref, accepted.snapshots);
     tx.update(ref, {
       actionCount: accepted.count,
@@ -177,12 +192,20 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
             : commit(plan.schedule.tail);
           break;
         }
+        case 'requestWithdrawal':
+          requirePilot(cmd.confirmed === true);
+          j = advanceJournal(j, side, { kind: cmd.kind, confirmed: true });
+          break;
+        case 'approveWithdrawal':
+        case 'refuseWithdrawal':
+        case 'cancelWithdrawal':
         case 'open':
         case 'withdraw':
         case 'reveal':
           j = advanceJournal(j, side, { kind: cmd.kind });
           break;
         case 'answer':
+          requirePilot(j.exchange?.undo !== 'pending');
           j = advanceJournal(j, side, respond(game, j, side, cmd.option!));
           break;
         case 'commit': {
@@ -200,7 +223,13 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   }
   const view = { ...project(j, uid), count: j.count };
   const visible = provisional(j, side);
-  if (!visible.length) return view;
+  if (!visible.length || j.exchange?.undo === 'pending')
+    return {
+      ...view,
+      confirmedBoard:
+        committedBoard ??
+        snapshotsOf(engine, state, j.count, [{ side, viewer: side }], seed, bases)[0]!.state,
+    };
   const current = playback(game, visible, j.count, seed, bases, [{ side, viewer: side }]);
   const options =
     j.exchange?.defender === side && j.exchange.prompt
