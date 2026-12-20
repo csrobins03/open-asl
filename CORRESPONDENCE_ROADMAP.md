@@ -2,7 +2,7 @@
 
 **Status** — Phase 2 storage development on `draft/correspondence`. Live play is unchanged.
 
-**Goal** — Two friends can play a Starter Kit infantry game at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
+**Goal** — Two friends can play a game from any Starter Kit at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
 
 ## What the players should experience
 
@@ -16,6 +16,21 @@ The maintainer described a VASL-style play-by-email approach on Discord, as rela
 | Resume | The mover records a new path from the position immediately after that shot. | Both seats resume from the same confirmed history. |
 
 The example assumes the mover stops **before** viewing the later shot. A player cannot unlearn a revealed response. Define the point at which viewing the next step commits the previous one before implementing rollback.
+
+## How this compares with VASL PBEM
+
+[VASL’s introduction, section 3](https://vasl.info/intro.htm) describes a play-by-email convention. The mover logs movement costs and the defender steps through the file, stopping to fire at the current expenditure. Advancing gives up that opportunity. VASL relies on fair play to prevent looking ahead. Our server should release only the current step and visible history.
+
+VASL recommends rolling routine checks for the opponent and continuing after harmless fire. Players may skip a pinned or broken unit’s remaining moves and review independent moves. They return the file when residual fire threatens the next mover, a key loss changes the plan or they are unsure. Our engine can resolve automatic checks, but it cannot judge which squad mattered to the plan.
+
+The example above stops on a pin but lets the defender see B’s route through O8 before the mover can reconsider A at O7. Discarding B’s attack cannot erase that knowledge.
+
+### Handoff options to test
+
+- **Return after fire.** Try this first. After a shot, hold the queue at the same expenditure. Resolve checks and let the defender take any further legal shots there until they pass or the engine closes the opportunity. Respect intervening mandatory decisions. Return the complete sequence to the mover before revealing another step, even if every shot missed. Keep the unplayed queue private and ready to continue or edit. Revalidate it against the resulting board.
+- **Standing instructions for later.** Let the mover authorize continuation by outcome, for example a clean miss or a passed morale check (MC) with no change to the mover. Treat new residual fire separately. Even an unharmed squad may leave a dangerous route for the next unit. Pause by default and always return before revealing a step that would enter that residual fire. Stop on a pin, break, invalid move, required choice or unclassified result. Evaluate the whole sequence before continuing.
+
+Compare handoffs, paths the mover must rebuild and future moves exposed under each policy. With A at O7, verify that the first policy keeps B private and that continuing the saved plan requires no re-entry.
 
 ## Current behavior and code map
 
@@ -53,13 +68,22 @@ exercise stores both roles together. Never use it for private multiplayer play.
   and accept. The test compares the final state with the same moves submitted individually.
   Counting each change of responsible player, 15 First Fire decisions mean 30 handoffs in
   step-by-step play and two in this exchange. That comparison comes from engine decisions.
-- **Forced stop** — Reset and follow the suggested responses. Fire from P5 at O7, then from P1 at O8.
-  The first mover passes its morale check. B pins on the tenth step. Accept the exchange and check
+- **Forced stop** — Refresh, choose **Send for review** and pass except for **Fire from P5** against A at O7 (step 4) and **Fire from P1** against B at O8 (step 10).
+  In **Review responses**, use **Continue review** to reach each shot. Look for
+  `4+3 · 3+1 · Continues` (attack roll and A’s passed MC), then `Pinned` for B.
+  The prototype shows dice and outcomes without separate MC or PIN check labels. Accept the exchange and check
   that C is still available. Its path never appears during defensive review.
 - **Partial reuse** — Repeat the two shots. When the mover reaches O7, choose **Resume here**
   before revealing the later shot. Uncheck B, retain A and C, and change A's continuation to O6.
   C keeps its original path. The first attack remains in the confirmed log. B's provisional pin
   is discarded. Sending the revision starts fresh defensive review.
+
+#### Next prototype
+
+- Put the exercise, suggested actions and expected results on screen. Identify the active group, expenditure and next group in the mover’s queue. Label each attack, check, roll and outcome so players can distinguish a passed MC from a miss.
+- Start with an empty queue. Select individual counters or a legal stack on the board, plot a path, add another group, reorder, edit and remove moves. Make order, start and end hexes, costs and invalidated paths readable. Use engine decisions for selection and legality as the prototype grows beyond fixed groups.
+- Replace the preset firing button with board selection of firers, weapons and targets. Never advertise an eligible firing hex on a production button. Exercise multiple attacks at one expenditure and show residual fire before resuming.
+- Defer two mover-only aids until the basic queue is readable. Allow an overlay of all planned paths and private playback of the draft before submission. Neither should expose future movement to the defender.
 
 #### Incremental checks
 
@@ -103,7 +127,7 @@ same device without losing work or learning anything beyond the authorized revie
 See the [Phase 2 investigation](docs/correspondence-phase-2.md) for the decision audit, setup recovery findings and proposed storage design.
 See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the separate development fixture at `/?fixture=rally`, the action inventory and measured handoffs.
 
-- Restrict the pilot to opt-in, unranked SK1 matches. Enforce eligibility on the server.
+- Open the pilot to opt-in, unranked matches across the full Starter Kit range. Cover infantry, guns, vehicles and concealed units. Fall back to individual engine decisions whenever a move cannot be queued safely. Enforce eligibility on the server.
 - In every phase, automatically pass only when the engine confirms that passing or finishing is the sole legal choice. Record the reason in the log and continue without confirmation, undo, a clock handoff or an alert. If eligibility is uncertain, stop for the player.
 - For example, skip the defender's Rally turn if nothing is available. Stop for an optional recovery, even if no unit can rally. Never skip a mandatory rout.
 - Store ordered movement intentions against the confirmed sequence and rules runtime. Simulate passes locally only while the path is legal. Stop at any unsupported decision or unresolved random outcome.
@@ -114,7 +138,7 @@ See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the se
 
 ### 3. Review responses, resume safely and support one-step undo
 
-- Allow the mover to stop after a revealed shot. Preserve its outcome and all accepted effects. Supersede only unaccepted actions. Never rewrite confirmed history.
+- Allow the mover to stop after reviewing all fire at an expenditure. Preserve its outcome and all accepted effects. Supersede only unaccepted actions. Never rewrite confirmed history.
 - Persist the review position, next actor and revision. Reject stale tabs. Make repeated submissions safe after a network retry. Rebuild from the last confirmed state and verify the accepted sequence against replay.
 - Test a miss followed by a route change, residual fire, rate of fire, weapon malfunction, multiple attacks, a broken mover, and reconnecting on either side of each handoff.
 
@@ -184,7 +208,7 @@ withdrawal rules still apply before disclosure.
 
 - **Fairness** — Decide which events force a stop and what the defender learns if a later response is discarded. Prevent retries from changing dice or revealing future random results. Keep ranked play out of scope until these issues are settled.
 - **Compatibility** — Hold the test revision fixed for each game. Check the archived runtime on resume. If unavailable, preserve the save and explain the incompatibility. Test an engine upgrade before promising long-lived games.
-- **Privacy** — Test unauthorized seat access, spectators, logs and replay. Avoid timing or notification clues about hidden units. Use S30's hidden guns and crews as an exclusion test before considering later Starter Kits.
+- **Privacy** — Test unauthorized seat access, spectators, logs and replay. Avoid timing or notification clues about hidden units. Use S30 to verify that hidden guns and crews stay private until legally revealed.
 - **Cost** — Measure document reads, writes, function time and bytes per exchange, including cold resumes. Compare with the same movement in Live. Consider private checkpoints only if replay cost warrants them. Avoid polling while players are away.
 
 ## Review workflow
