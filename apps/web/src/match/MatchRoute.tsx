@@ -1,3 +1,4 @@
+import { retireSetup, setupKey } from '../game/setupRecovery';
 import { refreshStaleGame } from '../diagnostics/gameRecovery';
 import { prepareRecording } from './recordingRuntime';
 import { decodeRecordedAction } from '@asl/content';
@@ -410,6 +411,11 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const [report, setReport] = useState<ShownReport | null>(null);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
+  const storageKey = mySide && session.state.rulesetId === 'asl-sk1' ? setupKey(user.uid, matchId, mySide) : null;
+  useEffect(() => {
+    if (storageKey && session.ready && !session.sending && !session.replayError && !session.loadError)
+      retireSetup(storageKey, session.state.seq);
+  }, [storageKey, session.ready, session.sending, session.replayError, session.loadError, session.state.seq]);
 
   if (session.loadError) return <Gate title={t('match.matchRoute.unavailable')} text={session.loadError} />;
   if (session.replayError && match.recording) return <Gate title={t('match.matchRoute.savedUnavailable')} text={`${session.replayError} ${t('match.matchRoute.preserved')}`} />;
@@ -465,7 +471,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
 
   return (
     <>
-      <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
+      <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey } : {}), canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
       <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''}`}>
         {mySide ? (
           <span>

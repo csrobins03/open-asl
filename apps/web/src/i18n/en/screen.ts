@@ -83,6 +83,9 @@ export const screen = {
     'A weapon must be set up with a unit of its group: place one in that hex first',
   /** `why` is the rules' reason. */
   'screen.setup.autoPlaceRefused': 'Cannot auto-place the rest: {why}',
+  'screen.setup.localSaved': 'Setup is saved in this browser until confirmed.',
+  'screen.setup.localConflict': 'Setup changed in another tab. Edits here are not saved. Reload to see the saved setup.',
+  'screen.setup.localUnavailable': 'This browser cannot save setup. Keep this tab open until you confirm.',
   'screen.setup.autoPlaceNoFit': 'Cannot fit the remaining units around the ones already placed',
   'screen.setup.confirm': 'Confirm setup',
   'screen.setup.setDcFirst':
