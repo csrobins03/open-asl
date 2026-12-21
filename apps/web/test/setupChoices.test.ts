@@ -1,6 +1,9 @@
+import { setupPreview } from '../src/game/setupPreview';
+import { setupHip } from '../src/game/gunHip';
 import { it, expect } from 'vitest';
 import {
   scenarioById,
+  SK_S30,
   DEMO_PACIFIC_SCENARIO,
   DEMO_VEHICLES_SCENARIO,
   DEMO_SCENARIO,
@@ -178,4 +181,26 @@ it('refuses corrupt facing data', () => {
   const { open, weapons } = exercise(scenarioById('demo-gun-line')!);
   open().save({ pending: {}, swAssign: {}, hidden: [], choices: { ca: { [weapons[0]!.id]: 6 } } });
   expect(open().draft).toBeNull();
+});
+
+it('S30 restores HIP guns and crews privately and shares only public weapons', () => {
+  const { weapons, env, check, open } = exercise(SK_S30);
+  const guns = weapons.filter((w) => w.defId === 'ge.AT75L').map((w) => w.id);
+  check({ ca: { [guns[0]!]: 2 } });
+  const { pending, swAssign } = open().draft!;
+  const hexes = Object.fromEntries(guns.map((id) => [id, pending[swAssign[id]!]!]));
+  const hip = setupHip(env, guns, hexes, new Set());
+  expect(hip.size).toBeGreaterThan(0);
+  const [privateWeapon, publicWeapon] = weapons
+    .filter((w) => !guns.includes(w.id))
+    .map((w) => w.id);
+  const concealed = swAssign[privateWeapon!]!;
+  const shared = setupPreview(pending, swAssign, hip, [concealed]);
+  for (const id of [...hip, privateWeapon!]) {
+    expect(shared[id]).toBeUndefined();
+    expect(shared[swAssign[id]!]).toBeUndefined();
+  }
+  expect(shared[publicWeapon!]).toBeTruthy();
+  expect(shared[publicWeapon!]).toEqual(pending[swAssign[publicWeapon!]!]);
+  expect(open().draft?.choices?.ca).toEqual({ [guns[0]!]: 2 });
 });

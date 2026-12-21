@@ -1,3 +1,4 @@
+import { finishSetups } from '../game/setupStorage';
 import { retireSetup, setupKey } from '../game/setupRecovery';
 import { refreshStaleGame } from '../diagnostics/gameRecovery';
 import { prepareRecording } from './recordingRuntime';
@@ -42,6 +43,12 @@ const myAwards = (match: MatchDoc, uid: string) => match.awards?.[uid] ?? null;
 export function MatchRoute() {
   const { id } = useParams<{ id: string }>();
   const { user } = useMember();
+  // A route or account change must not render the last board under the new draft key.
+  return <MatchBoard key={JSON.stringify([user.uid, id])} id={id} />;
+}
+
+function MatchBoard({ id }: { id?: string }) {
+  const { user } = useMember();
   const [loaded, setLoaded] = useState<Loaded | { error: string } | null>(null);
   // Bumped to read the recording again (a hotseat board that fell behind another device).
   const [generation, setGeneration] = useState(0);
@@ -63,6 +70,7 @@ export function MatchRoute() {
         if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
         const match = snap.data() as MatchDoc | undefined;
         if (!match) return setLoaded({ error: t('match.matchRoute.noSuchMatch') });
+        finishSetups(user.uid, id, match);
         const scenario = scenarioForMatch(match);
         if (!scenario) return setLoaded({ error: t('match.matchRoute.unknownScenario', { id: match.scenarioId }) });
         if (first) {
@@ -82,7 +90,7 @@ export function MatchRoute() {
       (e) => setLoaded({ error: e.message }),
     );
     return () => { live = false; stop(); };
-  }, [id, generation]);
+  }, [id, generation, user.uid]);
 
   if (!id || !loaded) return <Splash text={t('match.matchRoute.unpacking')} />;
   if ('error' in loaded) return <Gate title={t('match.matchRoute.unavailable')} text={loaded.error} />;
@@ -133,7 +141,8 @@ const scoreFailure = (scored: string): string | null => (scored === 'pending' ||
  * The gate for a recording that no longer replays. A seated player can end the match here: it is
  * voided on the server (no result, no rating change, nothing counted against anyone).
  */
-function OutdatedGate({ matchId, text, canEnd }: { matchId: string; text: string; canEnd: boolean }) {
+function OutdatedGate({ match, matchId, text, canEnd }: { match: MatchDoc; matchId: string; text: string; canEnd: boolean }) {
+  const { user } = useMember();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +150,8 @@ function OutdatedGate({ matchId, text, canEnd }: { matchId: string; text: string
     setBusy(true);
     setError(null);
     try {
-      await api('leaveMatch', { matchId, reason: 'ruleset' });
+      const { status } = await api('leaveMatch', { matchId, reason: 'ruleset' });
+      finishSetups(user.uid, matchId, { seats: match.seats, status });
       navigate('/app');
     } catch (e) {
       setError(errorOf(e).message);
@@ -177,7 +187,7 @@ function HotseatMatch({ matchId, match, scenario, actions, runtimeId, onReload }
   // Development builds: `?fixture=<id>` starts the game at a dev fixture position.
   const fixtureError = useDevFixture(session);
   if (session.replayError && match.recording) return <Gate title={t('match.matchRoute.savedUnavailable')} text={`${session.replayError} ${t('match.matchRoute.preserved')}`} />;
-  if (session.replayError) return <OutdatedGate matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active'} />;
+  if (session.replayError) return <OutdatedGate match={match} matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active'} />;
   return (
     <>
       <GameScreen scenario={scenario} players={seatNames(match)} session={session} matchId={matchId} onQuit={() => navigate('/app')} aar={aarCue(matchId, match, scored === 'done' || match.status === 'complete', scoreFailure(scored))} awards={myAwards(match, user.uid)} />
@@ -250,7 +260,7 @@ function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload 
   const computer = useComputerOpponent(played, match.scenarioId, match.balance, match.status === 'active' && !lock ? ai : null, { paused: revealing, speed, onMove: (ms) => (thinkMs.current = ms), campaign: match.campaign ?? null });
   const session: Session = { ...played, mySide: match.status === 'active' ? mySide : null, undo: () => {}, canUndo: false, pings: computer.pings };
   if (session.replayError && match.recording) return <Gate title={t('match.matchRoute.savedUnavailable')} text={`${session.replayError} ${t('match.matchRoute.preserved')}`} />;
-  if (session.replayError) return <OutdatedGate matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active'} />;
+  if (session.replayError) return <OutdatedGate match={match} matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active'} />;
   const sideName = (s: string | undefined) => (s ? (scenario.sides.find((x) => x.side === s)?.name ?? s) : '');
   const theirTurn = session.engine.currentDecision(session.state)?.owner === ai?.side;
   // A season battle may be conceded only from half its Player Turns on (the server checks the recording itself).
@@ -262,7 +272,8 @@ function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload 
   const concede = async () => {
     setConceding('busy');
     try {
-      await api('leaveMatch', { matchId });
+      const { status } = await api('leaveMatch', { matchId });
+      finishSetups(user.uid, matchId, { seats: match.seats, status });
       navigate(match.campaign ? '/app/starter-kit/season' : '/app');
     } catch (e) {
       setConcedeError(errorOf(e).message);
@@ -450,7 +461,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
 
   if (session.loadError) return <Gate title={t('match.matchRoute.unavailable')} text={session.loadError} />;
   if (session.replayError && match.recording) return <Gate title={t('match.matchRoute.savedUnavailable')} text={`${session.replayError} ${t('match.matchRoute.preserved')}`} />;
-  if (session.replayError) return <OutdatedGate matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active' && mySide !== null} />;
+  if (session.replayError) return <OutdatedGate match={match} matchId={matchId} text={`${session.replayError} ${t('match.matchRoute.oldRules')}`} canEnd={match.status === 'active' && mySide !== null} />;
   if (!session.ready) return <Splash text={t('match.publicReplay.readingPosition')} />;
   // Ended without the engine reaching a result: a concession.
   if (match.status !== 'active' && !session.state.result) return <WaitingRoom matchId={matchId} match={match} scenario={scenario} />;
@@ -492,7 +503,8 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const concede = async () => {
     setConceding('busy');
     try {
-      await api('leaveMatch', { matchId });
+      const { status } = await api('leaveMatch', { matchId });
+      finishSetups(user.uid, matchId, { seats: match.seats, status });
       setConceding(null);
     } catch (e) {
       setConcedeError(errorOf(e).message);

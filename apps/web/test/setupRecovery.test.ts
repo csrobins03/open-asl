@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { newGame, SK_S7 } from '@asl/content';
 import { piecesToPlace, swHeldBy, defaultPlacement, defaultSwAssignment } from '@asl/rules';
 import { openSetup, retireSetup, setupKey } from '../src/game/setupRecovery';
@@ -94,4 +94,67 @@ it('keeps the board usable if browser storage is blocked', () => {
   });
   expect(tab.draft).toBeNull();
   expect(tab.save(draft)).toBe('unavailable');
+});
+
+it('keeps two identical S7 matches and two accounts independent, even across stale tabs', () => {
+  const { open, key, store, draft, d } = table();
+  const other = setupKey('player', 'other', d.owner);
+  const guest = setupKey('guest', 'room', d.owner);
+  const a = open(),
+    b = open(other),
+    c = open(guest);
+  a.save(draft);
+  b.save({ ...draft, swAssign: {} });
+  c.save({ ...draft, hidden: Object.keys(draft.pending) });
+  expect(open(key).draft).toEqual(draft);
+  expect(open(other).draft?.swAssign).toEqual({});
+  expect(open(guest).draft?.hidden).toEqual(Object.keys(draft.pending));
+  const stale = open();
+  open().save({ ...draft, swAssign: {} });
+  expect(stale.save(draft)).toBe('conflict');
+  expect(open().draft?.swAssign).toEqual({});
+  store.setItem(guest, store.getItem(key)!);
+  expect(open(guest).draft).toBeNull();
+});
+
+it('expires exactly 30 days after the last change, without refreshing on render', () => {
+  const { open, key, store, draft } = table();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  try {
+    const tab = open();
+    tab.save(draft);
+    const first = store.getItem(key);
+    clock.mockReturnValue(2000);
+    open().save(draft);
+    expect(store.getItem(key)).toBe(first);
+    tab.save({ ...draft, swAssign: {} });
+    expect(JSON.parse(store.getItem(key)!).modifiedAt).toBe(2000);
+    clock.mockReturnValue(2000 + 30 * 86400000 - 1);
+    expect(open().draft).toBeTruthy();
+    clock.mockReturnValue(2000 + 30 * 86400000);
+    expect(open().draft).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('ignores malformed metadata and never restores against a different live decision', () => {
+  const { open, key, store, draft, d, env, units, weapons } = table();
+  open().save(draft);
+  const saved = JSON.parse(store.getItem(key)!);
+  for (const patch of [
+    { modifiedAt: 'yesterday' },
+    { seq: '99999' },
+    { kind: 'phase' },
+    { choices: { openGuns: 42 } },
+  ]) {
+    store.setItem(key, JSON.stringify({ ...saved, ...patch }));
+    expect(open().draft).toBeNull();
+    expect(open().current()).toBe(true);
+  }
+  store.setItem(key, JSON.stringify({ ...saved, decisionId: 'different' }));
+  const { engine } = newGame(SK_S7, 'reconnect');
+  expect(
+    openSetup(key, env, { ...d, id: 'different' }, units, weapons, store, engine).draft,
+  ).toBeNull();
 });

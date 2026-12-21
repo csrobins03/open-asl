@@ -1,6 +1,6 @@
 import { withSetupForts } from './game/setupChoices';
 import { openSetup } from './game/setupRecovery';
-import { previewTheirWeapons } from './game/setupPreview';
+import { previewTheirWeapons, setupPreview } from './game/setupPreview';
 import { reserveWeaponAssignments } from './game/setupReserve';
 import { orderUnits } from './game/orderUnits';
 import { declaredFireMarker } from './game/fireMarkers';
@@ -1491,17 +1491,13 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
     // it. So: HIP-capable Guns (SK4 6.4) with their crews, units a special rule hides or lets hide (S23 SSR 1, the
     // Japanese 10%), and units in Concealment Terrain (SK4 8.3).
     const hipGuns = new Set([...pendingHip, ...gunTodo.filter((g) => hipAllowed(g.id)).map((g) => g.id)]);
-    const secret = new Set([
-      ...[...hipGuns].map((g) => swAssign[g]).filter((u): u is PieceId => !!u),
+    const placements = setupPreview(pending, swAssign, hipGuns, [
       ...pendingConcealed,
       ...hiddenByRule,
       ...Object.keys(pending).filter((id) => hideable(id) || concealable(id)),
     ]);
-    const shownPending = Object.fromEntries(Object.entries(pending).filter(([id]) => !secret.has(id)));
-    // Placed weapons go too (for the opponent's view of our tray), unless hidden or carried by a unit kept back.
-    const shownSw = Object.fromEntries(Object.entries(swHexes).filter(([sw]) => !hipGuns.has(sw) && !secret.has(swAssign[sw]!)));
     // Full ASL: "the first side sets up out of vision of his opponent" (ASLRB A12.12): no draft is shown at all.
-    session.publishDraft(placing && statics.scenario.ruleset !== 'full-asl' ? { decisionId: placing.id, placements: { ...shownPending, ...shownSw } } : null, storageKey ? recovery?.current : undefined);
+    session.publishDraft(placing && statics.scenario.ruleset !== 'full-asl' ? { decisionId: placing.id, placements } : null, storageKey ? recovery?.current : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [placing?.id, pending, openGuns, hiddenFlipped, pendingConcealed, swAssign, swHexes, storageKey, recovery, saveStatus]);
   /** Who this screen shows the game to (`screenViewer`): 'all' shows everything, hidden units included. */
