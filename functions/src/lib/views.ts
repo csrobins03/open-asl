@@ -32,6 +32,7 @@ export interface ViewSnapshot {
 }
 
 export interface ViewStep {
+  rallyNotes?: string[];
   automaticReason?: string;
   viewer: string;
   seq: number;

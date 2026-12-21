@@ -173,7 +173,7 @@ it.each(['getItem', 'setItem', 'removeItem'] as const)(
   },
 );
 
-it('sweeps movement after a week and retires all local match drafts for just the signed-in seat', () => {
+it('sweeps movement and Rally orders after a week and retires all local match drafts for just the signed-in seat', () => {
   const scope = {
     uid: 'host',
     side: 'ge',
@@ -201,6 +201,8 @@ it('sweeps movement after a week and retires all local match drafts for just the
   sweepDrafts();
   expect(localStorage.getItem(movement.key)).toBeNull();
   expect(localStorage.getItem(exercise.key)).toBeNull();
+  expect(localStorage.getItem(orders.key)).toBeNull();
+  openDraft({ ...scope, kind: 'orders' }, (x) => x).save(['B']);
   expect(localStorage.getItem(orders.key)).toBeTruthy();
   finishDrafts('host', 'table', {
     seats: { ge: { uid: 'host', displayName: 'host' } },

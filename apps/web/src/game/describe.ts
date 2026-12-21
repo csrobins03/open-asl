@@ -3322,6 +3322,8 @@ export function describeEvents(env: QueryEnv, events: LoggedEvent[], viewer: Sid
         break;
       }
     }
+    const notes = (e as LoggedEvent & { rallyNotes?: string[] }).rallyNotes;
+    for (const text of notes ?? []) out.push({ seq: e.seq, kind: 'info', text });
   }
   // A Sniper attack called for by a DR (ASLRB A14.1), or forfeited by a pinned Sniper (A14.31), is told after the line of the
   // DR that called it and its results: the activation is noted as the DR is rolled, before the attack it belongs to is told.

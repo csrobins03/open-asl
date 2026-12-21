@@ -318,6 +318,7 @@ export interface ViewDoc {
 
 /** matches/{matchId}/views/{viewer}/steps/{seq}: the events of action `seq` as the viewer may see them, JSON-encoded. */
 export interface ViewStepDoc {
+  rallyNotes?: string[];
   automaticReason?: string;
   seq: number;
   /** The side that played the action. */

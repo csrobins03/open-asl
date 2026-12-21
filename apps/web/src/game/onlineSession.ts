@@ -87,6 +87,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
             const events = JSON.parse(s.json) as LoggedEvent[];
             // Attach display metadata without inserting an event or changing replay numbering.
             if (s.automaticReason && events[0]) Object.assign(events[0], { automaticSide: s.side });
+            if (s.rallyNotes && events.length) Object.assign(events[events.length - 1]!, { rallyNotes: s.rallyNotes });
             next.set(s.seq, { side: s.side, events });
           }
           return next;

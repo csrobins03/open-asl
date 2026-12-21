@@ -1,4 +1,7 @@
-import { automaticPasses, emptyRallyReason } from './lib/automaticPass';
+import { planRef } from './rallyOrders';
+import { executeRally } from './lib/rallyOrders';
+import type { SavedRally } from '@asl/content';
+import { automaticPasses, emptyRallyReason, reviewedRuntime } from './lib/automaticPass';
 import { journalRef, type Journal } from './lib/correspondence';
 import { requireRuntimeRelease, activeRuntimeId } from './lib/runtimeRelease';
 import { replayStoredMatch, runtimes } from './lib/recordingRuntime';
@@ -116,6 +119,26 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
   const manualSeq = before.actionCount + 1;
   const automatic = before.pace === 'daily' && before.competition === 'friendly' && usesViews(before) && !usesRoom(before)
     ? automaticPasses(pos.engine, next.state, pos.runtimeId) : [];
+  // Detect entry into defender Rally, including an automatically finished attacker turn.
+  const first = automatic[0];
+  const passedAttacker = first?.action.side === next.state.attacker;
+  const rally = passedAttacker ? first.transition.state : next.state;
+  const owner = !rally.result && rally.phase === 'RPh' ? pos.engine.currentDecision(rally) : null;
+  const incoming = owner?.kind === 'phase' && owner.owner !== rally.attacker &&
+    (pos.state.phase !== 'RPh' || decision.owner === rally.attacker || passedAttacker);
+  const orders = incoming && before.pace === 'daily' && before.competition === 'friendly' &&
+    usesViews(before) && pos.runtimeId === reviewedRuntime
+    ? await planRef(matchId, owner.owner).get() : null;
+  const rallyNotes = new Map<number, string[]>();
+  const plan = orders?.data() as SavedRally | undefined;
+  if (plan?.target === String(rally.turn) && plan.orders.length && owner) {
+    automatic.splice(passedAttacker ? 1 : 0);
+    const base = manualSeq + automatic.length;
+    automatic.push(...executeRally(pos.engine, rally, owner.owner, plan, (offset, text) => {
+      const seq = base + offset;
+      rallyNotes.set(seq, [...(rallyNotes.get(seq) ?? []), text]);
+    }));
+  }
   const seq = manualSeq + automatic.length;
   const finalState = automatic.at(-1)?.transition.state ?? next.state;
   // Under the views model the lobby summary counts actions, not events: the real event count would tell a seat how
@@ -129,9 +152,15 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     for (const [i, { action, transition }] of automatic.entries()) {
       const bases = Object.fromEntries(views.snapshots.map((v) => [v.viewer, v.eventSeq]));
       const extra = stepsOf(pos.engine, previous, transition, manualSeq + i + 1, action.side, viewersOf(before, previous.sides), pos.seed, bases, pos.viewMemo);
-      views.steps.push(...extra.steps.map(step => ({ ...step, automaticReason: emptyRallyReason })));
+      views.steps.push(...extra.steps.map(step => action.type === 'endPhase' ? { ...step, automaticReason: emptyRallyReason } : step));
       views.snapshots = extra.snapshots;
       previous = transition.state;
+    }
+  }
+  // Log a skip after the preceding action without creating a recording entry.
+  if (views && owner && rallyNotes.size) {
+    for (const step of views.steps) {
+      if (step.viewer === owner.owner && rallyNotes.has(step.seq)) step.rallyNotes = rallyNotes.get(step.seq);
     }
   }
   // How the screens play this action, timed on its public events, which never depend on what either side holds: a
@@ -140,7 +169,17 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
   const timing = actionTiming(pos.engine, pos.state, next, views?.steps.find((v) => v.viewer === PUBLIC_VIEWER)?.events, pos.viewMemo);
   // The commentators' full view: the step is stored now and released at the end of the Player Turn while a "?" or a
   // hidden unit is in play (A12.1 footnote 18).
-  const room = usesRoom(before) ? roomStepOf(pos.state, next, seq, decision.owner, pos.room ?? { seq: 0, held: null }) : null;
+  const room = usesRoom(before) ? roomStepOf(pos.state, next, manualSeq, decision.owner, pos.room ?? { seq: 0, held: null }) : null;
+  const roomSteps = room ? [room.step] : [];
+  if (room) {
+    let prior = next.state;
+    for (const [i, {action, transition}] of automatic.entries()) {
+      const r = roomStepOf(prior, transition, manualSeq+i+1, action.side, room.mark);
+      roomSteps.push(r.step);
+      room.mark = r.mark;
+      prior = transition.state;
+    }
+  }
   // A window no secret can shape, answered by its owner's standing order, is played at once (ASLRB A14.2: the Sniper's
   // forfeit); every other window keeps its fixed wait (`czClosesAtOnce`). One played at once is marked so: no screen
   // announces or counts down a wait that is not kept (its deadline stays, so a close can still be asked for).
@@ -152,7 +191,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
       writeSteps(tx, ref, views.steps);
     }
     if (room) {
-      writeRoomStep(tx, ref, room.step);
+      for (const step of roomSteps) writeRoomStep(tx, ref, step);
       writeRoomMark(tx, ref, room.mark, room.step.before);
     }
   };
@@ -164,6 +203,12 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
       if (stored.exists && (JSON.parse(stored.get('json') as string) as Journal).exchange)
         throw new HttpsError('failed-precondition', 'Finish correspondence review first.');
       if (pos.migrationId) throw new HttpsError('failed-precondition', 'Correspondence runtime changed.');
+    }
+    if (orders) {
+      // An edit racing execution must never run the previously read instructions.
+      const latest = await tx.get(orders.ref);
+      if (orders.exists !== latest.exists || (latest.exists && !latest.updateTime!.isEqual(orders.updateTime!)))
+        throw new HttpsError('aborted', 'Rally orders changed. Retry your action.');
     }
     if (guard) await guard(tx);
     if (before.recording) await requireRuntimeRelease(tx, pos.runtimeId!);
@@ -178,10 +223,11 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
       // A finished match opens its recording: the seed comes back onto the document for replays and the report.
       return applyMatchResult(tx, ref, match, players, next.state.result, { summary, actionCount: seq, deadline: null, ...(views ? { seed: pos.seed } : {}) });
     }
+    if (orders?.exists) tx.delete(orders.ref);
     tx.set(ref.collection(COL.actions).doc(actionDocId(manualSeq)), actionDoc);
     automatic.forEach(({ action }, i) => {
       const n = manualSeq + i + 1;
-      tx.create(ref.collection(COL.actions).doc(actionDocId(n)), { seq: n, json: JSON.stringify(action), runtimeId: pos.runtimeId, at: now(), automaticReason: emptyRallyReason });
+      tx.create(ref.collection(COL.actions).doc(actionDocId(n)), { seq: n, json: JSON.stringify(action), runtimeId: pos.runtimeId, at: now(), ...(action.type === 'endPhase' ? { automaticReason: emptyRallyReason } : {}) });
     });
     writeViews(tx);
     // The presentation clock, read in this transaction so that no two commits move it back.

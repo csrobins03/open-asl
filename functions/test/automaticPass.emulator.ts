@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, getApp } from 'firebase-admin/app';
 import type { CallableRequest } from 'firebase-functions/v2/https';
-import { DEMO_SCENARIO } from '@asl/content';
-import { COL, actionDocId } from '@asl/platform';
+import { newGame, DEMO_SCENARIO } from '@asl/content';
+import { COL, ROOM_VIEWER, actionDocId } from '@asl/platform';
 import { db } from '../src/lib/app';
+import { correspondenceRally, planRef } from '../src/rallyOrders';
 import { submitAction } from '../src/online';
 import { emptyRallyReason, reviewedRuntime } from '../src/lib/automaticPass';
 
@@ -13,22 +14,29 @@ async function check() {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   assert.equal(process.env['FUNCTIONS_EMULATOR'], 'true');
-  for (const pace of ['live', 'daily']) {
+  for (const mode of ['live', 'daily', 'planned', 'withdrawn', 'room']) {
+    const pace = mode === 'live' ? 'live' : 'daily';
+    const planning = mode === 'planned' || mode === 'room' || mode === 'withdrawn';
     const ref = db.collection(COL.matches).doc('rally-' + randomUUID());
-    const scenario = {
-      ...DEMO_SCENARIO,
-      forces: DEMO_SCENARIO.forces.map((f) =>
-        f.side === 'ge' ? { ...f, units: f.units.map((u) => ({ ...u, withSw: [] })) } : f,
-      ),
-    };
+    const scenario = planning
+      ? DEMO_SCENARIO
+      : {
+          ...DEMO_SCENARIO,
+          forces: DEMO_SCENARIO.forces.map((f) =>
+            f.side === 'ge' ? { ...f, units: f.units.map((u) => ({ ...u, withSw: [] })) } : f,
+          ),
+        };
     try {
       const batch = db.batch();
       batch.create(ref, {
         mode: 'online',
         status: 'active',
         model: 'views',
+        roomServed: mode === 'room',
         competition: 'friendly',
         pace,
+        rulesetId: 'starter-kit',
+        summary: { phase: 'setup', attacker: 'am', toMove: 'am', turn: 1, seq: 0 },
         playerIds: ['a', 'b'],
         seats: { am: { uid: 'a' }, ge: { uid: 'b' } },
         actionCount: 0,
@@ -40,23 +48,94 @@ async function check() {
       });
       batch.create(ref.collection(COL.private).doc('game'), { seed: 'pbem10' });
       for (const side of ['am', 'ge', 'public'])
-        batch.create(ref.collection(COL.views).doc(side), { seq: 0, eventSeq: 0 });
+        batch.create(ref.collection(COL.views).doc(side), {
+          seq: 0,
+          eventSeq: 0,
+          ...(planning && side === 'ge'
+            ? { json: JSON.stringify(newGame(scenario, 'pbem10').state) }
+            : {}),
+        });
+      if (mode === 'room')
+        batch.create(ref.collection(COL.views).doc(ROOM_VIEWER), {
+          seq: 0,
+          held: null,
+          rewinds: 0,
+        });
       await batch.commit();
+      const request = (uid: string, kind: string, params = {}) =>
+        correspondenceRally.run({
+          auth: { uid, token: { member: true } },
+          data: { matchId: ref.id, count: 0, kind, ...params },
+        } as unknown as CallableRequest);
+      if (planning) {
+        const initial = await request('b', 'read');
+        const transfer = {
+          type: 'rally.transfer',
+          hex: 'yP5',
+          ids: ['ge.0.0.ge.467.1.sw1', 'ge.4.0.ge.L81.1'],
+        };
+        const repair = {
+          type: 'rally.repair',
+          ids: ['ge.0.0.ge.467.1', transfer.ids[0]],
+          hex: 'yP5',
+        };
+        const params = {
+          target: initial.target,
+          revision: initial.revision,
+          plan: { orders: [repair, transfer], finish: false },
+        };
+        await assert.rejects(
+          request('b', 'save', {
+            ...params,
+            plan: { orders: [{ ...transfer, ids: ['unknown', 'unknown'] }], finish: true },
+          }),
+        );
+        const saved = await request('b', 'save', params);
+        assert.deepEqual((await request('b', 'read')).orders, [repair, transfer]);
+        await assert.rejects(request('b', 'save', params));
+        await assert.rejects(request('a', 'read'));
+        await assert.rejects(request('other', 'read'));
+        if (mode === 'withdrawn')
+          await request('b', 'save', {
+            ...params,
+            revision: saved.revision,
+            plan: { orders: [], finish: true },
+          });
+        assert.equal((await ref.get()).get('actionCount'), 0);
+        assert.equal((await ref.collection(COL.actions).get()).size, 0);
+      } else if (pace === 'live') await assert.rejects(request('b', 'read'));
       const result = await submitAction.run({
         auth: { uid: 'a', token: { member: true } },
         data: { matchId: ref.id, seq: 1, action: { type: 'endPhase' } },
       } as unknown as CallableRequest);
-      const n = pace === 'daily' ? 2 : 1;
+      const n = mode === 'planned' || mode === 'room' || mode === 'daily' ? 2 : 1;
       assert.equal(result.seq, n);
+      if (mode === 'room') {
+        const room = ref.collection(COL.views).doc(ROOM_VIEWER);
+        assert.equal((await room.get()).get('seq'), n);
+        assert.equal((await room.collection(COL.steps).get()).size, n);
+      }
       const parent = await ref.get();
       assert.equal(parent.get('actionCount'), n);
-      assert.equal(parent.get('deadline.side'), pace === 'daily' ? 'am' : 'ge');
-      assert.equal(parent.get('summary.phase'), pace === 'daily' ? 'PFPh' : 'RPh');
+      assert.equal(parent.get('deadline.side'), mode === 'daily' ? 'am' : 'ge');
+      assert.equal(parent.get('summary.phase'), mode === 'daily' ? 'PFPh' : 'RPh');
       const doc = await ref.collection(COL.actions).doc(actionDocId(n)).get();
-      assert.equal(doc.get('automaticReason'), pace === 'daily' ? emptyRallyReason : undefined);
+      if (planning) {
+        assert.equal((await planRef(ref.id, 'ge').get()).exists, false);
+        assert.equal(
+          JSON.parse(doc.get('json')).type,
+          mode === 'planned' || mode === 'room' ? 'rally.transfer' : 'endPhase',
+        );
+        await assert.rejects(request('b', 'read', { count: n }));
+      }
+      assert.equal(doc.get('automaticReason'), mode === 'daily' ? emptyRallyReason : undefined);
       for (const side of ['am', 'ge', 'public']) {
         const v = ref.collection(COL.views).doc(side);
         assert.equal((await v.get()).get('seq'), n);
+        const notes = (await v.collection(COL.steps).doc(actionDocId(1)).get()).get('rallyNotes');
+        if (side === 'ge' && (mode === 'planned' || mode === 'room'))
+          assert.match(notes[0], /needs no repair/);
+        else assert.equal(notes, undefined);
         assert.equal(
           (await v.collection(COL.steps).doc(actionDocId(n)).get()).get('automaticReason'),
           doc.get('automaticReason'),

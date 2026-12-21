@@ -29,3 +29,4 @@ export * from './handoff';
 export * from './queueExercise';
 export * from './specialMovement';
 export * from './movementPreview';
+export * from './rallyOrders';

@@ -3,6 +3,19 @@
 Draft for the opt-in, unranked Starter Kit pilot. These findings describe the source engine at
 `da1a29a`. The implementation notes below distinguish the storage layer from the planned multiplayer integration.
 
+## Defender Rally orders
+
+In a friendly Starter Kit correspondence match, open **Orders → Prepare defender Rally** during your Advance or Close Combat phase. You can also plan while the other player handles the next attacker Rally. Check the turn number before submitting.
+
+1. Pick the hex, order and counters. Add up to 16 orders. Use **Earlier** or **Remove** to change the sequence. The list offers candidate counters. The engine decides legality when the order runs.
+2. Leave **Finish if no decisions remain** checked to allow an empty Rally to finish. Clear it to take over after the queued actions. An unresolved choice or hidden information can still require a handoff.
+3. Choose **Submit orders** before going offline. A local edit does not replace the submitted plan until you submit again. **Withdraw orders** cancels the submitted plan. Both require the current server revision.
+4. When the attacker finishes Rally, the server executes the valid orders in order, including authorized rolls. It skips orders involving confirmed losses, including a lost leader, destroyed weapons and wrecks. It also skips unnecessary repairs, rallies of unbroken units and transfers to the current holder. Each skip appears only in the defender’s log with the order number, hex and reason. A displaced counter, an unexplained missing record, another illegal action or an unexpected decision stops execution for manual review. Completed actions stay in the normal match history. The remaining instructions are discarded. Continue manually from that position.
+
+For a quick check, invite a second player to friendly correspondence on Demo Crossroads. While the Americans have the first Rally decision, the German player can queue a weapon transfer at yP5 from the squad to the leader. Clear the finish checkbox, submit and disconnect the German player. Finish the American Rally and reconnect as Germany. Check that the leader holds the weapon and Germany still has Rally control. Repeat with withdrawal to verify the squad keeps the weapon.
+
+Local drafts use the seven-day orders slot for the signed-in seat and target turn. Submitted plans live under the server-only correspondence collection. They are consumed in the action transaction and cleared on match completion or abandonment. The referee publishes each executed action through normal viewer redaction. A stale submission cannot replace newer orders.
+
 ## Rally rules to verify before automation
 
 Use the September 2021 ASLSK #4 booklet as the working reference. Page 2 gives it
@@ -112,8 +125,8 @@ The requirements below describe planned integration. Live behavior stays separat
 
 Use the setup recovery standard for every local draft. Compare the last stored value
 before changing or clearing it. Keep edits usable in memory when storage fails.
-Local movement and defensive drafts expire seven days after the last edit, including
-the movement exercises. Setup, Rally and order drafts have 30 days. A read or an
+Local movement, Rally and defensive drafts expire seven days after the last edit, including
+the movement exercises. Setup drafts have 30 days. A read or an
 unchanged save does not renew the deadline. Give undated legacy drafts one period
 from migration. Check on open and sweep once at startup. Clear the player's local
 match drafts on confirmed completion, cancellation or abandonment. Leave submitted

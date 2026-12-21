@@ -86,7 +86,7 @@ it('discards old device edits when a single action resets the journal revision',
 it.each(['movement', 'defense', 'orders'] as const)('expires %s only after inactivity', (kind) => {
   const storage = browser();
   const day = 86400000;
-  const limit = kind === 'orders' ? 30 : 7;
+  const limit = 7;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(day);
   try {
     const load = () => openDraft({ ...scope, kind }, (x) => x, storage);

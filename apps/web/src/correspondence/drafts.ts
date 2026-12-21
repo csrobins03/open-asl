@@ -14,11 +14,12 @@ const draftKey = (uid: string, matchId: string, side: string, kind: string) =>
   prefix + JSON.stringify([uid, matchId, side, kind]);
 
 function duration(match: string, kind: string) {
-  const movement =
+  const shortLived =
     kind === 'movement' ||
     kind === 'defense' ||
+    kind === 'orders' ||
     (kind === 'exercise' && ['movement', 'movement-v2', 'movement-v3'].includes(match));
-  return (movement ? 7 : 30) * 86400000;
+  return (shortLived ? 7 : 30) * 86400000;
 }
 
 function read(key: string, raw: string, lifetime: number) {

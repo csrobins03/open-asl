@@ -43,7 +43,7 @@ export function writeSnapshots(tx: Transaction, ref: DocumentReference<MatchDoc>
 
 export function writeSteps(tx: Transaction, ref: DocumentReference<MatchDoc>, steps: ViewStep[]) {
   for (const st of steps) {
-    const doc: ViewStepDoc = { ...(st.automaticReason ? { automaticReason: st.automaticReason } : {}), seq: st.seq, side: st.side, eventSeqBefore: st.eventSeqBefore, json: JSON.stringify(st.events), at: now() };
+    const doc: ViewStepDoc = { ...(st.rallyNotes ? { rallyNotes: st.rallyNotes } : {}), ...(st.automaticReason ? { automaticReason: st.automaticReason } : {}), seq: st.seq, side: st.side, eventSeqBefore: st.eventSeqBefore, json: JSON.stringify(st.events), at: now() };
     tx.set(ref.collection(COL.views).doc(st.viewer).collection(COL.steps).doc(actionDocId(st.seq)), doc);
   }
 }

@@ -53,3 +53,15 @@ it('labels automatic Rally passes without changing the replay event sequence', (
   expect(lines.filter((l) => l.text.includes('no legal Rally action'))).toHaveLength(1);
   expect(events.map((e) => e.seq)).toEqual(original);
 });
+
+it('shows private Rally skip notes in order without creating replay events', () => {
+  const f = opening();
+  f.pass();
+  const events = structuredClone(f.events);
+  const notes = ['Rally order 1 · Leader eliminated', 'Rally order 2 · Weapon destroyed'];
+  Object.assign(events.at(-1)!, { rallyNotes: notes });
+  const env = f.engine.env(f.state);
+  expect(describeEvents(env, events, 'ge').slice(-2).map(l => l.text)).toEqual(notes);
+  expect(describeEvents(env, f.events, 'am').some(l => notes.includes(l.text))).toBe(false);
+  expect(events.map(e => e.seq)).toEqual(f.events.map(e => e.seq));
+});

@@ -152,7 +152,7 @@ A player can close the game at any decision and resume in the same browser profi
 same device without losing work or learning anything beyond the authorized review position.
 
 - Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers configurable handoffs, private review and prefix commits in the emulator. The [normal match interface](docs/correspondence-phase-2.md#normal-match-interface) now opens infantry planning and defensive review from Orders on eligible SK1–SK4 daily tables. Friendly invitations offer correspondence. The lobby follows the pending player and shows the advisory clock.
-- Apply the setup recovery safeguards to all local correspondence drafts. Movement queues and defensive reviews expire after seven days without edits. Setup, Rally and order drafts expire after 30 days. Submitted exchanges and saved defaults are independent of draft expiry.
+- Apply the setup recovery safeguards to all local correspondence drafts. Movement queues, Rally orders and defensive reviews expire after seven days without edits. Setup drafts expire after 30 days. Submitted exchanges and saved defaults are independent of draft expiry.
 - Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
 - See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
 
@@ -223,6 +223,12 @@ withdrawal rules still apply before disclosure.
 - Before rollout, test changed targets and fire groups after a reversal. A player
   who knows the next roll could use it for a different action. Decide whether
   those changes need additional limits.
+
+#### Defender Rally queue
+
+- [One-time defender orders](docs/correspondence-phase-2.md#defender-rally-orders) are available in friendly Starter Kit correspondence games. Prepare them in Advance or Close Combat, or while the next attacker is handling Rally. The server checks each instruction in order when the defender takes over.
+- Skip obsolete orders and log the reasons privately for the defender. Pause for displaced counters or uncertain decisions. Keep completed actions and return control for manual play.
+- A queue can authorize specific actions and dice rolls. Any remaining optional choice still belongs to the defender. Standing instructions to decline optional choices are separate future work.
 
 #### Standing pass orders for Rally
 

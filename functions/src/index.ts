@@ -24,3 +24,4 @@ export const ping = onCall((req) => {
   const ruleset = sk1Ruleset(DEMO_SCENARIO);
   return { ok: true, uid: req.auth?.uid ?? null, ruleset: ruleset.id, versionHash: ruleset.versionHash };
 });
+export { correspondenceRally } from './rallyOrders';

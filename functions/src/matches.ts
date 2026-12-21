@@ -20,6 +20,12 @@ import { abandonedPatch } from './lib/abandon';
 import { serviceAfter } from './lib/service';
 import { seasonBattleConceded, seasonBattleEnded, seasonBattleVoided, seasonScoreOf } from './season/hooks';
 
+function clearRallyOrders(tx: Transaction, ref: DocumentReference<MatchDoc>, match: MatchDoc) {
+  if (match.pace === 'daily') {
+    for (const side of Object.keys(match.seats)) tx.delete(ref.collection('correspondence').doc('rally-' + side));
+  }
+}
+
 export const matchRef = (id: string) => db.collection(COL.matches).doc(id) as DocumentReference<MatchDoc>;
 
 /** A fresh match document, before seats and status are decided by the caller. */
@@ -267,6 +273,7 @@ export const leaveMatch = onCall(REPLAYS, async (req) => {
       // Void: the recording cannot be continued by anyone, so nobody wins, loses or is penalised.
       // Every player is read before the first write: a transaction may not read after writing.
       const players = await Promise.all(match.playerIds.map((pid) => (pid === uid ? me : readUser(tx, pid))));
+      clearRallyOrders(tx, ref, match);
       tx.update(ref, { ...abandonedPatch(match, { by: uid, reason: 'ruleset' }, now()), ...seedBack });
       for (const player of players) {
         if (player.data.activeMatchId === ref.id) tx.update(player.ref, { activeMatchId: null, updatedAt: now() });
@@ -278,6 +285,7 @@ export const leaveMatch = onCall(REPLAYS, async (req) => {
     const opponent = await readUser(tx, opponentUid);
     const { scenario } = prepareMatchScenario(match);
     if (!hasReachedOfficialThreshold(match, scenario)) {
+      clearRallyOrders(tx, ref, match);
       tx.update(ref, { ...abandonedPatch(match, { by: uid, reason: 'concession' }, now()), ...seedBack });
       for (const player of [me, opponent]) if (player.data.activeMatchId === ref.id) tx.update(player.ref, { activeMatchId: null, updatedAt: now() });
       // Conceding a ranked match early starts the Good Conduct count again.
@@ -405,6 +413,7 @@ export function applyMatchResult(
   const scoreA: 1 | 0.5 | 0 = winnerUid === null ? 0.5 : winnerUid === p1 ? 1 : 0;
   const rating = eloUpdate(a.elo, b.elo, scoreA);
   const result: MatchResult = { winner: outcome.winner, reason: outcome.reason, winnerUid, loserUid, ...(ranked ? { eloDelta: rating.delta } : {}) };
+  clearRallyOrders(tx, ref, match);
   markCompleted(tx, ref, isPublic);
   tx.update(ref, { ...matchPatch, ...(ranked ? {} : { competition: 'friendly' as const }), status: 'complete', official: true, result, updatedAt: now(), completedAt: now() });
   // The beta ribbons.

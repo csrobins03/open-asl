@@ -334,6 +334,7 @@ interface Props {
   slow?: boolean;
   /** A column between the board and the orders panel, e.g. the table chat rail. */
   aside?: ReactNode;
+  rallyOrders?: ReactNode;
   movementQueue?: { pending: boolean; button: ReactNode };
   /** The after action report's place on the victory screen (see GameOver). */
   aar?: AarCue | null;
@@ -501,7 +502,7 @@ function VehicleEntryMp({ hexLabel, destinations, left, check, enter }: {
   );
 }
 
-function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, movementQueue, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
+function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, rallyOrders, movementQueue, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
   const { engine } = session;
   const [fxLevel, setFxLevel] = useFxLevel();
   // The screen shows the game as far as the dice have been revealed (see usePresentation).
@@ -8141,6 +8142,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
             ›
           </button>
         </div>
+        {!resolving && rallyOrders}
         {!resolving && !movementQueue?.pending && movementQueue?.button}
         <VictoryPanel scenario={scenario} rolled={forceChartResult(env)} />
 
