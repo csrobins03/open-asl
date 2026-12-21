@@ -1,6 +1,6 @@
 # Correspondence play roadmap
 
-**Status** — Phase 2 storage development on `draft/correspondence`. Live play is unchanged.
+**Status** — Phase 2 match integration on `draft/correspondence`. Live play is unchanged.
 
 **Goal** — Two friends can play a game from any Starter Kit at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
 
@@ -33,13 +33,13 @@ The mover chooses **When to return movement** for each queue and can save defaul
 
 Check residual FP before exposing the next destination, including markers already present when the queue was sent. When a counter stops, continue with the engine’s mobile stack members if permitted. Skip unused steps for a closed group. Return control if a required decision or an illegal continuation prevents replay. Only the mover sees the unused paths, instructions and reason for stopping.
 
-The daily pilot covers infantry movement in SK1 through SK4. Test the German gun line, vehicle reactions and Japanese concealment with the [two-seat exercise](docs/correspondence-phase-2.md#two-player-browser-exercise). Keep special movement such as driving vehicles and Banzai individual. Ranked correspondence remains a separate decision.
+The daily pilot covers infantry movement in SK1 through SK4. Test the German gun line, vehicle reactions and Japanese concealment with the [two-seat exercise](docs/correspondence-phase-2.md#two-player-browser-exercise). Vehicle and Banzai orders use a separate sequence of engine choices. Ranked correspondence remains a separate decision.
 
 ## Current behavior and code map
 
 | Area | Where to look | Constraint |
 | --- | --- | --- |
-| Clocks | [Pace definitions](packages/platform/src/clock.ts), [server validation](functions/src/lib/clock.ts) | Live allows 10 minutes per move and 2 minutes per interrupt. Expiry permits a victory claim or forced pass. The disabled daily pace allows 3 days and 1 day respectively. Both retain five-second secret windows. |
+| Clocks | [Pace definitions](packages/platform/src/clock.ts), [server validation](functions/src/lib/clock.ts) | Live allows 10 minutes per move and 2 minutes per interrupt. Expiry permits a victory claim or forced pass. Friendly correspondence uses advisory deadlines of 3 days and 1 day respectively. Both retain five-second secret windows. |
 | Match creation | [Deploy panel](apps/web/src/lobby-v2/DeployPanel.tsx), [invitations](functions/src/invites.ts), [scheduled listings](functions/src/lobbyListings.ts) | The panel and scheduled games select Live. Server validation rejects unavailable paces. Changing timers alone leaves every DFF handoff in place. |
 | Seats | [Users](functions/src/lib/users.ts), [matches](functions/src/matches.ts) | One online seat uses `activeMatchId`. Computer and hotseat games bypass it. Audit all writers before allowing concurrent games. |
 | Movement | [SK1 movement](packages/rules/src/sk1/movement.ts), [hidden choices](packages/rules/src/asl/czWindow.ts) | Reuse the engine's legal decisions. Do not infer fire opportunities from hex count. Keep hidden information in the referee and project each seat separately. |
@@ -151,7 +151,7 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
 A player can close the game at any decision and resume in the same browser profile on the
 same device without losing work or learning anything beyond the authorized review position.
 
-- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers configurable handoffs, private review and prefix commits in the emulator. Connecting the authenticated match UI remains open.
+- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers configurable handoffs, private review and prefix commits in the emulator. The [normal match interface](docs/correspondence-phase-2.md#normal-match-interface) now opens infantry planning and defensive review from Orders on eligible SK1–SK4 daily tables. Friendly invitations offer correspondence. The lobby follows the pending player and shows the advisory clock.
 - Apply the setup recovery safeguards to all local correspondence drafts. Movement queues and defensive reviews expire after seven days without edits. Setup, Rally and order drafts expire after 30 days. Submitted exchanges and saved defaults are independent of draft expiry.
 - Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
 - See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
@@ -232,7 +232,7 @@ withdrawal rules still apply before disclosure.
 
 ### 4. Connect the lobby, clocks and notifications
 
-- Offer the daily pace for eligible invitations. Track correspondence games separately so finishing or abandoning one cannot clear a Live seat. Keep scheduled Live games unchanged.
+- Implemented friendly Starter Kit invitations and separate Live seat tracking. Scheduled games and open seats stay Live.
 - Consider showing expected response times in the invitation and at each handoff. Let players agree on a rhythm such as “usually within 24 hours” and note weekend availability or time zones. Show whose decision is pending and the actual clock deadline separately. Missing an informal target should never trigger a forced pass or a timeout claim.
 - Show **Your move** with a resume link. Start the clock when responsibility passes to the next player. Use manual coordination first, then evaluate the [notification service](functions/src/notifications.ts) for one optional alert per handoff.
 - Test simultaneous Live and correspondence games, declined invitations, timeout claims, completion, concessions and stale notifications. Check computer and hotseat saves.

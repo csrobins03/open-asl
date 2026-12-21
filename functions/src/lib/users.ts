@@ -47,7 +47,7 @@ export function requireAvailable(user: UserDoc) {
   if (user.notAvailable) throw new HttpsError('failed-precondition', 'That player is not available for challenges right now.', { code: 'target-unavailable' });
 }
 
-/** A player may be in only one vs-human match at a time. */
+/** A player may be in only one Live match at a time. */
 export function requireFree(user: UserDoc, who: 'you' | 'they') {
   if (user.activeMatchId)
     throw new HttpsError('failed-precondition', who === 'you' ? 'Finish your current match first.' : 'That player is already in a match.', {

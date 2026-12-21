@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Timestamp } from 'firebase-admin/firestore';
 import type { Decision } from '@asl/engine';
 import { WINDOW_LATENCY_MS } from '@asl/platform';
-import { deadlineFor } from '../src/lib/clock';
+import { deadlineFor, requirePace } from '../src/lib/clock';
 
 const turn = { id: 'd1', kind: 'phase', owner: 'ge', deadlineClass: 'turn' } as unknown as Decision;
 const MIN = 60_000;
@@ -28,4 +28,12 @@ describe('deadlineFor', () => {
     expect((deadlineFor({ pace: 'live' }, window, 0, now, now - 4200).at as Timestamp).toMillis()).toBe(now + WINDOW_LATENCY_MS + 5000);
     expect((deadlineFor({ pace: 'live' }, turn, 0, now, now + 4200).at as Timestamp).toMillis()).toBe(now + 10 * MIN);
   });
+});
+
+it('offers daily play only for friendly Starter Kit challenges', () => {
+  expect(requirePace('daily', 'friendly', 'starter-kit')).toBe('daily');
+  expect(() => requirePace('daily')).toThrow();
+  expect(() => requirePace('daily', 'ranked', 'starter-kit')).toThrow();
+  expect(() => requirePace('daily', 'friendly', 'full-asl')).toThrow();
+  expect(requirePace(undefined)).toBe('live');
 });

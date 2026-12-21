@@ -334,6 +334,7 @@ interface Props {
   slow?: boolean;
   /** A column between the board and the orders panel, e.g. the table chat rail. */
   aside?: ReactNode;
+  movementQueue?: { pending: boolean; button: ReactNode };
   /** The after action report's place on the victory screen (see GameOver). */
   aar?: AarCue | null;
   /** What the match did for this player's decorations, once the server has scored it. */
@@ -500,7 +501,7 @@ function VehicleEntryMp({ hexLabel, destinations, left, check, enter }: {
   );
 }
 
-function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
+function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, movementQueue, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
   const { engine } = session;
   const [fxLevel, setFxLevel] = useFxLevel();
   // The screen shows the game as far as the dice have been revealed (see usePresentation).
@@ -8140,6 +8141,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
             ›
           </button>
         </div>
+        {!resolving && !movementQueue?.pending && movementQueue?.button}
         <VictoryPanel scenario={scenario} rolled={forceChartResult(env)} />
 
         {result ? (
@@ -8161,6 +8163,8 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
             <p className="hint">{t('screen.resolving.hint')}</p>
             <button className="ghost small" onClick={fx.skip} title={t('screen.resolving.skipHint')}>{t('screen.resolving.skip')}</button>
           </section>
+        ) : movementQueue?.pending ? (
+          <section className="panel decision">{movementQueue.button}</section>
         ) : waitingOn ? (
           <section className={`panel decision waiting side-${waitingOn}`}>
             <div className="who">{t(session.mySide === null ? 'screen.panel.theirOrders' : 'screen.panel.waitingOrders', { side: sideName(waitingOn) })}</div>

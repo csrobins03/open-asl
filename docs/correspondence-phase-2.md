@@ -181,7 +181,7 @@ limit leaves room for Firestore metadata. An oversized write aborts the transact
 
 The [correspondenceMovement callable](../functions/src/correspondence.ts) accepts authenticated
 members seated at an active, friendly, views-model online match with pace `daily` and a versioned
-Starter Kit recording. The lobby still disables this pace. Neither local exercise uses the callable.
+Starter Kit recording. Choose **Friendly** and **Correspondence** when challenging a player. Open seats and scheduled tables stay Live. Neither local exercise uses the callable.
 
 Each command takes `matchId` and `kind`. Start with `read`. For a change, include the returned
 `count` and seat `revision`, plus a unique request `id` reused only for retries. The transaction
@@ -205,12 +205,14 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 
 The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
 
-The pilot queues ordinary infantry steps across SK1 through SK4. Use individual decisions for vehicle movement, Banzai and special interrupts outside the supported defensive actions. An opening step at the residual threshold needs a revised path or threshold. Random movement before the first defensive window can still require individual play.
+The pilot queues ordinary infantry steps across SK1 through SK4. The mover sees cumulative MF and allowance per unit for each destination, assuming defensive passes. These estimates use only the private seat snapshot.
+
+With an empty queue, open **Vehicle and Banzai orders** when the engine offers these choices. Select up to 24 orders in one sequence. Use **Remove last order** to revise it. The server regenerates legal options at each step, stops at First Fire and checks the remaining sequence against the actual result. Consecutive Banzai firing windows stay with the defender. Use individual play for actions outside the offered choices, including bounding fire and special interrupts outside the supported defensive actions.
+ An opening step at the residual threshold needs a revised path or threshold. Random movement before the first defensive window can still require individual play.
 The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
 for fire within an 80-action transaction. Terminal results and special decisions beyond this pilot
 need integration before rollout. Ordinary action submission is blocked during an exchange.
-Live timeout and undo shortcuts are disabled for daily tables. Lobby creation, client wiring,
-clocks, cleanup at match end and consent-based undo remain open. Measure replay cost before
+Live timeout and undo shortcuts are disabled for daily tables. The lobby lists active correspondence games independently of the Live seat. Advisory clocks allow three days per move and one day for defensive review. Opening a queue, firing again or revealing another response keeps the existing deadline. Expiry never forces a pass or awards a win. Server journal cleanup at match end and consent-based undo after a response remain open. Measure replay cost before
 expanding the pilot. Each request currently reads the whole recording.
 
 ### Focused checks
@@ -221,6 +223,26 @@ With a loopback Firestore emulator running the repository rules, set
 Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
 `pnpm exec tsx --tsconfig tsconfig.json test/movementQueue.emulator.ts`. Both use disposable tables. With `FUNCTIONS_EMULATOR=true`, also run
 `pnpm exec tsx --tsconfig tsconfig.json test/automaticPass.emulator.ts` to compare Live and daily games.
+
+### Normal match interface
+
+Start `pnpm dev` at the repository root. In another terminal at the root, create two emulator accounts and a daily match.
+
+```sh
+pnpm seed mover@example.com defender@example.com
+cd functions
+GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
+  FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+  pnpm exec tsx --tsconfig tsconfig.json test/seedCorrespondence.ts sk1 mover@example.com defender@example.com
+```
+
+Sign in at http://127.0.0.1:5173/login in separate browser profiles with the two emails and password `password`. Open the same printed match URL in both. Substitute `sk2`, `sk3` or `sk4` for another fixture.
+
+1. In Orders, choose **Plan movement queue**. On SK1 select K8, add the American squad, plot L8, finish the path and send. The server checks the submitted path.
+2. The defender's private view offers **Review incoming movement** automatically. Open review and pass with handback.
+3. As mover, reveal the response, accept the exchange and return to the match. Check the squad at L8.
+
+While an exchange is pending, use the queue controls to finish it. Each seat receives status changes through its existing view listener. Spectators receive no queue notices. The ordinary board shows committed moves only.
 
 ### Two-player browser exercise
 

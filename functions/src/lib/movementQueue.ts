@@ -1,6 +1,9 @@
 import type { Action, Engine, GameState, LoggedEvent } from '@asl/engine';
 import { moveState, secretsInPlay } from '@asl/rules';
 import {
+  specialOptions,
+  specialHex,
+  validCommands,
   immediateHandoff,
   parseHandoff,
   pauseBefore,
@@ -22,7 +25,7 @@ function parseGroups(raw: unknown): Group[] {
   check(Array.isArray(raw) && raw.length > 0 && raw.length <= 12);
   const seen = new Set<string>();
   let steps = 0;
-  return raw.map(({ id, units, path, from, doubleTime }: Group) => {
+  return raw.map(({ id, units, path, from, doubleTime, commands }: Group) => {
     check(token(id) && !seen.has(id) && token(from) && typeof doubleTime === 'boolean');
     seen.add(id);
     check(
@@ -35,8 +38,47 @@ function parseGroups(raw: unknown): Group[] {
     check(Array.isArray(path) && path.length <= 24 && path.every(token));
     steps += path.length;
     check(steps <= 24);
+    if (commands !== undefined) {
+      check(raw.length === 1 && !path.length && !doubleTime && validCommands(commands));
+      return { id, units, path, from, doubleTime, commands };
+    }
     return { id, units, path, from, doubleTime };
   });
+}
+
+// A special sequence is one private group. Re-evaluate the next segment only after
+// the defender answers, so a changed position cannot execute stale vehicle orders.
+function segment({ engine, state }: Game, g: Group, handoff: Handoff) {
+  const actions: Action[] = [];
+  let hex = g.from;
+  for (const key of g.commands!) {
+    const option = specialOptions(engine, state).find((o) => o.key === key);
+    check(option && state.phase === 'MPh');
+    const { action } = option;
+    hex = specialHex(action, state, hex);
+    if (action.to) check(!pauseBefore(state, hex, handoff));
+    const next = engine.submit(state, action);
+    state = next.state;
+    actions.push(action);
+    const d = engine.currentDecision(state);
+    check(d && !state.result);
+    if (d.kind === 'firstFire') {
+      check(engine.legalActions(state, d.owner).every(isDefense));
+      const location = moveState(engine.env(state))?.hex;
+      check(location);
+      const frame: Frame = {
+        group: 0,
+        actions,
+        hex: location,
+        offset: actions.length,
+        ended: actions.length === g.commands!.length,
+      };
+      return { frame, actions };
+    }
+    check(!next.events.some((e) => e.type === 'dice.rolled'));
+    check(!movementOutcome(state, g.units, next.events, false, handoff).reason);
+  }
+  return { actions };
 }
 
 // Cut the simulated all-pass line immediately before each First Fire decision.
@@ -55,6 +97,16 @@ export function planMovement(
       ['asl-sk1', 'asl-sk2', 'asl-sk3', 'asl-sk4'].includes(engine.ruleset.id),
   );
   const frames: Frame[] = [];
+  if (groups[0]?.commands) {
+    const { frame, actions } = segment({ engine, state }, groups[0], handoff);
+    const schedule: Schedule = {
+      handoff,
+      frames: frame ? [frame] : [],
+      tail: frame ? [] : actions,
+      volley: [],
+    };
+    return { groups, schedule };
+  }
   // Never validate the unseen suffix against hidden units or future dice.
   const incremental =
     !!secretsInPlay(state) ||
@@ -175,6 +227,8 @@ function remainder(engine: Engine, state: GameState, groups: Group[], frame: Fra
   const remaining = groups.slice(frame.group + 1);
   const active = moveState(engine.env(state));
   const g = groups[frame.group]!;
+  if (g.commands)
+    return frame.ended ? [] : [{ ...g, from: frame.hex, commands: g.commands.slice(frame.offset) }];
   if (!frame.ended && active?.units.length)
     remaining.unshift({
       ...g,
@@ -203,6 +257,21 @@ function continuation(
   }
   while (last.remaining?.length) {
     const g = last.remaining[0]!;
+    if (g.commands) {
+      try {
+        if (budget < g.commands.length + 12) return stop('Continue with a new queue');
+        const { frame, actions } = segment({ engine, state }, g, settings);
+        if (frame) {
+          frame.offset += groups[0]!.commands!.length - g.commands.length;
+          return { unopposed, nextFrame: frame, nextPrompt: frame.hex };
+        }
+        const text = 'Completed movement orders';
+        unopposed.push({ actions, remaining: [], moverText: text, defenderText: text });
+        return { unopposed, nextPrompt: null };
+      } catch {
+        return stop('Review remaining movement orders');
+      }
+    }
     const group = groups.findIndex((r) => r.id === g.id);
     const to = g.path[0];
     if (
@@ -297,7 +366,12 @@ export function respond(
     (d.kind === 'firstFire' || d.kind === 'rofResidual' || d.kind === 'motionFacing') &&
     d.owner === side
   ) {
-    check(action.type !== 'defPass');
+    // A Banzai impulse can advance straight to another hex's First Fire window.
+    if (action.type === 'defPass') {
+      const prompt = moveState(engine.env(state))?.hex;
+      check(d.kind === 'firstFire' && prompt && x.groups[frame.group]?.commands);
+      return { kind: 'shot', action, prompt, handBack };
+    }
     return { kind: 'shot', action };
   }
   const fired = [...volley, action].some(
@@ -316,6 +390,7 @@ export function respond(
     .filter(Boolean);
   const text = frame.hex + ' · ' + (description.join(' · ') || 'Pass');
   const response: Response = { actions, remaining, moverText: text, defenderText: text };
+  handBack ||= !!x.schedule.handBack;
   if (reason || handBack || d.kind !== 'phase' || d.owner !== x.mover) {
     response.moverText +=
       ' · ' + (reason || (handBack ? 'Returned by defender' : 'Individual decision required'));

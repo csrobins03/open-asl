@@ -90,7 +90,7 @@ function MatchItem({ id, match }: { id: string; match: MatchDoc }) {
         <span className="code">
           <ScenarioLink scenarioId={match.scenarioId} balance={match.balance}>{code} <span style={{ fontWeight: 400 }}>{rest.join(' ')}</span></ScenarioLink>
         </span>
-        <span className="mode-chip">{match.mode === 'hotseat' ? t('lobby.matchList.hotseat') : match.mode === 'online' ? t('lobby.matchList.online') : COMPUTER_NAME}</span>
+        <span className="mode-chip">{match.pace === 'daily' ? 'Correspondence' : match.mode === 'hotseat' ? t('lobby.matchList.hotseat') : match.mode === 'online' ? t('lobby.matchList.online') : COMPUTER_NAME}</span>
         {yourMove && <span className="mode-chip your-move">{t('lobby.matchList.yourMove')}</span>}
         <span className="sub">{status()}{optionalRulesNote(match.scenarioId, match.balance) ? ` · ${optionalRulesNote(match.scenarioId, match.balance)}` : ''}</span>
         <span className="players">

@@ -5,11 +5,13 @@ import type { PresentationTiming, ScenarioDef } from '@asl/rules';
 import { DEFAULT_PACE, PACES, WINDOW_CLOSE_GRACE_MS, WINDOW_LATENCY_MS, allowanceMs, availablePace, type Deadline, type MatchDoc, type Pace } from '@asl/platform';
 import { newSk1Game } from '@asl/content';
 
-export function requirePace(pace: unknown): Pace {
+export function requirePace(pace: unknown, competition?: string, ruleset?: string): Pace {
   if (pace === undefined || pace === null) return DEFAULT_PACE;
   const p = PACES.find((x) => x.id === pace);
   if (!p) throw new HttpsError('invalid-argument', 'Unknown pace.');
   if (!availablePace(p.id)) throw new HttpsError('unimplemented', `${p.name} games are not available yet: ${p.soon}.`);
+  if (p.id === 'daily' && (competition !== 'friendly' || ruleset !== 'starter-kit'))
+    throw new HttpsError('failed-precondition', 'Correspondence requires a friendly Starter Kit invitation.');
   return p.id;
 }
 

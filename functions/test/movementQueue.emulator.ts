@@ -1,4 +1,5 @@
 // Run with a loopback Firestore emulator and GCLOUD_PROJECT=demo-asl-web.
+import { previewPaths } from '@asl/content';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, getApp } from 'firebase-admin/app';
@@ -10,6 +11,48 @@ import { runtimes, runtimeManifest } from '../src/lib/recordingRuntime';
 import { correspondenceMovement } from '../src/correspondence';
 import { submitAction, claimTimeout } from '../src/online';
 import { journalRef } from '../src/lib/correspondence';
+import { newUserDoc, userRef } from '../src/lib/users';
+import { sendInvite, respondToInvite } from '../src/invites';
+import { leaveMatch, matchRef } from '../src/matches';
+
+async function challenge() {
+  const a = randomUUID(),
+    b = randomUUID();
+  const request = (uid: string, data: object) =>
+    ({ auth: { uid, token: { member: true } }, data }) as unknown as CallableRequest;
+  const ids = [a, b];
+  let inviteId, matchId;
+  try {
+    for (const id of ids)
+      await userRef(id).create({
+        ...newUserDoc(id + '@example.com', id, new Date()),
+        activeMatchId: 'existing-live',
+      });
+    const offer = {
+      toUid: b,
+      scenarioId: DEMO_SCENARIO.id,
+      competition: 'friendly',
+      side: 'am',
+      pace: 'daily',
+    };
+    await assert.rejects(sendInvite.run(request(a, { ...offer, pace: 'live' })));
+    ({ inviteId } = await sendInvite.run(request(a, offer)));
+    await respondToInvite.run(request(b, { inviteId, response: 'decline' }));
+    ({ inviteId } = await sendInvite.run(request(a, offer)));
+    ({ matchId } = await respondToInvite.run(request(b, { inviteId, response: 'accept' })));
+    assert(matchId);
+    const table = await matchRef(matchId).get();
+    assert.equal(table.get('pace'), 'daily');
+    assert(table.get('deadline.at'));
+    await leaveMatch.run(request(a, { matchId }));
+    for (const id of ids)
+      assert.equal((await userRef(id).get()).get('activeMatchId'), 'existing-live');
+  } finally {
+    if (matchId) await db.recursiveDelete(matchRef(matchId));
+    if (inviteId) await db.collection(COL.invites).doc(inviteId).delete();
+    for (const id of ids) await userRef(id).delete();
+  }
+}
 
 async function check() {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
@@ -38,6 +81,7 @@ async function check() {
       data: { matchId, kind, count, id: randomUUID(), ...params },
     } as unknown as CallableRequest);
   try {
+    await challenge();
     const batch = db.batch();
     batch.create(ref, {
       mode: 'online',
@@ -72,9 +116,20 @@ async function check() {
     await ref.update({ pace: 'daily' });
     await assert.rejects(call('outsider', 'read'));
     await assert.rejects(call('b', 'submit', { revision: 0, groups }));
+    const start = await call('a', 'read');
+    assert.match(previewPaths(engine, start.confirmedBoard, groups)[0]!, / MF/);
     const sent = await call('a', 'submit', { revision: 0, groups, handoff: immediateHandoff });
     assert.deepEqual(sent.handoff, immediateHandoff);
     assert.equal(sent.stage, 'waiting');
+    const defenseClock = (await ref.get()).get('deadline');
+    assert.equal(defenseClock.side, 'ge');
+    assert.equal((await ref.get()).get('summary.toMove'), 'ge');
+    assert.equal(defenseClock.class, 'interrupt');
+    const notice = async (side: string) =>
+      (await ref.collection(COL.views).doc(side).get()).get('movement');
+    assert.equal(await notice('am'), 'sent');
+    assert.equal(await notice('ge'), 'unopened');
+    assert.equal(await notice('public'), undefined);
     const bypass = {
       auth: { uid: 'a', token: { member: true } },
       data: { matchId, seq: count + 1, action: { type: 'move.start', units: groups[0]!.units } },
@@ -85,6 +140,9 @@ async function check() {
     assert(!unopened.prompt && !unopened.snapshot);
     let view = await call('b', 'open', { revision: unopened.revision });
     assert.equal(view.prompt, 'yL8');
+    assert.deepEqual((await ref.get()).get('deadline'), defenseClock);
+    assert.equal(await notice('am'), 'opened');
+    assert.equal(await notice('ge'), 'defend');
     assert(!JSON.stringify(view).includes('secret-'));
     assert(!JSON.stringify(view).includes(seed));
     await assert.rejects(call('a', 'withdraw', { revision: sent.revision }));
@@ -121,6 +179,11 @@ async function check() {
     await call('b', 'answer', { revision: view.revision, option: pass() });
     let review = await call('a', 'read');
     assert.equal(review.stage, 'review');
+    const reviewClock = (await ref.get()).get('deadline');
+    assert.equal(reviewClock.side, 'am');
+    assert.equal(reviewClock.class, 'turn');
+    assert.equal(await notice('am'), 'review');
+    assert.equal(await notice('ge'), 'waiting');
     assert(!review.snapshot);
     await assert.rejects(call('a', 'commit', { revision: review.revision }));
     for (let i = 1; i <= 4; i++) {
@@ -130,10 +193,14 @@ async function check() {
     }
     assert.equal((await ref.collection(COL.actions).get()).size, count);
     assert.equal((await room.collection(COL.steps).get()).size, 0);
+    assert.deepEqual((await ref.get()).get('deadline'), reviewClock);
     const commit = { revision: review.revision, id: randomUUID() };
     const result = await call('a', 'commit', commit);
+    assert.equal((await ref.get()).get('deadline.seq'), result.count);
     assert.equal((await room.collection(COL.steps).get()).size, result.count - count);
     assert.equal((await room.get()).get('seq'), result.count);
+    assert.equal(await notice('am'), undefined);
+    assert.equal(await notice('ge'), undefined);
     assert.equal(result.confirmedBoard.pieces[groups[0]!.units[0]!].loc.hex, 'yO7');
     assert.deepEqual(result.groups[0].path, ['yN6']);
     assert.deepEqual(await call('a', 'commit', commit), result);

@@ -446,7 +446,7 @@ export function applyMatchResult(
       // A game that ended by concession or on the clock was not played to its finish.
       scenariosCompleted: outcome.reason === 'concession' || outcome.reason === 'timeout' ? before.scenariosCompleted : Array.from(new Set([...before.scenariosCompleted, match.scenarioId])),
       betaScenarios: beta ? Array.from(new Set([...(before.betaScenarios ?? []), match.scenarioId])) : (before.betaScenarios ?? []),
-      activeMatchId: null,
+      activeMatchId: before.activeMatchId === ref.id ? null : before.activeMatchId,
     };
     // Decorations count ranked matches only. A concession or timeout reaches here only after half the turns.
     const mySide = Object.entries(match.seats).find(([, s]) => s?.uid === uid)![0];

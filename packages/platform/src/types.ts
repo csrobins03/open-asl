@@ -300,7 +300,10 @@ export interface MatchActionDoc {
  * matches/{matchId}/views/{viewer}: the position as that viewer may see it (`redactState`), JSON-encoded, after
  * action `seq` (0 = the opening position). `viewer` is a side id, or 'public' for anyone watching a public match.
  */
+export type MovementNotice = 'sent' | 'opened' | 'unopened' | 'defend' | 'review' | 'waiting' | 'requested' | 'consent' | 'refused';
 export interface ViewDoc {
+  /** Seat-only prompt for a daily movement exchange. Cleared by the next snapshot. */
+  movement?: MovementNotice | null;
   seq: number;
   /**
    * The viewer's own event sequence at this snapshot (`state.seq` of the view). Views written before the per-viewer

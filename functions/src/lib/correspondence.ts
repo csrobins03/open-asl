@@ -1,6 +1,6 @@
 import type { Handoff } from '@asl/content';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
-import type { MatchDoc } from '@asl/platform';
+import type { MatchDoc, MovementNotice } from '@asl/platform';
 import type { Action } from '@asl/engine';
 
 // Server-only pilot storage. No callable accepts these transitions from a client.
@@ -10,6 +10,7 @@ export interface Group {
   units: string[];
   from: string;
   path: string[];
+  commands?: string[];
   doubleTime: boolean;
 }
 export type Order = 'declineRecovery' | 'declineRepair' | 'declineTransfer' | 'keepDM';
@@ -26,6 +27,7 @@ export interface Schedule {
   frames: Frame[];
   tail: Action[];
   volley: Action[];
+  handBack?: boolean;
 }
 export interface Response {
   remaining?: Group[];
@@ -64,7 +66,7 @@ export interface Journal extends Position {
 }
 export type Transition =
   | { kind: 'submit'; groups: Group[]; prompt: string; schedule?: Schedule }
-  | { kind: 'shot'; action: Action }
+  | { kind: 'shot'; action: Action; prompt?: string; handBack?: boolean }
   | { kind: 'open' }
   | { kind: 'withdraw' }
   | { kind: 'requestWithdrawal'; confirmed: true }
@@ -170,6 +172,21 @@ export function project(j: Journal, uid: string) {
   };
 }
 
+// Never signal a private step, attack or reveal count through a listener.
+export function movementNotice(j: Journal, side: string): MovementNotice | null {
+  const x = j.exchange;
+  if (!x) return null;
+  const mover = side === x.mover;
+  if (!mover && side !== x.defender) return null;
+  if (x.undo === 'pending') return mover ? 'requested' : 'consent';
+  if (mover) {
+    if (!x.prompt) return 'review';
+    if (x.undo === 'refused') return 'refused';
+    return x.opened ? 'opened' : 'sent';
+  }
+  return !x.opened ? 'unopened' : x.prompt ? 'defend' : 'waiting';
+}
+
 export function advanceJournal(j: Journal, side: string, change: Transition): Journal {
   if (change.kind === 'withdraw') {
     if (!j.exchange || j.exchange.mover !== side || j.exchange.opened)
@@ -223,7 +240,12 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         ...next,
         exchange: {
           ...x,
-          schedule: { ...x.schedule, volley: [...x.schedule.volley, change.action] },
+          prompt: change.prompt ?? x.prompt,
+          schedule: {
+            ...x.schedule,
+            ...(change.handBack ? { handBack: true } : {}),
+            volley: [...x.schedule.volley, change.action],
+          },
         },
       };
     case 'answer':

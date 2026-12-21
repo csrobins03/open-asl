@@ -44,13 +44,14 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Correspondence isn't ready: every online match is Live until the Clock picker returns.
-  const pace: Pace = 'live';
-  const taken = !!profile.activeMatchId;
+  const [chosenPace, setPace] = useState<Pace>('live');
   const target = usePublicProfile(challengeUid).profile;
 
   const rulesetId = scenarioRuleset(scenario);
   // The computer plays only the Starter Kit until Chapter A is done: the Full ASL lobby does not offer it.
+  const canChoosePace = rulesetId === 'starter-kit' && competition === 'friendly';
+  const pace = canChoosePace ? chosenPace : 'live';
+  const taken = pace !== 'daily' && !!profile.activeMatchId;
   const offerComputer = COMPUTER_AVAILABLE && rulesetId === 'starter-kit';
   const sideName = (id: string) => scenario.sides.find((s) => s.side === id)?.name ?? id;
   const badge = (id: string) => <SideBadge scenario={scenario} side={id} />;
@@ -90,6 +91,14 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
 
   const options = (
       <div className="person-options">
+        {canChoosePace && <div>
+          <span className="option-label">Clock</span>
+          <div className="seg">
+            <button className={pace === 'live' ? 'on' : ''} onClick={() => setPace('live')}>Live</button>
+            <button className={pace === 'daily' ? 'on' : ''} onClick={() => setPace('daily')}>Correspondence</button>
+          </div>
+          {pace === 'daily' && <p className="deploy-note">3 days per move, 1 day for defensive review. Friendly reminders only. You can still play Live games.</p>}
+        </div>}
         <div><span className="option-label">{t('lobby.deployPanel.gameType')}</span><div className="seg"><button className={competition === 'ranked' ? 'on' : ''} disabled={training} title={training ? t('lobby.deployPanel.trainingNote') : undefined} onClick={() => { setCompetition('ranked'); setVisibility('public'); }}>{t('lobby.deployPanel.ranked')}</button><button className={competition === 'friendly' ? 'on' : ''} onClick={() => setCompetition('friendly')}>{t('lobby.deployPanel.friendly')}</button></div></div>
         <div><span className="option-label">{t('lobby.deployPanel.visibility')}</span><div className="seg"><button className={effectiveVisibility === 'public' ? 'on' : ''} onClick={() => setVisibility('public')}>{t('lobby.deployPanel.public')}</button><button disabled={competition === 'ranked'} className={effectiveVisibility === 'private' ? 'on' : ''} onClick={() => setVisibility('private')}>{t('lobby.deployPanel.private')}</button></div></div>
         {sidePicker}
@@ -191,10 +200,10 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
         </article>
         <article className={`person-action ${effectiveVisibility === 'private' ? 'off' : ''}`}>
           <h3>{t('lobby.deployPanel.openSeat')}</h3>
-          {effectiveVisibility === 'private'
+          {pace === 'daily' ? <p>Choose a player to invite for correspondence.</p> : effectiveVisibility === 'private'
             ? <p>{t('lobby.deployPanel.openSeatPrivate')}</p>
             : <p>{t('lobby.deployPanel.openSeatText')}</p>}
-          <div className="buttons"><button className="primary" disabled={busy || taken || effectiveVisibility === 'private'} onClick={() => start('online', true)}>{t('lobby.deployPanel.openSeat')}</button></div>
+          <div className="buttons"><button className="primary" disabled={busy || taken || pace === 'daily' || effectiveVisibility === 'private'} onClick={() => start('online', true)}>{t('lobby.deployPanel.openSeat')}</button></div>
         </article>
         <article className="person-action">
           <h3>{t('lobby.deployPanel.schedule')}</h3>

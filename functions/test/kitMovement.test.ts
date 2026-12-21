@@ -1,5 +1,11 @@
 import { it, expect } from 'vitest';
-import { queueExercise, newGame, FixtureBuilder, defaultHandoff } from '@asl/content';
+import {
+  specialOptions,
+  queueExercise,
+  newGame,
+  FixtureBuilder,
+  defaultHandoff,
+} from '@asl/content';
 import { planMovement, fireOptions, respond, provisional } from '../src/lib/movementQueue';
 import { advanceJournal, initialJournal, project } from '../src/lib/correspondence';
 import type { MatchDoc } from '@asl/platform';
@@ -60,4 +66,75 @@ it.each(['sk2', 'sk3', 'sk4'])('opens real %s defense and hands back voluntarily
   expect(returned.exchange?.prompt).toBeNull();
   expect(provisional(returned, 'am')).toEqual([]);
   expect(returned.exchange?.responses[0]?.remaining?.at(-1)?.id).toBe(groups.at(-1)?.id);
+});
+
+it.each(['sk3', 'sk4'])('validates an engine-generated %s special sequence', (kit) => {
+  const { scenario } = queueExercise(kit);
+  const { engine, state } = newGame(scenario, 'jungle', { los: 'pixel' });
+  const side = kit === 'sk3' ? 'am' : 'ja';
+  let s = state;
+  for (let i = 0; i < 300 && !(s.attacker === side && s.phase === 'MPh'); i++) {
+    const d = engine.currentDecision(s)!;
+    const legal = engine
+      .legalActions(s, d.owner)
+      .filter((a) => a.type !== 'concede' && !engine.validate(s, a));
+    const next = legal.find((a) =>
+      d.kind === 'phase' ? a.type === 'endPhase' : /pass|arranged|keep|declared/i.test(a.type),
+    );
+    s = engine.submit(s, next ?? legal[0]!).state;
+  }
+  const game = { engine, state: s };
+  const first = specialOptions(engine, s).find((o) =>
+    kit === 'sk3'
+      ? o.action.type === 'vmove.start'
+      : o.action.type === 'banzai.declare' && o.action['target'] === 'oW8',
+  )!;
+  const unit = String(first.action['vehicle'] ?? first.action['leader']);
+  const commands = [first.key];
+  s = engine.submit(s, first.action).state;
+  while (commands.length < 20 && engine.currentDecision(s)?.kind === 'phase') {
+    const o = specialOptions(engine, s).find((o) =>
+      ['banzai.step', 'banzai.window', 'banzai.end', 'move.step'].includes(o.action.type),
+    );
+    if (!o) break;
+    commands.push(o.key);
+    s = engine.submit(s, o.action).state;
+  }
+  const g = { id: 'special', from: 'start', units: [unit], path: [], doubleTime: false, commands };
+  expect(() => planMovement(game, side, [{ ...g, commands: ['fake'] }])).toThrow();
+  const plan = planMovement(game, side, [g]);
+  expect(plan.schedule.frames[0]?.actions.map((a) => a.type)).toContain(first.action.type);
+  const defender = kit === 'sk3' ? 'ge' : 'am';
+  const match = {
+    mode: 'online',
+    model: 'views',
+    competition: 'friendly',
+    status: 'active',
+    seats: { [side]: { uid: 'a' }, [defender]: { uid: 'b' } },
+    actionCount: 0,
+  } as unknown as MatchDoc;
+  const j = initialJournal(
+    match,
+    { count: 0, runtime: 'test', actor: side, decisionId: 'base' },
+    engine.ruleset.id,
+  );
+  const sent = advanceJournal(j, side, {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let review = advanceJournal(sent, defender, { kind: 'open' });
+  for (let i = 0; i < 20 && review.exchange?.prompt; i++) {
+    const position = provisional(review, defender).reduce(
+      (s, a) => engine.submit(s, a).state,
+      game.state,
+    );
+    const pass = fireOptions({ engine, state: position }, defender).findIndex(
+      (a) => a.type === 'defPass',
+    );
+    expect(pass).toBeGreaterThanOrEqual(0);
+    review = advanceJournal(review, defender, respond(game, review, defender, pass, true));
+  }
+  expect(review.exchange?.prompt).toBeNull();
+  expect(review.exchange?.responses.length).toBe(1);
 });

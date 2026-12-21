@@ -10,6 +10,7 @@ import {
   type MatchDoc,
   type MatchActionDoc,
 } from '@asl/platform';
+import { deadlineAfter, deadlineFor } from './lib/clock';
 import { REPLAYS, db, now } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { summaryOf } from './lib/scenarios';
@@ -27,6 +28,7 @@ import {
 import { writeRoomMark, writeRoomStep, writeSnapshots, writeSteps } from './lib/viewStore';
 import {
   advanceJournal,
+  movementNotice,
   checkedJournal,
   initialJournal,
   journalRef,
@@ -224,7 +226,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       summary: { ...summaryOf(engine, accepted.state), seq: accepted.count },
       updatedAt: now(),
       undo: null,
-      deadline: null,
+      deadline: deadlineAfter(match!, engine, accepted.state, accepted.count),
     });
     return next;
   }
@@ -273,6 +275,31 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       }
       j.receipt = { uid, id: requestId, version: j.version };
       writeJournal(tx, db, id, j);
+      // Existing seat listeners receive handoffs without polling the private journal.
+      // A commit already replaces the snapshots and clears the notice.
+      if (!committedBoard) {
+        // Opening, answering another shot or revealing another step does not buy more time.
+        const x = j.exchange;
+        const defense = x && (x.prompt != null || x.undo === 'pending');
+        const owner = defense ? x.defender : decision.owner;
+        const cls = defense ? 'interrupt' : decision.deadlineClass;
+        if (
+          match.deadline?.side !== owner ||
+          match.deadline.class !== cls ||
+          match.deadline.seq !== j.count
+        ) {
+          tx.update(ref, {
+            'summary.toMove': owner,
+            deadline: deadlineFor(match, { ...decision, owner, deadlineClass: cls }, j.count),
+            updatedAt: now(),
+          });
+        }
+        for (const doc of docs) {
+          if (!Object.hasOwn(j.seats, doc.id)) continue;
+          const movement = movementNotice(j, doc.id);
+          if ((doc.get('movement') ?? null) !== movement) tx.update(doc.ref, { movement });
+        }
+      }
     }
   }
   const view = { ...project(j, uid), count: j.count };

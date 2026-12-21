@@ -128,12 +128,12 @@ export function OutgoingInvites() {
   const hadPending = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
-    if (outgoing.length) hadPending.current = true;
+    if (outgoing.length) hadPending.current = outgoing.some(({ invite }) => invite.pace !== 'daily');
     else if (hadPending.current && profile.activeMatchId) {
       hadPending.current = false;
       navigate(`/app/match/${profile.activeMatchId}`);
     }
-  }, [outgoing.length, profile.activeMatchId, navigate]);
+  }, [outgoing, profile.activeMatchId, navigate]);
   if (!outgoing.length) return null;
   return (
     <div className="outgoing">

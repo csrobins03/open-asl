@@ -1,17 +1,20 @@
+import { httpsCallable } from 'firebase/functions';
+import type { Position } from '../correspondence/MovementQueue';
+import { movementEntry } from './movementEntry';
 import { finishDrafts } from '../game/sweepDrafts';
 import { retireSetup, setupKey } from '../game/setupRecovery';
 import { refreshStaleGame } from '../diagnostics/gameRecovery';
 import { prepareRecording } from './recordingRuntime';
 import { decodeRecordedAction } from '@asl/content';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { collection, doc, getDocsFromServer, onSnapshot, orderBy, query } from 'firebase/firestore';
 import type { Action } from '@asl/engine';
 import type { CzChoice, ScenarioDef } from '@asl/rules';
-import { COL, COMPUTER_AVAILABLE, COMPUTER_NAME, WINDOW_CLOSE_GRACE_MS, officialProgressFrom, reachedOfficialProgress, type MatchActionDoc, type MatchDoc } from '@asl/platform';
+import { formatLeft, COL, COMPUTER_AVAILABLE, COMPUTER_NAME, WINDOW_CLOSE_GRACE_MS, officialProgressFrom, reachedOfficialProgress, type MatchActionDoc, type MatchDoc } from '@asl/platform';
 import { useMember } from '../auth/AuthProvider';
 import { Splash } from '../auth/RequireMember';
-import { api, db, errorOf } from '../firebase';
+import { api, db, errorOf, functions } from '../firebase';
 import { GameScreen } from '../GameScreen';
 import { seatNames } from './seatNames';
 import { useOnlineGame, type OnlineSession } from '../game/onlineSession';
@@ -33,6 +36,8 @@ import { SUPPORT_NAME } from '../siteConfig';
 import { SsSettings } from '../superSpectator/SsSettings';
 import { boardShown, playBar, type ShownReport } from './matchBar';
 import { t, tx } from '../i18n';
+
+const MovementQueue = lazy(() => import('../correspondence/MovementQueue'));
 
 type Loaded = { match: MatchDoc; scenario: ScenarioDef; actions: Action[]; runtimeId?: string };
 
@@ -448,6 +453,10 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const win = useWindowClose(matchId, match, session, mySide, now);
   // What the board shows (it may still be revealing results): the bar follows it, never the latest position ahead of it.
   const [report, setReport] = useState<ShownReport | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  useEffect(() => {
+    if (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide)) setQueueOpen(false);
+  }, [session.state.phase, session.state.attacker, session.movement, mySide]);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
   const storageKey = mySide ? setupKey(user.uid, matchId, mySide) : null;
@@ -479,7 +488,8 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const left = dueAt === undefined ? null : dueAt - now;
   const expired = left !== null && left <= 0;
   const windowOpen = deadline?.class === 'window';
-  const status = session.state.result
+  const entry = movementEntry(match, mySide, session.state, latest, session.movement);
+  const status = entry?.pending ? entry.label + (left === null ? '' : ' · ' + formatLeft(left)) : session.state.result
     ? match.result
       ? match.result.eloDelta ? t('match.matchRoute.scoredElo', { delta: match.result.eloDelta }) : t('match.matchRoute.scored')
       : t('match.matchRoute.scoring')
@@ -512,9 +522,22 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     }
   };
 
+  if (queueOpen && entry && mySide) {
+    return <Suspense fallback={<Splash text="Loading movement queue…" />}>
+      <MovementQueue matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
+        connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
+        clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
+        signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setQueueOpen(false)} />
+    </Suspense>;
+  }
+  const movementQueue = entry && !session.sending ? {
+    pending: entry.pending,
+    button: <button className="primary" onClick={() => setQueueOpen(true)}>{entry.label}</button>,
+  } : undefined;
+
   return (
     <>
-      <GameScreen scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), canUndo: undo.canUndo, askUndo: undo.askUndo, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
+      <GameScreen movementQueue={movementQueue} scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), ...(entry?.pending ? { act: () => 'Finish the movement exchange first.', canUndo: false } : { canUndo: undo.canUndo, askUndo: undo.askUndo }), czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
       <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''} ${folded ? 'folded' : ''}`}>
         <StripFold folded={folded} onToggle={toggleFold} />
         {mySide ? (
@@ -530,12 +553,12 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
             {t('match.waitingRoom.aar')}
           </Link>
         )}
-        {expired && deadline && mySide && deadline.side !== mySide && deadline.class === 'interrupt' && (
+        {match.pace !== 'daily' && expired && deadline && mySide && deadline.side !== mySide && deadline.class === 'interrupt' && (
           <button className="ghost small" disabled={claiming === 'busy'} onClick={() => claim('pass')} title={t('match.matchRoute.passTip')}>
             {t('match.matchRoute.pass')}
           </button>
         )}
-        {expired && deadline && mySide && deadline.side !== mySide && !windowOpen && (
+        {match.pace !== 'daily' && expired && deadline && mySide && deadline.side !== mySide && !windowOpen && (
           <button className="primary small" disabled={claiming === 'busy'} onClick={() => setClaiming('ask')} title={t('match.matchRoute.claimTip')}>
             {t('match.matchRoute.claim')}
           </button>

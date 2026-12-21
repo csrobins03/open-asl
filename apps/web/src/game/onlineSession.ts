@@ -12,6 +12,7 @@ import { emptyBook, noteView, rebuildBook, type LastSeenBook } from './lastSeen'
 import { t } from '../i18n';
 
 export interface OnlineSession extends Session {
+  movement?: ViewDoc['movement'];
   mySide: string | null;
   /** The position has been received at least once; before that the board shows the empty map. */
   ready: boolean;
@@ -45,6 +46,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
   // A player whose match has ended no longer acts (`mySide` null) but keeps reading their own view: switching to the
   // public one as the last action lands would empty the board mid-reveal and load another position.
   const viewer = viewAs ?? PUBLIC_VIEWER;
+  const [movement, setMovement] = useState<ViewDoc['movement']>();
   const [view, setView] = useState<View | null>(null);
   const [steps, setSteps] = useState<Map<number, { side: string; events: LoggedEvent[] }>>(new Map());
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
       (snap) => {
         const d = snap.data() as ViewDoc | undefined;
         if (!d) return setLoadError(t('game.session.noView'));
+        setMovement(d.movement);
         // The server's snapshot is the truth: a smaller seq than shown is an undo and is followed back.
         setView((cur) => (cur && cur.seq === d.seq ? cur : { seq: d.seq, state: JSON.parse(d.json) as GameState }));
       },
@@ -207,6 +210,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
     check,
     undo,
     canUndo: false,
+    movement,
     actionCount: view?.seq ?? 0,
     replayError: null,
     mySide,

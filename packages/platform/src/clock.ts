@@ -48,9 +48,6 @@ export const PACES: PaceDef[] = [
     name: 'Correspondence',
     blurb: '3 days per move, 1 for a first-fire call',
     limits: { turn: 3 * DAY, interrupt: 1 * DAY, window: WINDOW_SECONDS },
-    // Correspondence play needs the play-ahead model (the mover plays on past first-fire
-    // windows; the defender reviews step by step) before it is playable at this pace.
-    soon: 'Play-ahead for correspondence games is still being built',
   },
 ];
 
