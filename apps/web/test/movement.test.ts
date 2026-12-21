@@ -1,6 +1,6 @@
 import { defaultHandoff } from '@asl/content';
 import { it, expect } from 'vitest';
-import { crossroads, play } from '../src/correspondence/exchange';
+import { crossroads, play, retained } from '../src/correspondence/exchange';
 import { groups, reviewMovement, type Choice, type Version } from '../src/correspondence/movement';
 const { engine, state, routes } = crossroads();
 const run = (answers: Choice[], v: Version = 'v2') =>
@@ -11,6 +11,8 @@ const fired = [...passes, p5];
 const finished: Choice[] = [...fired, 'Pass'];
 it('finishes fire at one expenditure before returning the private queue', () => {
   const first = run(fired);
+  expect(first.responses.every((r) => !r.canResume)).toBe(true);
+  expect(run(finished).responses.at(-1)?.canResume).toBe(true);
   expect(first.prompt?.hex).toBe('yO7');
   expect(first.prompt?.log.join(' ')).toContain('passed');
   const second = run([...fired, 0]);
@@ -25,14 +27,15 @@ it('finishes fire at one expenditure before returning the private queue', () => 
     ...routes.slice(1),
   ]);
 });
-it('lets Friendly players return now or after one more safe step', () => {
+it('offers a friendly handback after firing but not on an ordinary pass', () => {
+  expect(run([], 'v3').prompt?.canReturn).toBe(false);
   expect(run(fired, 'v3').prompt?.canFinishAndContinue).toBe(true);
   expect(run(fired, 'v2').prompt?.canFinishAndContinue).toBe(false);
   expect(run(finished, 'v3').prompt?.handoff).toBe('step');
   expect(run([...finished, 'Return'], 'v3').state).toEqual(run(finished).state);
   const continued: Choice[] = [...finished, 'Continue'];
   expect(run(continued, 'v3').prompt?.hex).toBe('yN6');
-  expect(run([...continued, 'Return'], 'v3').responses.at(-1)?.stopped).toBe(true);
+  expect(run(continued, 'v3').prompt?.canReturn).toBe(false);
 });
 it('pauses privately before B enters the new residual at O7', () => {
   const changed = [routes[0]!, { ...routes[1]!, path: ['yL8', 'yM8', 'yN7', 'yO7'] }];
@@ -47,6 +50,19 @@ it('pauses privately before B enters the new residual at O7', () => {
   expect(x.prompt).toBeUndefined();
   expect(x.responses.at(-1)?.remaining[0]?.path).toEqual(['yO7']);
   expect(x.state.pieces[changed[1]!.units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
+  const paused = x.responses.at(-1)!;
+  const kept = retained(paused.remaining, [changed[1]!.name]);
+  const resumed = reviewMovement(engine, paused.state, kept, [], 'v3');
+  expect(resumed.error).toBeUndefined();
+  expect(resumed.actions).toContainEqual(expect.objectContaining({ type: 'move.step', to: 'yO7' }));
+  const cleared = retained(paused.remaining, []);
+  const ending = reviewMovement(engine, paused.state, cleared, [], 'v3');
+  expect(ending.prompt?.hex).toBe('yN7');
+  expect(ending.prompt?.label).toContain('Move over');
+  const ended = reviewMovement(engine, paused.state, cleared, ['Pass'], 'v3');
+  expect(ended.error).toBeUndefined();
+  expect(ended.actions.map((a) => a.type)).toEqual(['move.end', 'defPass']);
+  expect(ended.state.pieces[changed[1]!.units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
 });
 it('lets the defender hand back at a pin or continue to C', () => {
   const before: Choice[] = [...finished, 'Continue', 'Pass', ...passes, 'Pass'];

@@ -122,10 +122,10 @@ export function reviewMovement(
       for (let j = 0; j <= r.path.length; j++) {
         const to = r.path[j],
           hex = to ?? r.path.at(-1) ?? r.from;
-        if (to && pauseBefore(f.state, to, settings)) {
+        if (to && pauseBefore(f.state, to, settings, base)) {
           return result(
             undefined,
-            'Paused before entering new residual fire. Review the remaining path.',
+            'Paused before ' + to.slice(1) + ' · residual fire met your return threshold.',
           );
         }
         const units = moveState(engine.env(f.state))?.units ?? r.units;
@@ -154,7 +154,7 @@ export function reviewMovement(
               hex,
               options,
               log,
-              canReturn: !shots || !!outcome().reason || affected(),
+              canReturn: shots > 0 && !outcome().reason && affected(),
               canFinishAndContinue:
                 !outcome().reason &&
                 shots > 0 &&
@@ -222,6 +222,7 @@ export function reviewMovement(
           );
         else if (shots) log.push('Mover unaffected');
         const response = {
+          canResume: shots > 0,
           state: f.state,
           actions: f.actions.slice(),
           label: [label, ...log].join(' · '),

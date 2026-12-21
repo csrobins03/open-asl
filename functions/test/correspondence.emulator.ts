@@ -114,9 +114,16 @@ async function check() {
     const restored = await readJournal(db, a);
     assert(!JSON.stringify(restored).includes('future dice'));
     assert.deepEqual('responses' in restored && restored.responses, ['pass']);
+    const final = await updateJournal(
+      db,
+      { ...a, id: 'last', revision: restored.revision },
+      () => ({
+        kind: 'reveal',
+      }),
+    );
     const result = await updateJournal(
       db,
-      { ...a, id: 'resume', revision: restored.revision },
+      { ...a, id: 'accept', revision: final.revision },
       (_j, _side, tx) => {
         tx.update(parent, { actionCount: 6 });
         return { kind: 'commit', count: 6, decisionId: 'next', actor: 'am', remaining: [group] };

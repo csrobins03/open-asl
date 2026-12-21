@@ -32,9 +32,16 @@ export function parseHandoff(value: unknown): Handoff {
   settings.minimumFP = raw.minimumFP;
   return settings;
 }
-export function pauseBefore(state: GameState, to: string, settings: Handoff) {
+// The submitted position stays fixed through every defender decision in this queue.
+export function pauseBefore(state: GameState, to: string, settings: Handoff, submitted: GameState) {
   const fp = state.hexMarkers[to]?.['residualFp'];
-  return settings.residual && typeof fp === 'number' && fp >= settings.minimumFP;
+  const known = submitted.hexMarkers[to]?.['residualFp'];
+  return (
+    settings.residual &&
+    typeof fp === 'number' &&
+    fp >= settings.minimumFP &&
+    fp > (typeof known === 'number' ? known : 0)
+  );
 }
 export function movementOutcome(
   state: GameState,

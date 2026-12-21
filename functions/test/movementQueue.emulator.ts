@@ -161,6 +161,8 @@ async function check() {
     const waiting = await call('a', 'read');
     const pass = () => view.options.find((o: { type: string }) => o.type === 'defPass').index;
     const first = { id: randomUUID(), revision: view.revision, option: pass() };
+    assert.equal(view.options[pass()].canHandBack, undefined);
+    await assert.rejects(call('b', 'answer', { ...first, handBack: true }));
     view = await call('b', 'answer', first);
     assert.deepEqual(await call('b', 'answer', first), view);
     await assert.rejects(
@@ -174,6 +176,7 @@ async function check() {
       o.decl?.units.some((id) => view.snapshot.state.pieces[id].loc.hex === 'yP5'),
     );
     view = await call('b', 'answer', { revision: view.revision, option: shot.index });
+    assert.equal(view.options[pass()].canHandBack, true);
     assert.equal(view.prompt, 'yO7');
     assert.deepEqual(await call('a', 'read'), waiting);
     await call('b', 'answer', { revision: view.revision, option: pass() });
@@ -231,8 +234,15 @@ async function check() {
     const pending = await call('a', 'read');
     const single = await call('a', 'reveal', { count: result.count, revision: pending.revision });
     assert.equal(single.canReveal, true);
-    const prefix = await call('a', 'commit', { count: result.count, revision: single.revision });
-    assert.equal(prefix.groups.at(-1).id, groups[1]!.id);
+    assert.equal(single.canResume, false);
+    await assert.rejects(call('a', 'commit', { count: result.count, revision: single.revision }));
+    let final = single;
+    while (final.canReveal) {
+      final = await call('a', 'reveal', { count: result.count, revision: final.revision });
+      assert.equal(final.canResume, false);
+    }
+    const accepted = await call('a', 'commit', { count: result.count, revision: final.revision });
+    assert.equal(accepted.stage, 'idle');
     assert(!JSON.stringify(await call('b', 'read')).includes('secret-'));
     await assert.rejects(call('a', 'reveal', { count: result.count, revision: pending.revision }));
     console.log(

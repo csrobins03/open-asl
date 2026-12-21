@@ -7,7 +7,7 @@ const labels = {
   pin: 'A moving unit pins',
   elimination: 'A moving unit is eliminated',
   fire: 'Any unit fires',
-  residual: 'Before entering residual fire',
+  residual: 'Before entering new or increased residual fire',
 };
 const key = (owner: string) => 'asl.handoff.v1.' + owner;
 export function preferences(owner: string, fallback = defaultHandoff) {
@@ -37,6 +37,7 @@ export function HandoffPanel({
       <summary>When to return movement</summary>
       <p>
         Finish all fire at this expenditure, then return control if any selected condition applies.
+        Sending the queue accepts residual fire already on the board.
       </p>
       {(Object.keys(labels) as (keyof typeof labels)[]).map((k) => (
         <label key={k}>

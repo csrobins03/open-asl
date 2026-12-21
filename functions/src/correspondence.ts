@@ -1,6 +1,8 @@
 import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import { decodeRecordedAction } from '@asl/content';
+import { decodeRecordedAction, queueExercise } from '@asl/content';
+import { randomUUID } from 'node:crypto';
+import { createExercise } from './lib/createExercise';
 import type { Action, GameState } from '@asl/engine';
 import {
   COL,
@@ -39,6 +41,7 @@ import {
 } from './lib/correspondence';
 import {
   fireOptions,
+  canHandBack,
   MAX_ACTIONS,
   planMovement,
   provisional,
@@ -317,6 +320,9 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       ? fireOptions({ engine, state: current.state }, side).map((a, index) => ({
           index,
           type: a.type,
+          ...(a.type === 'defPass' && canHandBack(j.exchange?.schedule?.volley ?? [])
+            ? { canHandBack: true }
+            : {}),
           ...defenseDetails(a),
           ...(a.type === 'defFire' ? { decl: a['decl'] } : {}),
           ...(a.type === 'defRofDecline' ? { sw: a['sw'] } : {}),
@@ -325,12 +331,60 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   return { ...view, options, snapshot: current.snapshots[0], steps: current.steps };
 }
 
+// Stable exercise links point both seats at a new recording on reset. Never
+// rewrite the old recording or apply an old tab's commands to the new one.
+async function exercise(
+  tx: Transaction,
+  uid: string,
+  email: unknown,
+  cmd: Command & {
+    exerciseKit: string;
+    exerciseRun?: string;
+    resetExercise?: boolean;
+  },
+) {
+  requirePilot(
+    process.env['FUNCTIONS_EMULATOR'] === 'true' &&
+      process.env['GCLOUD_PROJECT'] === 'demo-asl-web' &&
+      /^127\.0\.0\.1:\d+$/.test(process.env['FIRESTORE_EMULATOR_HOST'] ?? '') &&
+      /^queue-[a-f0-9-]{36}$/.test(cmd.matchId),
+  );
+  const root = db.collection(COL.matches).doc(cmd.matchId);
+  const pointer = root.collection(COL.private).doc('exercise');
+  const [table, current] = await tx.getAll(root, pointer);
+  const { scenario } = queueExercise(cmd.exerciseKit);
+  const seats = table!.get('seats');
+  requirePilot(
+    table!.get('scenarioId') === scenario.id &&
+      scenario.sides.some(
+        ({ side }) =>
+          seats[side]?.uid === uid && email === side + '-' + cmd.matchId + '@example.test',
+      ),
+  );
+  const exerciseRun = current!.get('run') ?? cmd.matchId;
+  if (cmd.resetExercise) {
+    requirePilot(cmd.exerciseRun === exerciseRun && cmd.kind === 'read');
+    const next = 'queue-' + randomUUID();
+    await createExercise(tx, next, cmd.exerciseKit, seats);
+    tx.set(pointer, { run: next });
+    return { exerciseRun: next };
+  }
+  requirePilot(cmd.kind === 'read' || cmd.exerciseRun === exerciseRun);
+  return { ...(await run(tx, uid, { ...cmd, matchId: exerciseRun })), exerciseRun };
+}
+
 export const correspondenceMovement = onCall(REPLAYS, async (req) => {
-  const { uid } = requireMember(req);
+  const { uid, token } = requireMember(req);
   try {
     // Serialize like stored views so optional undefined fields never reach the callable transport.
     return JSON.parse(
-      JSON.stringify(await db.runTransaction((tx) => run(tx, uid, req.data as Command))),
+      JSON.stringify(
+        await db.runTransaction(async (tx) =>
+          req.data.exerciseKit
+            ? exercise(tx, uid, token.email, req.data)
+            : run(tx, uid, req.data as Command),
+        ),
+      ),
     );
   } catch (e) {
     if (e instanceof HttpsError) throw e;

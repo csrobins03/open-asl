@@ -1,10 +1,11 @@
+import { logLabel, pathLabel, pathArrows, plannedBoard, stepLabel } from './paths';
 import { specialHex, validCommands } from '@asl/content';
 import { previewPaths, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { moveState, type ScenarioDef } from '@asl/rules';
 import type { GameState, Engine } from '@asl/engine';
-import { pauseBefore, type Handoff, parseHandoff } from '@asl/content';
+import { type Handoff, parseHandoff } from '@asl/content';
 import { BoardView } from '../board/BoardView';
 import { openDraft } from './drafts';
 import './prototype.css';
@@ -44,6 +45,7 @@ type Group = {
   doubleTime: boolean;
 };
 export type Position = {
+  exerciseRun?: string;
   handoff?: Handoff;
   side: string;
   runtime: string;
@@ -55,6 +57,7 @@ export type Position = {
   withdrawal?: 'pending' | 'refused';
   reviewStarted?: boolean;
   canReveal?: boolean;
+  canResume?: boolean;
   groups?: Group[];
   prompt?: string;
   responses?: string[];
@@ -63,6 +66,7 @@ export type Position = {
   options?: {
     index: number;
     type: string;
+    canHandBack?: boolean;
     decl?: { units: string[]; sw: string[]; directors?: string[] };
     sw?: string;
     details?: Record<string, unknown>;
@@ -117,7 +121,7 @@ function draft(matchId: string, uid: string, v: Position) {
 const describe = (g: Group) =>
   (g.id.length === 36 ? g.units.map((u) => u.split('.').slice(-2, -1)[0]).join(' + ') : g.id) +
   ' · ' +
-  [g.from, ...g.path].map((h) => h.slice(1)).join(' → ');
+  pathLabel(g);
 interface Props {
   matchId: string;
   seat: string;
@@ -181,11 +185,21 @@ export default function MovementQueue({
         matchId,
         kind,
         id: crypto.randomUUID(),
+        ...(view?.exerciseRun ? { exerciseRun: view.exerciseRun } : {}),
         count: view?.count,
         revision: view?.revision,
         ...fields,
       });
+      if (view?.exerciseRun && v.exerciseRun !== view.exerciseRun) {
+        window.location.reload();
+        return;
+      }
       if (v.side !== seat) throw Error('Seat mismatch');
+      if (v.stage !== 'idle' || (view && positionKey(view) !== positionKey(v))) {
+        select('');
+        choose('');
+        setOriginal(undefined);
+      }
       notify('');
       if ((v.snapshot?.state ?? v.confirmedBoard)?.attacker === seat) {
         if (v.stage === 'idle' && unsaved.current === positionKey(v) && slot.current?.current()) {
@@ -194,7 +208,7 @@ export default function MovementQueue({
           return;
         }
         unsaved.current = undefined;
-        const local = draft(matchId, uid, v);
+        const local = draft(v.exerciseRun ?? matchId, uid, v);
         slot.current = local;
         if (local.issue === 'conflict') throw Error('A newer draft exists. Refresh this seat.');
         if (local.issue) {
@@ -250,7 +264,15 @@ export default function MovementQueue({
     );
   const [source, choose] = useState('');
   const [editing, select] = useState('');
+  const [original, setOriginal] = useState<Group>();
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (editing) editor.current?.scrollIntoView({ block: 'nearest' });
+  }, [editing]);
   const selected = groups.find((g) => g.id === editing);
+  function trimPath(length: number) {
+    edit(groups.map((g) => (g === selected ? { ...g, path: g.path.slice(0, length) } : g)));
+  }
   const active = board && mover && view?.stage === 'idle' ? moveState(engine.env(board)) : null;
   const ongoing = active?.hex && active.units.length ? active : null;
   const special = groups[0]?.commands;
@@ -271,7 +293,7 @@ export default function MovementQueue({
   );
   function add(units: string[]) {
     const id = crypto.randomUUID();
-    edit([...groups, { id, from: source, path: [], units, doubleTime: !!sampleFor }]);
+    edit([...groups, { id, from: source, path: [], units, doubleTime: false }]);
     select(id);
     choose('');
   }
@@ -280,9 +302,16 @@ export default function MovementQueue({
     copy.splice(i + offset, 0, ...copy.splice(i, 1));
     edit(copy);
   }
-  const blocked = !!(board && groups[0]?.path[0] && pauseBefore(board, groups[0].path[0], handoff));
   const paused = view?.withdrawal === 'pending';
   const idle = view?.stage === 'idle' && view.turn;
+  const editingIndex = idle && selected ? groups.indexOf(selected) : undefined;
+  const projected = useMemo(
+    () =>
+      board && mover && !special && groups.length && (idle || view?.stage === 'waiting')
+        ? plannedBoard(board, groups, editingIndex)
+        : undefined,
+    [board, mover, special, groups, idle, view?.stage, editingIndex],
+  );
   const feedback = useMemo(
     () =>
       idle && mover && board && !groups[0]?.commands ? previewPaths(engine, board, groups) : [],
@@ -290,7 +319,7 @@ export default function MovementQueue({
   );
   const orders = useMemo(
     () =>
-      idle &&
+      (idle || special) &&
       mover &&
       board &&
       (special || !groups.length) &&
@@ -304,18 +333,21 @@ export default function MovementQueue({
       <section style={{ position: 'relative' }}>
         {board && (
           <BoardView
-            state={special && orders ? orders.state : board}
+            state={idle && special && orders ? orders.state : (projected ?? board)}
             statics={statics}
             placements={placements}
             overlay={
-              idle && mover && selected
+              mover
                 ? {
-                    selectedHex: selected.from,
-                    selectedPieces: new Set(selected.units),
-                    arrows: selected.path.map((to, i) => ({
-                      from: selected.path[i - 1] ?? selected.from,
-                      to,
-                    })),
+                    ...(idle && selected
+                      ? {
+                          selectedHex: selected.path.at(-1) ?? selected.from,
+                          selectedPieces: new Set(selected.units),
+                        }
+                      : {}),
+                    arrows: special
+                      ? orders?.steps
+                      : pathArrows(idle && selected ? [selected] : groups),
                   }
                 : view?.prompt
                   ? { selectedHex: view.prompt }
@@ -365,8 +397,31 @@ export default function MovementQueue({
             </div>
           </details>
         )}
+        {projected && (
+          <p>
+            {editingIndex === undefined
+              ? 'Planned destinations'
+              : 'Through group ' + (editingIndex + 1)}
+            {' · assuming defensive passes'}
+          </p>
+        )}
         <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
           <button onClick={() => run()}>Refresh seat</button>
+          {sampleFor && view?.exerciseRun && (
+            <button
+              className="ghost mini"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Reset this exercise for both seats? The current queue and moves will be left behind. Both links will still work.',
+                  )
+                )
+                  void run('read', { resetExercise: true });
+              }}
+            >
+              Reset exercise
+            </button>
+          )}
           {view && (
             <>
               <strong>
@@ -448,26 +503,61 @@ export default function MovementQueue({
                         <>
                           <p>
                             {selected
-                              ? 'Select each destination. MF estimates assume defensive passes. The server checks movement when sent.'
+                              ? 'Choose a hex below to keep the path up to that point. Click the board to add steps.'
                               : sampleFor
                                 ? 'Select a starting hex to add infantry or load a sample.'
                                 : 'Select a starting hex to add infantry. Use the match board for individual actions.'}
                           </p>
                           {selected ? (
-                            <>
+                            <div ref={editor}>
+                              <div>
+                                {[selected.from, ...selected.path].map((hex, i) => (
+                                  <button
+                                    key={i}
+                                    className="mini"
+                                    disabled={i === selected.path.length}
+                                    onClick={() => trimPath(i)}
+                                  >
+                                    {hex.slice(1)}
+                                  </button>
+                                ))}
+                              </div>
+                              {!(ongoing && selected === groups[0]) && (
+                                <button
+                                  onClick={() =>
+                                    edit(
+                                      groups.map((g) =>
+                                        g === selected ? { ...g, doubleTime: !g.doubleTime } : g,
+                                      ),
+                                    )
+                                  }
+                                >
+                                  {selected.doubleTime
+                                    ? 'Cancel Double Time'
+                                    : 'Declare Double Time'}
+                                </button>
+                              )}
                               <button
-                                onClick={() =>
-                                  edit(
-                                    groups.map((g) =>
-                                      g === selected ? { ...g, path: g.path.slice(0, -1) } : g,
-                                    ),
-                                  )
-                                }
+                                disabled={!selected.path.length}
+                                onClick={() => trimPath(selected.path.length - 1)}
                               >
                                 Remove last step
                               </button>
+                              <button disabled={!selected.path.length} onClick={() => trimPath(0)}>
+                                Clear path
+                              </button>
+                              {original?.id === selected.id && (
+                                <button
+                                  onClick={() => {
+                                    edit(groups.map((g) => (g === selected ? original : g)));
+                                    select('');
+                                  }}
+                                >
+                                  Cancel edits
+                                </button>
+                              )}
                               <button onClick={() => select('')}>Finish path</button>
-                            </>
+                            </div>
                           ) : (
                             <>
                               {candidates.map((p) => (
@@ -507,13 +597,7 @@ export default function MovementQueue({
                               Continue current stack at {ongoing.hex?.slice(1)}
                             </button>
                           )}
-                          {blocked && (
-                            <p>
-                              Residual fire at the first step. Change the path or return conditions
-                              before sending.
-                            </p>
-                          )}
-                          {atStart && (
+                          {atStart && !selected && (
                             <button
                               onClick={() =>
                                 edit(
@@ -534,7 +618,7 @@ export default function MovementQueue({
                       )}
                       <button
                         className="primary"
-                        disabled={!groups.length || blocked || incomplete || !!needsCurrent}
+                        disabled={!groups.length || incomplete || !!needsCurrent}
                         onClick={() => run('submit', { groups, handoff })}
                       >
                         Send queue
@@ -568,13 +652,13 @@ export default function MovementQueue({
                       <button onClick={() => run('withdraw')}>Withdraw queue</button>
                     ))}
                   {view.options
-                    ?.filter((o) => o.type === 'defPass')
+                    ?.filter((o) => o.type === 'defPass' && o.canHandBack)
                     .map((o) => (
                       <button
                         key={'return' + o.index}
                         onClick={() => run('answer', { option: o.index, handBack: true })}
                       >
-                        Pass and hand back
+                        Finish defense and hand back
                       </button>
                     ))}
                   {view.options?.map((o) => {
@@ -605,8 +689,11 @@ export default function MovementQueue({
                   })}
                   {view.stage === 'review' && (
                     <>
+                      {view.responses?.length ? (
+                        <p role="status">{logLabel(view.responses.at(-1)!)}</p>
+                      ) : null}
                       {view.canReveal && <button onClick={() => run('reveal')}>Reveal next</button>}
-                      {!!view.responses?.length && (
+                      {!!view.responses?.length && (!view.canReveal || view.canResume) && (
                         <button onClick={() => run('commit')}>
                           {view.canReveal ? 'Resume here' : 'Accept exchange'}
                         </button>
@@ -619,14 +706,28 @@ export default function MovementQueue({
                 groups.map((g, i) =>
                   g.commands ? (
                     <article key={g.id}>
-                      {orders?.labels.map((line, j) => <p key={j}>{line}</p>) ??
-                        g.commands.length + ' movement orders'}
+                      {orders?.steps.length ? <p>{stepLabel(orders.steps)}</p> : null}
+                      <details open={g.commands.length <= 5}>
+                        <summary>{g.commands.length} movement orders</summary>
+                        {orders?.labels.map((line, j) => (
+                          <p key={j}>{line}</p>
+                        ))}
+                      </details>
                       {idle && <button onClick={() => edit([])}>Remove sequence</button>}
                     </article>
                   ) : (
                     <article key={g.id}>
                       {i + 1}. {describe(g)}
-                      {feedback[i] && <p>{feedback[i]}</p>}
+                      {feedback[i] && <span> · {feedback[i]}</span>}
+                      {g.doubleTime && (
+                        <span>
+                          {' '}
+                          ·{' '}
+                          {g.units.every((id) => board?.pieces[id]?.tags['cx'])
+                            ? 'CX active'
+                            : 'CX at ' + g.from.slice(1)}
+                        </span>
+                      )}
                       {idle && (
                         <div>
                           {i > (ongoing ? 1 : 0) && (
@@ -639,27 +740,14 @@ export default function MovementQueue({
                               Later
                             </button>
                           )}
-                          <label>
-                            <input
-                              type="checkbox"
-                              disabled={!!ongoing && i === 0}
-                              checked={g.doubleTime}
-                              onChange={() =>
-                                edit(
-                                  groups.map((x) =>
-                                    x === g ? { ...x, doubleTime: !g.doubleTime } : x,
-                                  ),
-                                )
-                              }
-                            />{' '}
-                            Double Time
-                          </label>
                         </div>
                       )}
                       {idle && (
                         <button
                           className="mini"
+                          disabled={selected === g}
                           onClick={() => {
+                            setOriginal(g);
                             select(g.id);
                             choose('');
                           }}
@@ -682,15 +770,15 @@ export default function MovementQueue({
           )}
         </fieldset>
         <p role="status">{busy ? 'Updating…' : message}</p>
-        {view?.responses?.map((line, i) => (
-          <p key={i}>{line}</p>
+        {view?.responses?.slice(0, view.stage === 'review' ? -1 : undefined).map((line, i) => (
+          <p key={i}>{logLabel(line)}</p>
         ))}
         {view?.steps
           ?.flatMap((s) => s.events)
           .filter((e) => e.type === 'dice.rolled' || e.type === 'sk1.check')
           .map(({ payload: p }, i) => (
             <p key={i}>
-              {p.label} {p.dice?.join('+')} {p.outcome}
+              {p.label && logLabel(p.label)} {p.dice?.join('+')} {p.outcome}
             </p>
           ))}
       </aside>

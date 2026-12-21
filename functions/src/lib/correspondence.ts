@@ -129,6 +129,15 @@ function seat(j: Journal, uid: string) {
   return side;
 }
 
+// Only the current expenditure is open for reconsideration. Never consult later actions.
+function canResume(x: Exchange) {
+  return (
+    x.responses[x.revealed - 1]?.actions.some(
+      (a) => a.side === x.defender && a.type !== 'defPass',
+    ) ?? false
+  );
+}
+
 // Keep the plan, unexposed response count, raw actions and other seat's orders
 // out of all returned payloads. A plain read never starts review.
 export function project(j: Journal, uid: string) {
@@ -158,10 +167,12 @@ export function project(j: Journal, uid: string) {
     return {
       ...base,
       stage: x.prompt === null ? 'review' : 'waiting',
-      groups: x.groups,
+      groups: x.responses[x.revealed - 1]?.remaining ?? x.groups,
       ...(x.schedule?.handoff ? { handoff: x.schedule.handoff } : {}),
       reviewStarted: x.opened,
-      ...(x.prompt === null ? { canReveal: x.revealed < x.responses.length } : {}),
+      ...(x.prompt === null
+        ? { canReveal: x.revealed < x.responses.length, canResume: canResume(x) }
+        : {}),
       responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
     };
   return {
@@ -267,7 +278,11 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
       return { ...next, exchange: { ...x, revealed: x.revealed + 1 } };
     case 'commit':
       if (
-        (x && (!x.revealed || side !== x.mover)) ||
+        (x &&
+          (!x.revealed ||
+            side !== x.mover ||
+            x.prompt !== null ||
+            (x.revealed < x.responses.length && !canResume(x)))) ||
         (change.remaining?.length && !x) ||
         !Number.isSafeInteger(change.count) ||
         !change.decisionId ||

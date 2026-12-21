@@ -1,3 +1,11 @@
+import { crossroads } from '../src/correspondence/exchange';
+import {
+  logLabel,
+  pathLabel,
+  pathArrows,
+  plannedBoard,
+  stepLabel,
+} from '../src/correspondence/paths';
 import { expect, it } from 'vitest';
 import { FixtureBuilder, newGame, queueExercise } from '@asl/content';
 import { previewPaths } from '@asl/content';
@@ -26,3 +34,53 @@ it.each(['sk1', 'sk2', 'sk3', 'sk4'])(
     expect(JSON.stringify(f.state)).toBe(original);
   },
 );
+
+it('lists every hex and draws only the links within each queued route', () => {
+  const leader = { from: 'yJ8', path: ['yK8', 'yL7', 'yM7', 'yN6', 'yN7'] };
+  expect(pathLabel(leader)).toBe('J8 → K8 → L7 → M7 → N6 → N7');
+  const steps = pathArrows([leader, { from: 'yK8', path: ['yL8'] }]);
+  expect(steps).toHaveLength(6);
+  expect(steps[2]).toMatchObject({ from: 'yL7', to: 'yM7' });
+  expect(stepLabel(steps)).toBe('J8 → K8 → L7 → M7 → N6 → N7 · K8 → L8');
+});
+
+it('shows a single MF total for J8 to N7 and board labels in the log', () => {
+  const { engine, state, routes } = crossroads();
+  expect(previewPaths(engine, state, [{ ...routes[2]!, doubleTime: true }])).toEqual([
+    '8 MF spent',
+  ]);
+  expect(logLabel('yK8 · CX at yJ8')).toBe('K8 · CX at J8');
+  expect(logLabel('Fire attack on yN7')).toBe('Fire attack on N7');
+});
+
+it('projects only through the group being edited, even after reordering', () => {
+  const { state, routes } = crossroads();
+  const locations = (order: typeof routes, index?: number) => {
+    const board = plannedBoard(state, order, index);
+    return routes.flatMap((r) => r.units.map((id) => board.pieces[id]!.loc));
+  };
+  const hexes = (...ids: string[]) => ids.map((hex) => ({ hex }));
+  expect(locations(routes, 0)).toMatchObject(hexes('yN6', 'yL9', 'yJ8', 'yJ8'));
+  expect(locations(routes, 1)).toMatchObject(hexes('yN6', 'yO8', 'yJ8', 'yJ8'));
+  expect(locations([...routes].reverse(), 0)).toMatchObject(hexes('yK8', 'yL9', 'yN7', 'yN7'));
+  expect(locations(routes)).toMatchObject(hexes('yN6', 'yO8', 'yN7', 'yN7'));
+});
+
+it('projects the whole stack and updates only its planned location after an edit', () => {
+  const { state, routes } = crossroads();
+  const [a, b, c] = routes;
+  const preview = plannedBoard(state, routes);
+  const trimmed = { ...c!, path: c!.path.slice(0, 3) };
+  const changed = plannedBoard(state, [a!, b!, trimmed]);
+  const cleared = plannedBoard(state, [a!, b!, { ...trimmed, path: [] }]);
+  expect(c!.units).toHaveLength(2);
+  for (const id of c!.units) {
+    expect(preview.pieces[id]!.loc).toMatchObject({ hex: 'yN7' });
+    expect(changed.pieces[id]!.loc).toMatchObject({ hex: 'yM7' });
+    expect(cleared.pieces[id]!.loc).toMatchObject({ hex: 'yJ8' });
+    expect(state.pieces[id]!.loc).toMatchObject({ hex: 'yJ8' });
+  }
+  expect(changed.pieces[a!.units[0]!]!.loc).toMatchObject({ hex: 'yN6' });
+  expect(changed.pieces[b!.units[0]!]!.loc).toMatchObject({ hex: 'yO8' });
+  expect(changed.rng).toBe(state.rng);
+});

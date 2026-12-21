@@ -37,9 +37,10 @@ async function connect() {
     'demo-only',
   );
   const fn = getFunctions(app, location.origin + '/__fn/demo-asl-web/us-central1');
+  const movement = httpsCallable<Record<string, unknown>, Position>(fn, 'correspondenceMovement');
   return {
     uid: user.uid,
-    call: httpsCallable<Record<string, unknown>, Position>(fn, 'correspondenceMovement'),
+    call: (request: Record<string, unknown>) => movement({ ...request, exerciseKit: kit }),
   };
 }
 let connection: ReturnType<typeof connect> | undefined;

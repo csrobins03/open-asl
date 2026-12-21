@@ -37,7 +37,7 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
       labels.push('Check after earlier moves');
       continue;
     }
-    const costs: string[] = [];
+    let summary = '';
     let target = g.from;
     try {
       const active = moveState(engine.env(state));
@@ -51,12 +51,8 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
         if (error) break;
         const step = moveState(engine.env(state));
         if (!step) throw Error();
-        costs.push(
-          to +
-            ' ' +
-            g.units.map((id) => step.spent[id] + '/' + step.allowance[id]).join(', ') +
-            ' MF',
-        );
+        const totals = new Set(g.units.map((id) => step.spent[id]));
+        summary = [...totals].join(' / ') + ' MF spent';
         pass();
       }
       if (!error && moveState(engine.env(state))) {
@@ -64,24 +60,30 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
         if (!error) pass();
       }
       if (error) {
-        costs.push(target + ' · ' + error);
+        summary = target.slice(1) + ' · ' + error;
         uncertain = true;
       }
     } catch {
-      costs.push(target + ' · Requires individual review');
+      summary = target.slice(1) + ' · Estimate unavailable';
       uncertain = true;
     }
-    labels.push(costs.join(' → '));
+    labels.push(summary);
   }
   return labels;
 }
 
 export function previewSpecial(engine: Engine, state: GameState, commands: string[]) {
   const labels: string[] = [];
+  const steps: { from: string; to: string }[] = [];
   try {
     for (const key of commands) {
       const option = specialOptions(engine, state).find((o) => o.key === key);
       if (!option) throw Error();
+      const action = option.action;
+      const unit = action.unit ?? moveState(engine.env(state))?.units[0];
+      const loc = typeof unit === 'string' ? state.pieces[unit]?.loc : undefined;
+      if (typeof action.to === 'string' && loc?.kind === 'hex')
+        steps.push({ from: loc.hex, to: action.to });
       labels.push(specialLabel(option.fields));
       const next = engine.submit(state, option.action);
       if (next.events.some((e) => e.type === 'dice.rolled')) throw Error();
@@ -92,10 +94,10 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
         state = engine.submit(state, { type: 'defPass', decisionId: d.id, side: d.owner }).state;
       }
     }
-    return { labels, options: specialOptions(engine, state), state };
+    return { labels, steps, options: specialOptions(engine, state), state };
   } catch {
     labels.push('Review required. Remove the last order or use individual movement.');
-    return { labels, options: [], state };
+    return { labels, steps, options: [], state };
   }
 }
 

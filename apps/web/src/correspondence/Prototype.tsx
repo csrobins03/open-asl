@@ -1,10 +1,5 @@
-import {
-  type Handoff,
-  defaultHandoff,
-  immediateHandoff,
-  parseHandoff,
-  pauseBefore,
-} from '@asl/content';
+import { pathLabel as summary, pathArrows } from './paths';
+import { type Handoff, defaultHandoff, immediateHandoff, parseHandoff } from '@asl/content';
 import { preferences, HandoffPanel } from './HandoffPanel';
 import type { Action } from '@asl/engine';
 import type { Statics } from '@asl/rules';
@@ -22,7 +17,6 @@ type Decision = Answer | Choice;
 
 const placements = [{ board: 'y', x: 0, y: 0 }];
 const end = (r: Route) => r.path.at(-1) ?? r.from;
-const summary = (r: Route) => r.from.slice(1) + ' → ' + end(r).slice(1);
 type Mode = 'Record movement' | 'Defensive First Fire' | 'Review responses' | 'Keep movements';
 
 export default function Prototype() {
@@ -153,6 +147,8 @@ export default function Prototype() {
     defending = mode === 'Defensive First Fire',
     review = mode === 'Review responses';
   const plan = useMemo(() => play(engine, base, routes), [engine, base, routes]);
+  const pendingPaths = routes.filter((r) => r.path.length);
+  const ending = routes.find((r) => r.ongoing && !r.path.length);
   const exchange = useMemo(
     () => (defending || review ? resolve(base, routes, answers, handoff) : undefined),
     [engine, base, routes, answers, handoff, defending, review],
@@ -189,15 +185,15 @@ export default function Prototype() {
     );
   }, [plan, recording, engine, roster, routes, history]);
   const overlay: BoardOverlay = {};
+  if (recording) overlay.arrows = pathArrows(routes);
+  if (review) overlay.arrows = pathArrows(current?.remaining ?? []);
+  if (mode === 'Keep movements')
+    overlay.arrows = pathArrows(routes.filter((r) => keep.includes(r.name)));
   if (entry) {
     overlay.selectedHex = entry.from;
     overlay.selectedPieces = new Set(entry.units);
     overlay.highlights = new Map(legal.map((h) => [h, 0x9cbb4e]));
-    overlay.arrows = entry.path.map((to, i) => ({
-      from: entry.path[i - 1] ?? entry.from,
-      to,
-      dashed: true,
-    }));
+    overlay.arrows = pathArrows([entry]);
     overlay.badges = entry.path.map((hex, i) => ({
       hex,
       text: costs?.[i] != null ? costs[i] + ' MF' : '!',
@@ -293,7 +289,7 @@ export default function Prototype() {
     setKeep(rest.map((r) => r.name));
     setAnswers([]);
     seek(0);
-    setMode(rest.length ? 'Keep movements' : 'Record movement');
+    setMode(rest.some((r) => r.path.length) ? 'Keep movements' : 'Record movement');
   }
   const sample = !history.length && JSON.stringify(routes[0]) === JSON.stringify(demo.routes[0]);
   const next = review ? current?.remaining.find((r) => !r.ongoing) : undefined;
@@ -338,7 +334,7 @@ export default function Prototype() {
                             ? 'Try P1 → 447 + MMG → O8. Expect a pin.'
                             : 'Pass to advance, or select a firing hex, a weapon group and the moving target.'
                   : review
-                    ? 'Read the result below. Continue to accept it or resume here to revise the remaining queue.'
+                    ? 'Review each step in order. You can revise the remaining queue at a defensive action.'
                     : routes[0]?.from === 'yO7'
                       ? 'Keep A and C, clear B and try changing A’s next step to O6.'
                       : 'Keep the paths you want to reuse. Review them before sending again.'}
@@ -346,12 +342,6 @@ export default function Prototype() {
           </details>
         )}
         {recording && version && <HandoffPanel owner={owner} value={handoff} change={setHandoff} />}
-        {recording &&
-          version &&
-          routes[0]?.path[0] &&
-          pauseBefore(base, routes[0].path[0], handoff) && (
-            <p>Residual fire at the first step. Edit the route or return conditions.</p>
-          )}
         {recording && (
           <>
             <p>
@@ -361,56 +351,69 @@ export default function Prototype() {
                   ? 'Position before this move · dashed path to destination'
                   : 'Projected position · assuming passes'}
             </p>
+            {!draft && ending && (
+              <article>
+                <strong>
+                  {ending.name} · End movement at {ending.from.slice(1)}
+                </strong>
+                <p>No further steps. The defender may still fire here when the move ends.</p>
+                <button className="mini" onClick={() => edit(routes.indexOf(ending), ending)}>
+                  Plot a new path
+                </button>
+              </article>
+            )}
             {!draft &&
-              routes.map((r, i) => (
-                <article key={r.name}>
-                  <button
-                    disabled={!plan.rows[i]}
-                    className={index === i ? 'active' : ''}
-                    onClick={() => select(i)}
-                  >
-                    {version && i + 1 + '. '}
-                    {r.name} · {summary(r)} ·{' '}
-                    {plan.rows[i]?.costs.reduce((a, b) => a + b, 0) ?? '–'} MF
-                  </button>
-                  <div>
-                    <button className="mini" disabled={!plan.rows[i]} onClick={() => edit(i, r)}>
-                      Edit
-                    </button>
+              routes.map((r, i) =>
+                r === ending ? null : (
+                  <article key={r.name}>
                     <button
-                      className="mini"
-                      disabled={i === 0 || routes[i - 1]?.ongoing}
-                      onClick={() => swap(i, i - 1)}
+                      disabled={!plan.rows[i]}
+                      className={index === i ? 'active' : ''}
+                      onClick={() => select(i)}
                     >
-                      Earlier
+                      {version && (ending ? i : i + 1) + '. '}
+                      {r.name} · {summary(r)} ·{' '}
+                      {plan.rows[i]?.costs.reduce((a, b) => a + b, 0) ?? '–'} MF
                     </button>
-                    <button
-                      className="mini"
-                      disabled={!!r.ongoing || i === routes.length - 1}
-                      onClick={() => swap(i, i + 1)}
-                    >
-                      Later
-                    </button>
-                    <button
-                      className="mini"
-                      onClick={() => {
-                        setRoutes(
-                          r.ongoing
-                            ? [{ ...r, path: [] }, ...routes.slice(1)]
-                            : routes.filter((q) => q !== r),
-                        );
-                        close();
-                      }}
-                    >
-                      {r.ongoing ? 'End here' : 'Remove'}
-                    </button>
-                  </div>
-                  {version && !plan.rows[i] && (
-                    <p role="alert">Blocked by an earlier invalid path</p>
-                  )}
-                  {plan.error && i === plan.rows.length - 1 && <p role="alert">{plan.error}</p>}
-                </article>
-              ))}
+                    <div>
+                      <button className="mini" disabled={!plan.rows[i]} onClick={() => edit(i, r)}>
+                        Edit
+                      </button>
+                      <button
+                        className="mini"
+                        disabled={i === 0 || routes[i - 1]?.ongoing}
+                        onClick={() => swap(i, i - 1)}
+                      >
+                        Earlier
+                      </button>
+                      <button
+                        className="mini"
+                        disabled={!!r.ongoing || i === routes.length - 1}
+                        onClick={() => swap(i, i + 1)}
+                      >
+                        Later
+                      </button>
+                      <button
+                        className="mini"
+                        onClick={() => {
+                          setRoutes(
+                            r.ongoing
+                              ? [{ ...r, path: [] }, ...routes.slice(1)]
+                              : routes.filter((q) => q !== r),
+                          );
+                          close();
+                        }}
+                      >
+                        {r.ongoing ? 'End here' : 'Remove'}
+                      </button>
+                    </div>
+                    {version && !plan.rows[i] && (
+                      <p role="alert">Blocked by an earlier invalid path</p>
+                    )}
+                    {plan.error && i === plan.rows.length - 1 && <p role="alert">{plan.error}</p>}
+                  </article>
+                ),
+              )}
             {draft && (
               <article>
                 <strong>
@@ -486,19 +489,12 @@ export default function Prototype() {
                     </button>
                   ))}
                 {routes.length > 0 ? (
-                  <button
-                    className="primary"
-                    disabled={
-                      !!plan.error ||
-                      !!(
-                        version &&
-                        routes[0]?.path[0] &&
-                        pauseBefore(base, routes[0].path[0], handoff)
-                      )
-                    }
-                    onClick={send}
-                  >
-                    Send for review
+                  <button className="primary" disabled={!!plan.error} onClick={send}>
+                    {ending && !pendingPaths.length
+                      ? 'End movement at ' +
+                        ending.from.slice(1) +
+                        (plan.responses.length ? ' and send for review' : '')
+                      : 'Send for review'}
                   </button>
                 ) : (
                   <p>{available.length ? 'Choose a group to record.' : 'Exchange complete'}</p>
@@ -619,15 +615,15 @@ export default function Prototype() {
             >
               {cursor + 1 === exchange!.responses.length ? 'Accept exchange' : 'Continue review'}
             </button>
-            <button onClick={() => accept(true)}>Resume here</button>
+            {current.canResume && current.remaining.length > 0 && (
+              <button onClick={() => accept(true)}>Resume here</button>
+            )}
           </article>
         )}
         {mode === 'Keep movements' && (
           <>
-            <p>
-              Keep selected paths for a fresh review. Clearing an active path ends that move here.
-            </p>
-            {routes.map((r) => (
+            <p>Choose paths to keep in the planner. Nothing is sent yet.</p>
+            {pendingPaths.map((r) => (
               <article key={r.name}>
                 <label>
                   <input
@@ -641,9 +637,12 @@ export default function Prototype() {
                   />{' '}
                   Keep {r.name} · {summary(r)}
                 </label>
+                {!keep.includes(r.name) && (
+                  <p>{r.ongoing ? 'End movement at ' + r.from.slice(1) : 'Remove from queue'}</p>
+                )}
               </article>
             ))}
-            <button onClick={() => setKeep(routes.map((r) => r.name))}>Select all</button>
+            <button onClick={() => setKeep(pendingPaths.map((r) => r.name))}>Select all</button>
             <button onClick={() => setKeep([])}>Clear all</button>
             <button
               className="primary"
@@ -652,7 +651,7 @@ export default function Prototype() {
                 setMode('Record movement');
               }}
             >
-              Resume with selected movements
+              Apply selection and return to planner
             </button>
           </>
         )}

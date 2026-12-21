@@ -87,3 +87,11 @@ it('replays the accepted prefix plus a new route without the provisional pin', (
   expect(log.filter((a) => a.type === 'defFire')).toHaveLength(1);
   expect(log.reduce((s, a) => engine.submit(s, a).state, state)).toEqual(revised.state);
 });
+
+it('keeps the final step cost when residual fire stops the stack', () => {
+  const { engine, state, routes } = crossroads('pbem2');
+  const marked = { ...state, hexMarkers: { ...state.hexMarkers, yN7: { residualFp: 12 } } };
+  const preview = play(engine, marked, [routes[2]!]);
+  expect(preview.error).toBeUndefined();
+  expect(preview.rows[0]?.costs).toEqual([2, 2, 1, 2, 1]);
+});

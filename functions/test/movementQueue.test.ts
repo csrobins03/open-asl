@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { defaultHandoff, DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
+import { defaultHandoff, pauseBefore, DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
 import type { MatchDoc } from '@asl/platform';
 import { advanceJournal, initialJournal, project, type Journal } from '../src/lib/correspondence';
 import { fireOptions, planMovement, provisional, respond } from '../src/lib/movementQueue';
@@ -102,6 +102,8 @@ it('keeps multiple shots together and hands back before the next step', () => {
   expect(provisional(j, 'am')).toEqual([]);
   for (let i = 0; i < 4; i++) j = advanceJournal(j, 'am', { kind: 'reveal' });
   expect(provisional(j, 'am').filter((a) => a.type === 'defFire')).toHaveLength(2);
+  expect(j.exchange!.responses[0]!.moverText).toContain('CX at yK8');
+  expect(j.exchange!.responses[1]!.moverText).not.toContain('CX');
   const rest = j.exchange!.responses.at(-1)!.remaining!;
   expect(rest[0]?.path).toEqual(['yN6']);
   expect(rest.slice(1)).toEqual(groups.slice(1));
@@ -142,9 +144,10 @@ it('resolves retained ROF at L7 and returns only the mobile part of a split stac
   expect(provisional(j, 'am')).toEqual([]);
 });
 
-it('refuses a route entering existing residual without previewing the roll', () => {
+it('accepts known residual on the first step and stops planning at the first defense window', () => {
   const state = { ...game.state, hexMarkers: { ...game.state.hexMarkers, yL8: { residualFp: 2 } } };
-  expect(() => planMovement({ engine, state }, 'am', groups)).toThrow();
+  const { schedule } = planMovement({ engine, state }, 'am', groups);
+  expect(schedule.frames.map((f) => f.hex)).toEqual(['yL8']);
 });
 it('rejects a split squad trying to spend the leader bonus on its own', () => {
   const c = groups[2]!;
@@ -175,6 +178,13 @@ it('checks the mover’s residual threshold before revealing B after ineffective
   expect(stopped.exchange?.prompt).toBeNull();
   expect(stopped.exchange?.responses.at(-1)?.remaining?.[0]?.path).toEqual(['yO7']);
   expect(JSON.stringify(project(stopped, 'b'))).not.toContain('Paused before residual');
+  let reviewed = stopped;
+  for (const response of stopped.exchange!.responses) {
+    reviewed = advanceJournal(reviewed, 'am', { kind: 'reveal' });
+    expect(project(reviewed, 'a')).toMatchObject({ groups: response.remaining });
+    expect(project(reviewed, 'b')).not.toHaveProperty('groups');
+  }
+  expect(JSON.stringify(project(reviewed, 'a'))).toContain('Paused before residual fire at O7');
   const continued = advance(36);
   expect(continued.exchange?.prompt).toBe('yO7');
   expect(provisional(continued, 'am')).toEqual([]);
@@ -200,4 +210,41 @@ it('revalidates the mobile member of a split stack when return on break and pin 
   expect(active.units).toHaveLength(1);
   const loc = at(j).pieces[active.units[0]!]!.loc;
   expect(loc).not.toMatchObject({ hex: 'yL7' });
+});
+
+it('plays the J8 stack into known residual at N7 on its final step', () => {
+  const state: typeof game.state = {
+    ...game.state,
+    hexMarkers: { ...game.state.hexMarkers, yN7: { residualFp: 2 } },
+  };
+  const marked = { engine, state };
+  const queue = planMovement(marked, 'am', [groups[2]!], defaultHandoff);
+  const sent = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...queue,
+    prompt: queue.schedule.frames[0]!.hex,
+  });
+  let j = advanceJournal(sent, 'ge', { kind: 'open' });
+  const position = () => provisional(j, 'ge').reduce((s, a) => engine.submit(s, a).state, state);
+  for (let i = 0; i < 4; i++) {
+    const pass = fireOptions({ engine, state: position() }, 'ge').findIndex(
+      (a) => a.type === 'defPass',
+    );
+    j = advanceJournal(j, 'ge', respond(marked, j, 'ge', pass));
+  }
+  expect(provisional(j, 'ge')).toContainEqual(
+    expect.objectContaining({ type: 'move.step', to: 'yN7' }),
+  );
+  expect(position().rng).not.toEqual(state.rng);
+});
+
+it('only pauses for an increase that meets the residual threshold', () => {
+  const marked = (fp: number) => ({
+    ...game.state,
+    hexMarkers: { ...game.state.hexMarkers, yN7: { residualFp: fp } },
+  });
+  const settings = { ...defaultHandoff, minimumFP: 4 };
+  expect(pauseBefore(marked(4), 'yN7', settings, marked(2))).toBe(true);
+  expect(pauseBefore(marked(4), 'yN7', settings, marked(4))).toBe(false);
+  expect(pauseBefore(marked(2), 'yN7', settings, marked(1))).toBe(false);
 });

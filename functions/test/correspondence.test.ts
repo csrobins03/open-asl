@@ -76,9 +76,38 @@ it('preserves submitted orders privately and retires provisional work on accepta
   expect(project(orders, 'b')).toEqual(project(start, 'b'));
   const commit = { kind: 'commit', count: 6, decisionId: 'd6', actor: 'am' } as const;
   expect(() => advanceJournal(done, 'am', commit)).toThrow();
-  const accepted = advanceJournal(advanceJournal(done, 'am', { kind: 'reveal' }), 'am', commit);
+  const passed = advanceJournal(done, 'am', { kind: 'reveal' });
+  expect(project(passed, 'a')).toMatchObject({ canReveal: true, canResume: false });
+  expect(() => advanceJournal(passed, 'am', commit)).toThrow();
+  const accepted = advanceJournal(advanceJournal(passed, 'am', { kind: 'reveal' }), 'am', commit);
   expect(accepted.exchange).toBeNull();
   expect(accepted.count).toBe(6);
+});
+
+it('allows a partial commit at a revealed defensive action even after a closing pass', () => {
+  const shot = advanceJournal(opened, 'ge', {
+    kind: 'answer',
+    response: {
+      actions: [
+        { type: 'defFire', side: 'ge', decisionId: 'fire' },
+        { type: 'defPass', side: 'ge', decisionId: 'finish' },
+      ],
+      moverText: 'Fire',
+      defenderText: 'Fire',
+    },
+    nextPrompt: 'later',
+  });
+  const review = advanceJournal(shot, 'ge', {
+    kind: 'answer',
+    response: { actions: [], moverText: 'Pass', defenderText: 'Pass' },
+    nextPrompt: null,
+  });
+  const revealed = advanceJournal(review, 'am', { kind: 'reveal' });
+  expect(project(revealed, 'a')).toMatchObject({ canReveal: true, canResume: true });
+  expect(
+    advanceJournal(revealed, 'am', { kind: 'commit', count: 7, decisionId: 'd7', actor: 'am' })
+      .exchange,
+  ).toBeNull();
 });
 
 it('requires confirmed consent after opening and freezes both seats until resolution', () => {

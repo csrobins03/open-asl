@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest';
 import {
   specialOptions,
+  previewSpecial,
   queueExercise,
   newGame,
   FixtureBuilder,
@@ -9,7 +10,7 @@ import {
 import { planMovement, fireOptions, respond, provisional } from '../src/lib/movementQueue';
 import { advanceJournal, initialJournal, project } from '../src/lib/correspondence';
 import type { MatchDoc } from '@asl/platform';
-it.each(['sk2', 'sk3', 'sk4'])('opens real %s defense and hands back voluntarily', (kit) => {
+it.each(['sk2', 'sk3', 'sk4'])('rejects %s handback on a plain pass', (kit) => {
   const { scenario, sample } = queueExercise(kit);
   const { engine, state } = newGame(scenario, 'pbem10');
   const f = new FixtureBuilder(engine, state);
@@ -62,10 +63,10 @@ it.each(['sk2', 'sk3', 'sk4'])('opens real %s defense and hands back voluntarily
     expect(after.exchange?.responses.at(-1)?.moverText).toContain('Hidden information');
   }
   const pass = options.findIndex((a) => a.type === 'defPass');
-  const returned = advanceJournal(opened, defender, respond(game, opened, defender, pass, true));
-  expect(returned.exchange?.prompt).toBeNull();
-  expect(provisional(returned, 'am')).toEqual([]);
-  expect(returned.exchange?.responses[0]?.remaining?.at(-1)?.id).toBe(groups.at(-1)?.id);
+  expect(() => respond(game, opened, defender, pass, true)).toThrow();
+  const passed = advanceJournal(opened, defender, respond(game, opened, defender, pass));
+  expect(provisional(passed, 'am')).toEqual([]);
+  expect(passed.exchange?.responses[0]?.remaining?.at(-1)?.id).toBe(groups.at(-1)?.id);
 });
 
 it.each(['sk3', 'sk4'])('validates an engine-generated %s special sequence', (kit) => {
@@ -100,6 +101,18 @@ it.each(['sk3', 'sk4'])('validates an engine-generated %s special sequence', (ki
     commands.push(o.key);
     s = engine.submit(s, o.action).state;
   }
+  const preview = previewSpecial(engine, game.state, commands);
+  expect(preview.steps.map((step) => step.to)).toEqual(
+    commands.map((k) => JSON.parse(k).to).filter(Boolean),
+  );
+  if (kit === 'sk3') {
+    const step = preview.options.find((o) => o.action.type === 'move.step')!;
+    expect(step).toBeDefined();
+    const moving = previewSpecial(engine, game.state, [...commands, step.key]);
+    expect(moving.steps).toEqual([
+      { from: (game.state.pieces[unit]!.loc as { hex: string }).hex, to: step.action['to'] },
+    ]);
+  }
   const g = { id: 'special', from: 'start', units: [unit], path: [], doubleTime: false, commands };
   expect(() => planMovement(game, side, [{ ...g, commands: ['fake'] }])).toThrow();
   const plan = planMovement(game, side, [g]);
@@ -133,7 +146,7 @@ it.each(['sk3', 'sk4'])('validates an engine-generated %s special sequence', (ki
       (a) => a.type === 'defPass',
     );
     expect(pass).toBeGreaterThanOrEqual(0);
-    review = advanceJournal(review, defender, respond(game, review, defender, pass, true));
+    review = advanceJournal(review, defender, respond(game, review, defender, pass));
   }
   expect(review.exchange?.prompt).toBeNull();
   expect(review.exchange?.responses.length).toBe(1);

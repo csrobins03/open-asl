@@ -46,6 +46,7 @@ export interface Response {
   actions: Action[];
   label: string;
   remaining: Route[];
+  canResume: boolean;
   stopped: boolean;
 }
 
@@ -79,14 +80,16 @@ export function play(engine: Engine, base: GameState, routes: Route[], answers?:
       const costs: number[] = [];
       rows.push({ before: f.state, costs });
       start(f, r);
-      const spent = () => moveState(engine.env(f.state))?.spent[r.units[0]!] ?? 0;
       for (let j = 0; j <= r.path.length; j++) {
         const to = r.path[j];
         const hex = to ?? r.path.at(-1) ?? r.from;
-        const before = spent();
         if (to) {
+          // Residual fire can end movement and clear the spent MF during the step.
+          const env = engine.env(f.state);
+          const ms = moveState(env);
+          const cost = ms && env.query('move.stepCost', { ms, to }, 1);
           f.act({ type: 'move.step', to });
-          costs.push(spent() - before);
+          if (cost != null) costs.push(cost);
         } else if (moveState(engine.env(f.state))) f.act({ type: 'move.end' });
         else break;
         const label = r.name + ' · ' + hex.slice(1) + (to ? '' : ' · Move over');
@@ -137,6 +140,7 @@ export function play(engine: Engine, base: GameState, routes: Route[], answers?:
           if (to && !reason && moveState(engine.env(f.state)))
             remaining.unshift({ ...r, ongoing: true, from: to, path: r.path.slice(j + 1) });
           responses.push({
+            canResume: answer === 'Fire',
             state: f.state,
             actions: f.actions.slice(),
             label: [label, answer, ...dice, reason || (attack ? 'Continues' : '')]

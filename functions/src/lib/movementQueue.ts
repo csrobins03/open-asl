@@ -48,7 +48,7 @@ function parseGroups(raw: unknown): Group[] {
 
 // A special sequence is one private group. Re-evaluate the next segment only after
 // the defender answers, so a changed position cannot execute stale vehicle orders.
-function segment({ engine, state }: Game, g: Group, handoff: Handoff) {
+function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted: GameState) {
   const actions: Action[] = [];
   let hex = g.from;
   for (const key of g.commands!) {
@@ -56,7 +56,7 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff) {
     check(option && state.phase === 'MPh');
     const { action } = option;
     hex = specialHex(action, state, hex);
-    if (action.to) check(!pauseBefore(state, hex, handoff));
+    if (action.to) check(!pauseBefore(state, hex, handoff, submitted));
     const next = engine.submit(state, action);
     state = next.state;
     actions.push(action);
@@ -90,6 +90,7 @@ export function planMovement(
   instructions: unknown = immediateHandoff,
 ) {
   const handoff = parseHandoff(instructions);
+  const submitted = state;
   const groups = parseGroups(raw);
   check(
     state.phase === 'MPh' &&
@@ -98,7 +99,7 @@ export function planMovement(
   );
   const frames: Frame[] = [];
   if (groups[0]?.commands) {
-    const { frame, actions } = segment({ engine, state }, groups[0], handoff);
+    const { frame, actions } = segment({ engine, state }, groups[0], handoff, submitted);
     const schedule: Schedule = {
       handoff,
       frames: frame ? [frame] : [],
@@ -147,7 +148,7 @@ export function planMovement(
     for (let i = 0; i <= g.path.length; i++) {
       const to = g.path[i];
       if (to) {
-        check(!pauseBefore(state, to, handoff));
+        check(!pauseBefore(state, to, handoff, submitted));
         act('move.step', { to });
       } else if (moveState(engine.env(state))) act('move.end');
       else break;
@@ -239,11 +240,24 @@ function remainder(engine: Engine, state: GameState, groups: Group[], frame: Fra
   return remaining;
 }
 
+function movementLabel(hex: string, actions: Action[], group: Group) {
+  return actions.some(
+    (a) =>
+      a.type === 'move.start' &&
+      a['doubleTime'] &&
+      Array.isArray(a['units']) &&
+      a['units'].some((id) => group.units.includes(id)),
+  )
+    ? hex + ' · CX at ' + group.from
+    : hex;
+}
+
 // Walk only to the next actual interrupt. Never replay an assumed pass after a shot.
 // Keep each unopposed expenditure separately reviewable by the mover.
 function continuation(
   engine: Engine,
   state: GameState,
+  submitted: GameState,
   groups: Group[],
   first: Response,
   settings: Handoff,
@@ -260,7 +274,7 @@ function continuation(
     if (g.commands) {
       try {
         if (budget < g.commands.length + 12) return stop('Continue with a new queue');
-        const { frame, actions } = segment({ engine, state }, g, settings);
+        const { frame, actions } = segment({ engine, state }, g, settings, submitted);
         if (frame) {
           frame.offset += groups[0]!.commands!.length - g.commands.length;
           return { unopposed, nextFrame: frame, nextPrompt: frame.hex };
@@ -281,7 +295,8 @@ function continuation(
       })
     )
       return stop('Revise movement');
-    if (to && pauseBefore(state, to, settings)) return stop('Paused before residual fire');
+    if (to && pauseBefore(state, to, settings, submitted))
+      return stop('Paused before residual fire at ' + to.slice(1) + ' · return threshold met');
     if (budget < 14) return stop('Continue with a new queue');
     const actions: Action[] = [];
     const events: LoggedEvent[] = [];
@@ -318,7 +333,8 @@ function continuation(
     }
     if (!d || state.result) return stop('Individual decision required');
     const { reason } = movementOutcome(state, g.units, events, false, settings);
-    const text = frame.hex + (to ? ' · No First Fire opportunity' : ' · Move over');
+    const text =
+      movementLabel(frame.hex, actions, g) + (to ? ' · No First Fire opportunity' : ' · Move over');
     last = {
       actions,
       remaining: remainder(engine, state, groups, frame),
@@ -331,6 +347,10 @@ function continuation(
       return stop('Individual decision required');
   }
   return { unopposed, nextPrompt: null };
+}
+
+export function canHandBack(volley: Action[]) {
+  return volley.some((a) => a.type !== 'defPass');
 }
 
 export function respond(
@@ -357,7 +377,7 @@ export function respond(
   }
   actions.forEach(apply);
   const action = fireOptions({ engine, state }, side)[index];
-  check(action && (!handBack || action.type === 'defPass'));
+  check(action && (!handBack || (action.type === 'defPass' && canHandBack(volley))));
   apply(action);
   actions.push(action);
   const d = engine.currentDecision(state);
@@ -388,7 +408,10 @@ export function respond(
       return '';
     })
     .filter(Boolean);
-  const text = frame.hex + ' · ' + (description.join(' · ') || 'Pass');
+  const text =
+    movementLabel(frame.hex, frame.actions, x.groups[frame.group]!) +
+    ' · ' +
+    (description.join(' · ') || 'Pass');
   const response: Response = { actions, remaining, moverText: text, defenderText: text };
   handBack ||= !!x.schedule.handBack;
   if (reason || handBack || d.kind !== 'phase' || d.owner !== x.mover) {
@@ -402,6 +425,7 @@ export function respond(
     ...continuation(
       engine,
       state,
+      game.state,
       x.groups,
       response,
       handoff,
