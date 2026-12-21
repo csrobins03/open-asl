@@ -10,8 +10,8 @@ export interface Route {
   ongoing?: boolean;
 }
 
-export function crossroads() {
-  const { engine, state } = newGame(DEMO_SCENARIO, 'pbem10');
+export function crossroads(seed = 'pbem10') {
+  const { engine, state } = newGame(DEMO_SCENARIO, seed);
   const f = new FixtureBuilder(engine, state);
   f.until('MPh');
   const group = (name: string, from: string, path: string): Route => ({

@@ -33,7 +33,7 @@ Resolve the whole sequence at the current expenditure. Allow further legal shots
 - **Friendly games.** After ineffective fire, let the defender continue one step at a time or hand back voluntarily. Examples include a miss or a passed morale check (MC) that leaves the mover unaffected. No standing order is needed, but the option to set them would be good.
 - **Future ranked games.** If ranked correspondence is introduced, require the immediate handoff tested above. The defender cannot continue after firing until the mover resumes the queue.
 
-Even a miss can leave residual fire. In friendly games, check the queue privately and pause before revealing a step that would enter new residual fire. Always stop on a pin, break, invalid continuation or required mover choice. Later, consider standing instructions for specific outcomes.
+Even a miss can leave residual fire. In friendly games, check the queue privately and pause before revealing a step that would enter new residual fire. If every mover in a group pins or breaks, finish legal fire, then offer **Continue with next group** or **Hand back**. Skip only the stopped group’s unused steps. Return for a partially stopped stack, invalid continuation or required mover choice. Later, consider standing instructions for specific outcomes.
 
 Compare handoffs, paths the mover must rebuild and future moves exposed. After ineffective fire at O7, verify that immediate handoff keeps B private and that the mover can resume without re-entry. In friendly play, verify that the defender can continue through safe steps or return early.
 
@@ -101,8 +101,8 @@ attack at O7, or finish fire here after the first shot to compare the two handof
 
 - V2 returns to mover review. Accept through O7, retain all three paths and send again.
   A should continue to N6 without replotting.
-- V3 lets the defender hand back or continue. Pass up to B at O8, fire the P1 squad
-  with its MMG and finish any remaining fire. B pins and C stays private.
+- V3 offers **Finish fire and continue one step** or **Finish fire and hand back** after the passed MC. Continue, then pass up to B at O8, fire the P1 squad
+  with its MMG and finish any remaining fire. B pins. Choose **Hand back** to keep C private, or **Continue with next group** to see C at K8. B stays pinned.
 - Reset V3 and load the residual test. Repeat the P5 shot, finish fire and continue
   with passes. B pauses at N7 before the queued step into the 2 residual FP at O7.
   Check the warning under the review buttons and edit B's remaining route.
@@ -167,7 +167,7 @@ See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the se
 - In every phase, automatically pass only when the engine confirms that passing or finishing is the sole legal choice. Record the reason in the log and continue without confirmation, undo, a clock handoff or an alert. If eligibility is uncertain, stop for the player.
 - For example, skip the defender's Rally turn if nothing is available. Stop for an optional recovery, even if no unit can rally. Never skip a mandatory rout.
 - Store ordered movement intentions against the confirmed sequence and rules runtime. Simulate passes locally only while the path is legal. Stop at any unsupported decision or unresolved random outcome.
-- Let the defender reveal one step at a time. Revalidate on the server, stop on a pin, break or invalid continuation, and hand control back when a mover decision is required.
+- Let the defender reveal one step at a time. Revalidate on the server, stop the affected group on a pin or break, recheck the next group before revealing it, and hand control back when a mover decision is required.
 - Where a legal DFF choice exists, let the defender choose **Pass** or **Fire** in sequence. Leave DFF standing orders out of the pilot.
 
 **Done when** an empty Rally turn needs no handoff, optional and mandatory choices remain available, an all-pass log produces the same board as Live, a forced stop prevents further playback, and neither network payloads nor direct reads reveal future steps.

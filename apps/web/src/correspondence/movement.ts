@@ -58,7 +58,8 @@ type Prompt = {
   hex: string;
   options: ReturnType<typeof attacks>;
   log: string[];
-  handoff?: boolean;
+  handoff?: 'step' | 'nextGroup';
+  canFinishAndContinue?: boolean;
   canReturn: boolean;
 };
 
@@ -153,6 +154,11 @@ export function reviewMovement(
               options,
               log,
               canReturn: fired && version === 'v3' && !shots,
+              canFinishAndContinue:
+                version === 'v3' &&
+                shots > 0 &&
+                !affected() &&
+                (i + 1 < routes.length || !!(to && moveState(engine.env(f.state)))),
             });
           if (choice === 'Return' && fired && !shots) {
             f.pass();
@@ -179,15 +185,35 @@ export function reviewMovement(
         }
         if (f.decision.kind !== 'phase' || f.decision.owner !== 'am')
           throw Error('Resolve ' + f.decision.kind + ' before continuing');
-        if (!opportunity && !affected() && !log.length) continue;
+        if (!opportunity && !affected() && !log.length) {
+          if (!to) continue;
+          log.push('No First Fire opportunity');
+        }
         const remaining = routes.slice(i + 1);
         if (to && !affected() && moveState(engine.env(f.state)))
           remaining.unshift({ ...r, ongoing: true, from: to, path: r.path.slice(j + 1) });
+        // Only skip a whole group once the engine has closed its movement.
+        const nextGroup =
+          version === 'v3' &&
+          remaining.length > 0 &&
+          !moveState(engine.env(f.state)) &&
+          r.units.every((id) => {
+            const p = f.state.pieces[id];
+            return p?.loc.kind === 'hex' && (p.tags['broken'] || p.tags['pinned']);
+          });
         const stopped =
-          affected() || choices[cursor - 1] === 'Return' || (shots > 0 && version === 'v2');
+          (affected() && !nextGroup) ||
+          choices[cursor - 1] === 'Return' ||
+          (shots > 0 && version === 'v2');
         if (!shots && opportunity) log.push('Pass');
         if (affected())
-          log.push(r.units.some((id) => f.state.pieces[id]?.tags['pinned']) ? 'Pinned' : 'Stopped');
+          log.push(
+            r.units.some((id) => f.state.pieces[id]?.tags['broken'])
+              ? 'Broken'
+              : r.units.some((id) => f.state.pieces[id]?.tags['pinned'])
+                ? 'Pinned'
+                : 'Stopped',
+          );
         else if (shots) log.push('Mover unaffected');
         const response = {
           state: f.state,
@@ -198,15 +224,23 @@ export function reviewMovement(
         };
         responses.push(response);
         if (stopped) return result();
-        if (shots && remaining.length) {
+        if (nextGroup || (shots && remaining.length)) {
           const choice = choices[cursor++];
           if (choice === undefined)
-            return result({ label, hex, options: [], log: [], handoff: true, canReturn: true });
+            return result({
+              label: nextGroup ? response.label : label,
+              hex,
+              options: [],
+              log: [],
+              handoff: nextGroup ? 'nextGroup' : 'step',
+              canReturn: true,
+            });
           if (choice === 'Return') {
             response.stopped = true;
             return result();
           }
           if (choice !== 'Continue') throw Error('Expected a handoff choice');
+          if (nextGroup) break;
         }
       }
     }

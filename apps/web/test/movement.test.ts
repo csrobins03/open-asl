@@ -25,7 +25,9 @@ it('finishes fire at one expenditure before returning the private queue', () => 
   ]);
 });
 it('lets Friendly players return now or after one more safe step', () => {
-  expect(run(finished, 'v3').prompt?.handoff).toBe(true);
+  expect(run(fired, 'v3').prompt?.canFinishAndContinue).toBe(true);
+  expect(run(fired, 'v2').prompt?.canFinishAndContinue).toBe(false);
+  expect(run(finished, 'v3').prompt?.handoff).toBe('step');
   expect(run([...finished, 'Return'], 'v3').state).toEqual(run(finished).state);
   const continued: Choice[] = [...finished, 'Continue'];
   expect(run(continued, 'v3').prompt?.hex).toBe('yN6');
@@ -45,12 +47,19 @@ it('pauses privately before B enters the new residual at O7', () => {
   expect(x.responses.at(-1)?.remaining[0]?.path).toEqual(['yO7']);
   expect(x.state.pieces[changed[1]!.units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
 });
-it('stops on a pin even in Friendly play', () => {
+it('lets the defender hand back at a pin or continue to C', () => {
   const before: Choice[] = [...finished, 'Continue', 'Pass', ...passes, 'Pass'];
   const p1 = run(before, 'v3').prompt!.options.find((o) => o.sources.includes('yP1'))!.index;
+  expect(run([...before, p1], 'v3').prompt?.canFinishAndContinue).toBeFalsy();
   const x = run([...before, p1, 'Pass'], 'v3');
   expect(x.responses.at(-1)?.label).toContain('Pinned');
-  expect(x.prompt).toBeUndefined();
+  expect(x.prompt?.handoff).toBe('nextGroup');
+  const returned = run([...before, p1, 'Pass', 'Return'], 'v3');
+  expect(returned.responses.at(-1)?.remaining).toEqual([routes[2]]);
+  expect(returned.responses.at(-1)?.stopped).toBe(true);
+  const continued = run([...before, p1, 'Pass', 'Continue'], 'v3');
+  expect(continued.prompt?.hex).toBe('yK8');
+  expect(continued.state.pieces[routes[1]!.units[0]!]!.tags['pinned']).toBe(true);
 });
 it('supports moving the squad and leader separately or together', () => {
   const [, , stack, squad, leader] = groups(routes);
@@ -79,4 +88,32 @@ it('reuses the unedited remainder after the immediate handoff', () => {
   expect(resumed.prompt).toBeUndefined();
   expect(resumed.state.pieces[routes[2]!.units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
   expect(resumed.state.rng).toEqual(shot.state.rng);
+});
+it('skips the broken squad’s remaining step only in Friendly play', () => {
+  const demo = crossroads('pbem1');
+  const replay = (v: Version, choices: Choice[]) =>
+    reviewMovement(demo.engine, demo.state, demo.routes, choices, v);
+  expect(replay('v2', finished).prompt).toBeUndefined();
+  expect(replay('v3', finished).prompt?.handoff).toBe('nextGroup');
+  const next = replay('v3', [...finished, 'Continue']);
+  expect(next.prompt?.hex).toBe('yL8');
+  const a = next.state.pieces[demo.routes[0]!.units[0]!]!;
+  expect(a.tags['broken']).toBe(true);
+  expect(a.loc).toMatchObject({ hex: 'yO7' });
+});
+it('logs the 9-1 stack crossing M7 without asking for a pass after P6 fires', () => {
+  const before: Choice[] = [...finished, 'Continue', 'Pass', ...passes, 'Pass'];
+  const p6 = run(before, 'v3').prompt!.options.find(
+    (o) => o.sources.includes('yP6') && o.label.includes('HMG'),
+  )!;
+  const choices: Choice[] = [...before, p6.index, 'Pass', 'Continue'];
+  expect(run(choices, 'v3').prompt?.hex).toBe('yK8');
+  const result = run([...choices, 'Pass'], 'v3');
+  expect(result.prompt?.hex).toBe('yN6');
+  expect(result.responses.at(-1)?.label).toContain(
+    'M7 · Step 3 · 1 MF · No First Fire opportunity',
+  );
+  for (const id of routes[2]!.units) {
+    expect(result.responses.at(-1)?.state.pieces[id]!.loc).toMatchObject({ hex: 'yM7' });
+  }
 });

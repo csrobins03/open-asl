@@ -237,9 +237,9 @@ export default function Prototype() {
       setRoutes([]);
     } else setMode('Defensive First Fire');
   }
-  function answer(a: Decision) {
+  function answer(...decisions: Decision[]) {
     clearSelection();
-    const next = [...answers, a];
+    const next = [...answers, ...decisions];
     setAnswers(next);
     const result = resolve(base, routes, next);
     if (!result.prompt && result.responses.length) setMode('Review responses');
@@ -292,14 +292,18 @@ export default function Prototype() {
                   : 'Select K8, L9 or J8 on the board, then choose highlighted hexes. For the guided exercise, load the sample and send it.'
                 : defending
                   ? windowDff?.handoff
-                    ? 'Return now or reveal one more safe step. Movement into new residual fire pauses for the mover.'
-                    : windowDff?.log.length
-                      ? 'Check the attack below. Select another firer or pass to end fire here.'
-                      : sample && windowDff?.hex === 'yO7' && windowDff.label.startsWith('A')
-                        ? 'Try P5 → 467 + LMG → O7. Expect a passed MC and 2 residual FP.'
-                        : windowDff?.hex === 'yO8' && windowDff.label.startsWith('B')
-                          ? 'Try P1 → 447 + MMG → O8. Expect a pin.'
-                          : 'Pass to advance, or select a firing hex, a weapon group and the moving target.'
+                    ? windowDff.handoff === 'nextGroup'
+                      ? 'This group cannot move further. Skip its remaining steps or hand back to the mover.'
+                      : 'Return now or reveal one more safe step. Movement into new residual fire pauses for the mover.'
+                    : windowDff?.canFinishAndContinue
+                      ? 'Fire again, or finish fire here and choose whether to continue movement or hand back.'
+                      : windowDff?.log.length
+                        ? 'Check the attack below. Select another firer or pass to end fire here.'
+                        : sample && windowDff?.hex === 'yO7' && windowDff.label.startsWith('A')
+                          ? 'Try P5 → 467 + LMG → O7. Expect a passed MC and 2 residual FP.'
+                          : windowDff?.hex === 'yO8' && windowDff.label.startsWith('B')
+                            ? 'Try P1 → 447 + MMG → O8. Expect a pin.'
+                            : 'Pass to advance, or select a firing hex, a weapon group and the moving target.'
                   : review
                     ? 'Read the result below. Continue to accept it or resume here to revise the remaining queue.'
                     : routes[0]?.from === 'yO7'
@@ -456,9 +460,20 @@ export default function Prototype() {
           <article>
             <strong className="movement-step">{windowDff.label}</strong>
             <div>
-              {windowDff.handoff ? (
+              {windowDff.canFinishAndContinue ? (
+                <>
+                  <button className="primary" onClick={() => answer('Pass', 'Continue')}>
+                    Finish fire and continue one step
+                  </button>
+                  <button onClick={() => answer('Pass', 'Return')}>
+                    Finish fire and hand back
+                  </button>
+                </>
+              ) : windowDff.handoff ? (
                 <button className="primary" onClick={() => answer('Continue')}>
-                  Continue one step
+                  {windowDff.handoff === 'nextGroup'
+                    ? 'Continue with next group'
+                    : 'Continue one step'}
                 </button>
               ) : (
                 <button className="primary" onClick={() => answer('Pass')}>
