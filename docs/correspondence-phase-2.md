@@ -212,16 +212,17 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 | `approveWithdrawal`, `refuseWithdrawal` | Only the defender may resolve a pending request. Approval restores the whole queue. Refusal closes this submission's undo window. |
 | `cancelWithdrawal` | Only the submitter may cancel. Resume review without changing the prompt. |
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
-| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. Include `handBack: true` with a pass to return voluntarily. The server rechecks each subsequent expenditure against the actual result. |
+| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. An ordinary pass advances the queue. Only include `handBack: true` when the server offers `canHandBack` after a defensive action. The server rechecks each subsequent expenditure against the actual result. |
 | `reveal` | Advance mover review one expenditure while `canReveal` is true. Provisional steps and snapshots are redacted for the caller. |
-| `commit` | Accept through the latest revealed response. Write only that prefix to the recording and viewer histories in the same transaction. Return unused paths privately for editing and resubmission. |
+| `commit` | Accept the full exchange, or stop early only when `canResume` is true for the current revealed defensive action. Write only that prefix to the recording and viewer histories in the same transaction. Return unused paths privately for editing and resubmission. |
 
 The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
 
-The pilot queues ordinary infantry steps across SK1 through SK4. The mover sees cumulative MF and allowance per unit for each destination, assuming defensive passes. These estimates use only the private seat snapshot.
+The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex once and a single estimated MF total per group, assuming defensive passes. Declare Double Time while plotting. Mark CX at the starting hex and record its application when the move starts. These estimates use only the private seat snapshot.
 
 With an empty queue, open **Vehicle and Banzai orders** when the engine offers these choices. Select up to 24 orders in one sequence. Use **Remove last order** to revise it. The server regenerates legal options at each step, stops at First Fire and checks the remaining sequence against the actual result. Consecutive Banzai firing windows stay with the defender. Use individual play for actions outside the offered choices, including bounding fire and special interrupts outside the supported defensive actions.
- An opening step at the residual threshold needs a revised path or threshold. Random movement before the first defensive window can still require individual play.
+
+Sending a queue accepts existing residual FP along that route. Compare each destination with the board at submission. Pause before new or increased residual FP that meets the threshold, even on the final step. Resubmitting the remaining path accepts the updated markers without changing the saved return settings. Random movement before the first defensive window can still require individual play.
 The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
 for fire within an 80-action transaction. Terminal results and special decisions beyond this pilot
 need integration before rollout. Ordinary action submission is blocked during an exchange.
@@ -239,6 +240,8 @@ Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
 
 ### Normal match interface
 
+The current match entry opens the prototype queue. Before live-style playtesting, use the normal board to select firers, weapons and targets. Keep the exhaustive action buttons confined to development exercises. Play movement, shots, dice and results through the existing match effects as each seat receives its events. Respect animation settings, hide unrevealed events and avoid playing an event twice on refresh or commit.
+
 Start `pnpm dev` at the repository root. In another terminal at the root, create two emulator accounts and a daily match.
 
 ```sh
@@ -252,7 +255,7 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
 Sign in at http://127.0.0.1:5173/login in separate browser profiles with the two emails and password `password`. Open the same printed match URL in both. Substitute `sk2`, `sk3` or `sk4` for another fixture.
 
 1. In Orders, choose **Plan movement queue**. On SK1 select K8, add the American squad, plot L8, finish the path and send. The server checks the submitted path.
-2. The defender's private view offers **Review incoming movement** automatically. Open review and pass with handback.
+2. The defender's private view offers **Review incoming movement** automatically. Open review and pass through the queued movement.
 3. As mover, reveal the response, accept the exchange and return to the match. Check the squad at L8.
 
 While an exchange is pending, use the queue controls to finish it. Each seat receives status changes through its existing view listener. Spectators receive no queue notices. The ordinary board shows committed moves only.
@@ -269,8 +272,12 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
 
 Append `sk2`, `sk3` or `sk4` to the seed command for Gun Line, Armor or Jungle Village. The default is SK1 Crossroads. The script creates two local Auth accounts and a private game. For SK4, send the sample, drop Japanese concealment at the first opportunity and pass. Verify the mover sees the reveal on review and the second group stays private.
 
+The mover’s planning board shows each group at its intended destination. While editing, later groups stay at their starting hexes until you finish the path. Choose **Edit path** and select a hex in the path to replace the steps after it. **Clear path** starts again from the group’s current hex. **Cancel edits** restores the saved route. The defender sees only revealed steps.
+
 Open both printed links in separate tabs. Each seat uses its own in-memory sign-in. Focus a tab or
 choose **Refresh seat** to fetch its latest position. Each run creates a new table.
+
+Choose **Reset exercise** from either seat to restart both players at the original Movement Phase. Confirm the reset, then focus the other tab or choose **Refresh seat**. Both URLs stay the same. The new run uses the same dice seed and starts without the previous queue or drafts. This control is available only in the local two-player exercise.
 
 1. Load the sample in the American tab. Open the same link in a second browser profile
    to create a different draft. Send on the first device and withdraw before review.

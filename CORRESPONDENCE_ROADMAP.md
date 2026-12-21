@@ -2,6 +2,8 @@
 
 **Status** — Phase 2 match integration on `draft/correspondence`. Live play is unchanged.
 
+See the [integration roadmap](CORRESPONDENCE_INTEGRATION_ROADMAP.md) for prototype findings, the transition to the normal game board and acceptance checks.
+
 **Goal** — Two friends can play a game from any Starter Kit at different times, close either browser between decisions, and finish a Movement Phase without exchanging a message for every possible Defensive First Fire (DFF) opportunity.
 
 ## What the players should experience
@@ -29,9 +31,9 @@ The example above stops on a pin but lets the defender see B’s route through O
 
 Resolve the whole sequence at the current expenditure. Allow further legal shots until the defender passes or the engine closes the opportunity. Respect any intervening mandatory decisions. Keep the unused queue private for the mover to resume or edit, and revalidate it against the resulting board.
 
-The mover chooses **When to return movement** for each queue and can save defaults on this device. Return on hidden information, a break, an elimination or before entering at least 1 residual FP by default. Pin and any fire start off. Each condition works independently. The defender may always pass and hand back. No option automatically passes a defensive fire decision.
+The mover chooses **When to return movement** for each queue and can save defaults on this device. Return on hidden information, a break, an elimination or before entering new or increased residual fire of at least 1 FP by default. Pin and any fire start off. Each condition works independently. An ordinary pass advances the queue. The defender may voluntarily return movement only after taking a defensive action at the current opportunity. No option automatically passes a defensive fire decision.
 
-Check residual FP before exposing the next destination, including markers already present when the queue was sent. When a counter stops, continue with the engine’s mobile stack members if permitted. Skip unused steps for a closed group. Return control if a required decision or an illegal continuation prevents replay. Only the mover sees the unused paths, instructions and reason for stopping.
+Check residual FP before exposing the next destination, and return only for new or increased FP meeting the threshold. Sending a queue accepts the residual FP already on the board, including on the first and final steps. The engine still resolves the attack. When a counter stops, continue with the engine’s mobile stack members if permitted. Skip unused steps for a closed group. Return control if a required decision or an illegal continuation prevents replay. Only the mover sees the unused paths, instructions and reason for stopping.
 
 The daily pilot covers infantry movement in SK1 through SK4. Test the German gun line, vehicle reactions and Japanese concealment with the [two-seat exercise](docs/correspondence-phase-2.md#two-player-browser-exercise). Vehicle and Banzai orders use a separate sequence of engine choices. Ranked correspondence remains a separate decision.
 
@@ -116,6 +118,7 @@ and replay with configurable handoffs. The server checks for empty Rally turns a
 - Put the exercise, suggested actions and expected results on screen. Identify the active group, expenditure and next group in the mover’s queue. Label each attack, check, roll and outcome so players can distinguish a passed MC from a miss.
 - Start with an empty queue. Select individual counters or a legal stack on the board, plot a path, add another group, reorder, edit and remove moves. Make order, start and end hexes, costs and invalidated paths readable. Use engine decisions for selection and legality as the prototype grows beyond fixed groups.
 - Replace the preset firing button with board selection of firers, weapons and targets. Never advertise an eligible firing hex on a production button. Exercise multiple attacks at one expenditure and show residual fire before resuming.
+- For the real-match test, use the Live board controls for defensive fire. Replay movement and attack effects in order as each seat reveals them, including dice, checks and outcomes. Respect disabled effects and prevent duplicate playback on acceptance or reconnect. The prototype button list and text log are temporary.
 - Defer two mover-only aids until the basic queue is readable. Allow an overlay of all planned paths and private playback of the draft before submission. Neither should expose future movement to the defender.
 
 #### Incremental checks
@@ -190,7 +193,7 @@ Automatic passes never create an undo opportunity. Existing ruleset restrictions
 
 Dice results, defensive fire, newly disclosed hidden units, LOS checks that teach the
 player something new and subsequent opponent decisions all close the undo window.
-**Resume here** preserves the revealed shot and its effects. It only changes future plans.
+Offer **Resume here** only at a revealed defensive action. A pass or an unopposed step cannot reopen the plan. Preserve the action and its effects. A completed exchange can always be accepted.
 
 Opening the lobby, loading the board or reading older history does not begin review.
 The server must [serialize review and withdrawal](docs/correspondence-phase-2.md#review-and-withdrawal)
