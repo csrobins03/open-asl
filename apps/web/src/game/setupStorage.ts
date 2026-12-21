@@ -1,4 +1,3 @@
-import type { MatchDoc } from '@asl/platform';
 import { localDraft, type DraftStore } from './localDraft';
 
 const prefix = 'asl.setup.v1.';
@@ -60,33 +59,11 @@ export function readSetup(key: string, raw: string | null, now = Date.now()) {
   }
 }
 
-// One pass per page load, never on renders or placement changes. Old drafts
-// have no trustworthy age, so give them one recovery period from migration.
-export function sweepSetups(store?: Storage) {
-  try {
-    store ??= localStorage;
-    for (let i = store.length - 1; i >= 0; i--) {
-      const key = store.key(i);
-      if (!key || !setupSide(key)) continue;
-      const record = localDraft(key, store);
-      const saved = readSetup(key, record.raw);
-      if (!saved) record.write(null);
-      else if (saved.modifiedAt === undefined)
-        record.write({ ...saved, scope: key, modifiedAt: Date.now() });
-    }
-  } catch {
-    // A blocked Storage getter or enumeration must never block startup.
-  }
-}
-
-export function finishSetups(
-  uid: string,
-  id: string,
-  match: Pick<MatchDoc, 'seats' | 'status'>,
-  store?: DraftStore,
-) {
-  if (!['abandoned', 'cancelled', 'complete'].includes(match.status)) return;
-  for (const [side, seat] of Object.entries(match.seats)) {
-    if (seat?.uid === uid) localDraft(setupKey(uid, id, side), store).write(null);
-  }
+export function sweepSetup(key: string, store: DraftStore) {
+  if (!setupSide(key)) return;
+  const record = localDraft(key, store);
+  const saved = readSetup(key, record.raw);
+  if (!saved) record.write(null);
+  else if (saved.modifiedAt === undefined)
+    record.write({ ...saved, scope: key, modifiedAt: Date.now() });
 }

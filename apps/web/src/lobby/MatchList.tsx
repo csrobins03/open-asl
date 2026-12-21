@@ -1,4 +1,4 @@
-import { finishSetups } from '../game/setupStorage';
+import { finishDrafts } from '../game/sweepDrafts';
 import { useState } from 'react';
 import { SideBadge } from '../lobby-v2/SideBadge';
 import { Link, useNavigate } from 'react-router';
@@ -52,7 +52,7 @@ function MatchItem({ id, match }: { id: string; match: MatchDoc }) {
 
   const leave = async () => {
     const { status } = await api('leaveMatch', ask === 'outdated' ? { matchId: id, reason: 'ruleset' } : { matchId: id });
-    finishSetups(user.uid, id, { seats: match.seats, status });
+    finishDrafts(user.uid, id, { seats: match.seats, status });
   };
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);

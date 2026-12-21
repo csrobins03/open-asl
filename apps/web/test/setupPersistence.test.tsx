@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { finishSetups, sweepSetups } from '../src/game/setupStorage';
+import { openDraft } from '../src/correspondence/drafts';
+import { finishDrafts, sweepDrafts } from '../src/game/sweepDrafts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, afterEach } from 'vitest';
@@ -102,9 +103,9 @@ it.each(['abandoned', 'complete', 'cancelled'] as const)(
       'asl.correspondence.v1.example',
     ];
     for (const key of [...own, ...others]) localStorage.setItem(key, 'private');
-    finishSetups('host', 'table', { seats, status: 'active' });
+    finishDrafts('host', 'table', { seats, status: 'active' });
     for (const key of own) expect(localStorage.getItem(key)).toBe('private');
-    finishSetups('host', 'table', { seats, status });
+    finishDrafts('host', 'table', { seats, status });
     for (const key of own) expect(localStorage.getItem(key)).toBeNull();
     for (const key of others) expect(localStorage.getItem(key)).toBe('private');
   },
@@ -126,13 +127,13 @@ it('cleans orphaned and malformed records once, and gives legacy drafts one reco
   localStorage.setItem(key('bad'), '{');
   localStorage.setItem(key('live'), JSON.stringify({ ...legacy, modifiedAt: now }));
   localStorage.setItem('asl.setup.v1.other', 'unrelated');
-  sweepSetups();
+  sweepDrafts();
   expect(localStorage.getItem(key('old'))).toBeNull();
   expect(localStorage.getItem(key('bad'))).toBeNull();
   expect(localStorage.getItem('asl.setup.v1.other')).toBe('unrelated');
   const migrated = localStorage.getItem(key('legacy'))!;
   expect(JSON.parse(migrated)).toMatchObject({ ...legacy, modifiedAt: expect.any(Number) });
-  sweepSetups();
+  sweepDrafts();
   expect(localStorage.getItem(key('legacy'))).toBe(migrated);
   expect(JSON.parse(localStorage.getItem(key('live'))!).modifiedAt).toBe(now);
 });
@@ -171,3 +172,41 @@ it.each(['getItem', 'setItem', 'removeItem'] as const)(
     }
   },
 );
+
+it('sweeps movement after a week and retires all local match drafts for just the signed-in seat', () => {
+  const scope = {
+    uid: 'host',
+    side: 'ge',
+    matchId: 'table',
+    runtime: 'pin',
+    revision: 0,
+    decisionId: 'd1',
+  };
+  const movement = openDraft({ ...scope, kind: 'movement' }, (x) => x);
+  const orders = openDraft({ ...scope, kind: 'orders' }, (x) => x);
+  const other = openDraft({ ...scope, uid: 'other', kind: 'movement' }, (x) => x);
+  const exercise = openDraft(
+    { ...scope, uid: 'demo', side: 'both', kind: 'exercise', matchId: 'movement-v3' },
+    (x) => x,
+  );
+  for (const d of [movement, orders, exercise, other]) d.save(['A']);
+  localStorage.setItem('asl.handoff.v1.host', 'defaults');
+  for (const d of [movement, orders, exercise]) {
+    const saved = JSON.parse(localStorage.getItem(d.key)!);
+    localStorage.setItem(
+      d.key,
+      JSON.stringify({ ...saved, modifiedAt: Date.now() - 7 * 86400000 }),
+    );
+  }
+  sweepDrafts();
+  expect(localStorage.getItem(movement.key)).toBeNull();
+  expect(localStorage.getItem(exercise.key)).toBeNull();
+  expect(localStorage.getItem(orders.key)).toBeTruthy();
+  finishDrafts('host', 'table', {
+    seats: { ge: { uid: 'host', displayName: 'host' } },
+    status: 'complete',
+  });
+  expect(localStorage.getItem(orders.key)).toBeNull();
+  expect(localStorage.getItem(other.key)).toBeTruthy();
+  expect(localStorage.getItem('asl.handoff.v1.host')).toBe('defaults');
+});

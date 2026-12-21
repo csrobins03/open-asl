@@ -1,6 +1,6 @@
 # Correspondence Phase 2 investigation
 
-Draft for the opt-in, unranked SK1 pilot. These findings describe the source engine at
+Draft for the opt-in, unranked Starter Kit pilot. These findings describe the source engine at
 `da1a29a`. The implementation notes below distinguish the storage layer from the planned multiplayer integration.
 
 ## Rally rules to verify before automation
@@ -48,7 +48,7 @@ complete Player Turn with both sides declining optional actions.
 | [Close Combat](../packages/rules/src/sk1/closeCombat.ts#L538) | No decision when there are no CC hexes. | Leave selection, arrangement and declaration to players. |
 
 [Automatic passing](../functions/src/lib/automaticPass.ts) runs after a manual daily action in
-friendly views-model games using the audited SK1 ruleset and archived runtime. It stops at
+friendly views-model games using the SK1–SK4 ruleset versions and reviewed archived runtime. It stops at
 unreviewed rules, hidden positions, dice or an uncertain decision. Each skipped seat gets
 a separate recording action and a reason in the viewer log. Only the final snapshot and
 deadline are published. Other phases keep their existing engine behavior.
@@ -109,6 +109,16 @@ The requirements below describe planned integration. Live behavior stays separat
    or submitting them. Show “This game has advanced. Your previous draft is no longer
    valid.” Resume at the authorized position. An offline device detects invalidation
    when it reconnects. The server cannot erase another browser's local storage remotely.
+
+Use the setup recovery standard for every local draft. Compare the last stored value
+before changing or clearing it. Keep edits usable in memory when storage fails.
+Local movement and defensive drafts expire seven days after the last edit, including
+the movement exercises. Setup, Rally and order drafts have 30 days. A read or an
+unchanged save does not renew the deadline. Give undated legacy drafts one period
+from migration. Check on open and sweep once at startup. Clear the player's local
+match drafts on confirmed completion, cancellation or abandonment. Leave submitted
+server records and persistent preferences intact. Anyone with direct access to the
+browser profile can inspect its storage.
 
 **Acceptance checks.** Close immediately after assigning a weapon in a stack, before
 the preview timer fires. Verify exact recovery and opponent privacy. Repeat halfway
@@ -183,18 +193,19 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 
 | Command | Effect |
 | --- | --- |
-| `submit` | Send ordered `groups`, each with `id`, `units`, `from`, `path` and `doubleTime`. The server validates movement against simulated passes. With no defensive windows it commits directly. |
+| `submit` | Send ordered `groups`, each with `id`, `units`, `from`, `path` and `doubleTime`. Include the mover’s private `handoff` object. The server validates ordinary paths against simulated passes and limits preflight around hidden information and residual fire. With no defensive windows it commits directly. |
 | `withdraw` | Restore the mover's groups before the opponent opens. |
 | `requestWithdrawal` | Confirm the displayed queue with `confirmed: true` after opening and before any answer. Pause review on both devices. |
 | `approveWithdrawal`, `refuseWithdrawal` | Only the defender may resolve a pending request. Approval restores the whole queue. Refusal closes this submission's undo window. |
 | `cancelWithdrawal` | Only the submitter may cancel. Resume review without changing the prompt. |
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
-| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. After fire, finish this expenditure and return immediately. |
+| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. Include `handBack: true` with a pass to return voluntarily. The server rechecks each subsequent expenditure against the actual result. |
 | `reveal` | Advance mover review one expenditure while `canReveal` is true. Provisional steps and snapshots are redacted for the caller. |
 | `commit` | Accept through the latest revealed response. Write only that prefix to the recording and viewer histories in the same transaction. Return unused paths privately for editing and resubmission. |
 
-This tests V2. Friendly continuation remains local to V3. Use individual decisions for unsupported
-movement, secrets in play, served commentator rooms, existing residual fire or random movement.
+The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
+
+The pilot queues ordinary infantry steps across SK1 through SK4. Use individual decisions for vehicle movement, Banzai and special interrupts outside the supported defensive actions. An opening step at the residual threshold needs a revised path or threshold. Random movement before the first defensive window can still require individual play.
 The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
 for fire within an 80-action transaction. Terminal results and special decisions beyond this pilot
 need integration before rollout. Ordinary action submission is blocked during an exchange.
@@ -221,14 +232,15 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
   pnpm exec tsx --tsconfig tsconfig.json test/seedCorrespondence.ts
 ```
 
-The script creates two new local Auth accounts and a private Crossroads game. Open both
-printed links in separate tabs. Each seat uses its own in-memory sign-in. Focus a tab or
+Append `sk2`, `sk3` or `sk4` to the seed command for Gun Line, Armor or Jungle Village. The default is SK1 Crossroads. The script creates two local Auth accounts and a private game. For SK4, send the sample, drop Japanese concealment at the first opportunity and pass. Verify the mover sees the reveal on review and the second group stays private.
+
+Open both printed links in separate tabs. Each seat uses its own in-memory sign-in. Focus a tab or
 choose **Refresh seat** to fetch its latest position. Each run creates a new table.
 
 1. Load the sample in the American tab. Open the same link in a second browser profile
    to create a different draft. Send on the first device and withdraw before review.
    Refresh the second device and verify the old draft expires.
-2. Send again. Open German review, then request withdrawal as the mover. Check that
+2. Enable **Any unit fires** and send again. Open German review, then request withdrawal as the mover. Check that
    both seats pause until approval, refusal or cancellation. Try a pass before requesting
    again to verify that subsequent decisions prevent withdrawal.
 3. Pass to O7 and fire from P5. Finish defensive fire. Reveal responses individually,

@@ -1,3 +1,4 @@
+import type { Handoff } from '@asl/content';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import type { MatchDoc } from '@asl/platform';
 import type { Action } from '@asl/engine';
@@ -20,11 +21,13 @@ export interface Frame {
   ended: boolean;
 }
 export interface Schedule {
+  handoff?: Handoff;
+  current?: Frame;
   frames: Frame[];
   tail: Action[];
   volley: Action[];
 }
-interface Response {
+export interface Response {
   remaining?: Group[];
   actions: Action[];
   moverText: string;
@@ -53,7 +56,7 @@ export interface Journal extends Position {
   seats: Record<string, string>;
   orders: Record<string, Order[]>;
   exchange: Exchange | null;
-  returned: { owner: string; groups: Group[] } | null;
+  returned: { owner: string; groups: Group[]; handoff?: Handoff } | null;
   // Visible revisions advance only for the seats affected by a transition.
   // Otherwise polling would leak the number of unrevealed defensive responses.
   revisions: Record<string, number>;
@@ -66,7 +69,13 @@ export type Transition =
   | { kind: 'withdraw' }
   | { kind: 'requestWithdrawal'; confirmed: true }
   | { kind: 'approveWithdrawal' | 'refuseWithdrawal' | 'cancelWithdrawal' }
-  | { kind: 'answer'; response: Response; nextPrompt: string | null }
+  | {
+      kind: 'answer';
+      response: Response;
+      nextPrompt: string | null;
+      nextFrame?: Frame;
+      unopposed?: Response[];
+    }
   | { kind: 'reveal' }
   | { kind: 'orders'; orders: Order[] }
   | { kind: 'commit'; count: number; decisionId: string; actor: string; remaining?: Group[] };
@@ -136,13 +145,19 @@ export function project(j: Journal, uid: string) {
     return {
       ...base,
       stage: 'idle' as const,
-      ...(j.returned?.owner === side ? { groups: j.returned.groups } : {}),
+      ...(j.returned?.owner === side
+        ? {
+            groups: j.returned.groups,
+            ...(j.returned.handoff ? { handoff: j.returned.handoff } : {}),
+          }
+        : {}),
     };
   if (side === x.mover)
     return {
       ...base,
       stage: x.prompt === null ? 'review' : 'waiting',
       groups: x.groups,
+      ...(x.schedule?.handoff ? { handoff: x.schedule.handoff } : {}),
       reviewStarted: x.opened,
       ...(x.prompt === null ? { canReveal: x.revealed < x.responses.length } : {}),
       responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
@@ -218,9 +233,11 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         actor: change.nextPrompt === null ? x.mover : side,
         exchange: {
           ...x,
-          schedule: x.schedule ? { ...x.schedule, volley: [] } : undefined,
+          schedule: x.schedule
+            ? { ...x.schedule, current: change.nextFrame, volley: [] }
+            : undefined,
           prompt: change.nextPrompt,
-          responses: [...x.responses, change.response],
+          responses: [...x.responses, change.response, ...(change.unopposed ?? [])],
         },
       };
     case 'reveal':
@@ -229,7 +246,7 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
     case 'commit':
       if (
         (x && (!x.revealed || side !== x.mover)) ||
-        (change.remaining?.length && (!x || change.actor !== side)) ||
+        (change.remaining?.length && !x) ||
         !Number.isSafeInteger(change.count) ||
         !change.decisionId ||
         change.count <= j.count ||
@@ -241,7 +258,9 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         actor: change.actor,
         decisionId: change.decisionId,
         count: change.count,
-        returned: change.remaining?.length ? { owner: side, groups: change.remaining } : null,
+        returned: change.remaining?.length
+          ? { owner: side, groups: change.remaining, handoff: x?.schedule?.handoff }
+          : null,
         exchange: null,
         orders: {},
       };
@@ -348,7 +367,7 @@ function restoreQueue(j: Journal, x: Exchange): Journal {
     actor: side,
     revision: j.revision + 1,
     version: j.version + 1,
-    returned: { owner: side, groups: x.groups },
+    returned: { owner: side, groups: x.groups, handoff: x.schedule?.handoff },
     exchange: null,
   };
 }

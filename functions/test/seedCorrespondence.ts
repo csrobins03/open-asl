@@ -1,8 +1,8 @@
-// Two distinct Auth emulator accounts and a new private Crossroads table.
+// Two distinct Auth emulator accounts and a new private movement table.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, getApp } from 'firebase-admin/app';
-import { DEMO_SCENARIO, FixtureBuilder } from '@asl/content';
+import { queueExercise, FixtureBuilder } from '@asl/content';
 import { COL, actionDocId } from '@asl/platform';
 import { adminAuth, db } from '../src/lib/app';
 import { runtimes, runtimeManifest } from '../src/lib/recordingRuntime';
@@ -14,7 +14,9 @@ async function seed() {
     assert.match(process.env[key] ?? '', /^127\.0\.0\.1:\d+$/);
   const id = 'queue-' + randomUUID();
   const seats: Record<string, { uid: string }> = {};
-  for (const side of ['am', 'ge']) {
+  const kit = process.argv[2] ?? 'sk1';
+  const { scenario } = queueExercise(kit);
+  for (const { side } of scenario.sides) {
     const { uid } = await adminAuth.createUser({
       email: side + '-' + id + '@example.test',
       password: 'demo-only',
@@ -26,14 +28,15 @@ async function seed() {
   const runtimeId = runtimeManifest.currentId;
   await runtimes.ensure(runtimeId);
   const seed = 'pbem10';
-  const { engine, state } = runtimes.registry.runtime(runtimeId).create(DEMO_SCENARIO, seed);
+  const { engine, state } = runtimes.registry.runtime(runtimeId).create(scenario, seed);
   const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
   f.until('MPh');
   const count = f.actions.length;
   const ref = db.collection(COL.matches).doc(id);
   const batch = db.batch();
   batch.create(ref, {
-    scenarioId: DEMO_SCENARIO.id,
+    scenarioId: scenario.id,
     mode: 'online',
     status: 'active',
     model: 'views',
@@ -46,7 +49,7 @@ async function seed() {
     recording: {
       format: 1,
       initialRuntimeId: runtimeId,
-      scenarioJson: JSON.stringify(DEMO_SCENARIO),
+      scenarioJson: JSON.stringify(scenario),
     },
   });
   batch.create(ref.collection(COL.private).doc('game'), { seed });
@@ -74,7 +77,12 @@ async function seed() {
   await batch.commit();
   for (const side of Object.keys(seats))
     console.log(
-      'http://127.0.0.1:5173/?fixture=correspondence-online&match=' + id + '&seat=' + side,
+      'http://127.0.0.1:5173/?fixture=correspondence-online&match=' +
+        id +
+        '&kit=' +
+        kit +
+        '&seat=' +
+        side,
     );
 }
 void seed().finally(() => deleteApp(getApp()));

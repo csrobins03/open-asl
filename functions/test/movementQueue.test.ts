@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
+import { defaultHandoff, DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
 import type { MatchDoc } from '@asl/platform';
 import { advanceJournal, initialJournal, project, type Journal } from '../src/lib/correspondence';
 import { fireOptions, planMovement, provisional, respond } from '../src/lib/movementQueue';
@@ -153,4 +153,51 @@ it('rejects a split squad trying to spend the leader bonus on its own', () => {
     planMovement(game, 'am', [{ ...c, units: c.units.slice(0, 1), path: c.path.slice(0, 2) }])
       .schedule.frames.length,
   ).toBeGreaterThan(0);
+});
+
+it('checks the mover’s residual threshold before revealing B after ineffective fire', () => {
+  const queue = [groups[0]!, { ...groups[1]!, path: ['yL8', 'yM8', 'yN7', 'yO7'] }];
+  function advance(minimumFP: number) {
+    const plan = planMovement(game, 'am', queue, { ...defaultHandoff, minimumFP });
+    const sent = advanceJournal(start, 'am', {
+      kind: 'submit',
+      ...plan,
+      prompt: plan.schedule.frames[0]!.hex,
+    });
+    let j = advanceJournal(sent, 'ge', { kind: 'open' });
+    j = answer(answer(answer(j)));
+    j = answer(answer(j, 'yP5'));
+    expect(j.exchange?.prompt).toBe('yN6');
+    for (let i = 0; i < 12 && j.exchange?.prompt && j.exchange.prompt !== 'yO7'; i++) j = answer(j);
+    return j;
+  }
+  const stopped = advance(1);
+  expect(stopped.exchange?.prompt).toBeNull();
+  expect(stopped.exchange?.responses.at(-1)?.remaining?.[0]?.path).toEqual(['yO7']);
+  expect(JSON.stringify(project(stopped, 'b'))).not.toContain('Paused before residual');
+  const continued = advance(36);
+  expect(continued.exchange?.prompt).toBe('yO7');
+  expect(provisional(continued, 'am')).toEqual([]);
+  expect(() => advance(0)).toThrow();
+});
+
+it('revalidates the mobile member of a split stack when return on break and pin are off', () => {
+  const plan = planMovement(game, 'am', [groups[2], groups[1]], {
+    ...defaultHandoff,
+    break: false,
+    pin: false,
+  });
+  const submission = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let j = advanceJournal(submission, 'ge', { kind: 'open' });
+  while (j.exchange?.prompt && j.exchange.prompt !== 'yL7') j = answer(j);
+  j = answer(j, 'yP6');
+  j = answer(j);
+  const active = j.exchange!.responses.find((r) => r.moverText.startsWith('yL7'))!.remaining![0]!;
+  expect(active.units).toHaveLength(1);
+  const loc = at(j).pieces[active.units[0]!]!.loc;
+  expect(loc).not.toMatchObject({ hex: 'yL7' });
 });

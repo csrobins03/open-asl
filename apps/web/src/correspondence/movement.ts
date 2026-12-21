@@ -1,3 +1,10 @@
+import {
+  type Handoff,
+  defaultHandoff,
+  immediateHandoff,
+  pauseBefore,
+  movementOutcome,
+} from '@asl/content';
 import { FixtureBuilder } from '@asl/content';
 import type { Engine, GameState } from '@asl/engine';
 import { defOf, hexOf, moveState } from '@asl/rules';
@@ -97,11 +104,11 @@ export function reviewMovement(
   routes: Route[],
   choices: Choice[],
   version: Version,
+  settings: Handoff = version === 'v2' ? immediateHandoff : defaultHandoff,
 ) {
   const f = new FixtureBuilder(engine, base);
   const responses: Response[] = [];
-  let cursor = 0,
-    fired = false;
+  let cursor = 0;
   const result = (prompt?: Prompt, error?: string) => ({
     responses,
     prompt,
@@ -115,17 +122,13 @@ export function reviewMovement(
       for (let j = 0; j <= r.path.length; j++) {
         const to = r.path[j],
           hex = to ?? r.path.at(-1) ?? r.from;
-        if (
-          to &&
-          fired &&
-          f.state.hexMarkers[to]?.['residualFp'] !== base.hexMarkers[to]?.['residualFp'] &&
-          f.state.hexMarkers[to]?.['residualFp']
-        ) {
+        if (to && pauseBefore(f.state, to, settings)) {
           return result(
             undefined,
             'Paused before entering new residual fire. Review the remaining path.',
           );
         }
+        const units = moveState(engine.env(f.state))?.units ?? r.units;
         const offset = f.events.length;
         if (to) f.act({ type: 'move.step', to });
         else if (moveState(engine.env(f.state))) f.act({ type: 'move.end' });
@@ -138,11 +141,9 @@ export function reviewMovement(
           (to ? ' · Step ' + (j + 1) + (mf ? ' · ' + mf + ' MF' : '') : ' · Move over');
         const log = report(f, offset);
         let shots = 0;
-        const affected = () =>
-          r.units.some((id) => {
-            const p = f.state.pieces[id];
-            return !p || p.loc.kind !== 'hex' || p.tags['broken'] || p.tags['pinned'];
-          });
+        const outcome = () =>
+          movementOutcome(f.state, units, f.events.slice(offset), shots > 0, settings);
+        const affected = () => outcome().mobile.length < units.length;
         const opportunity = f.decision.kind === 'firstFire';
         while (f.decision.kind === 'firstFire') {
           const options = attacks(f);
@@ -153,14 +154,14 @@ export function reviewMovement(
               hex,
               options,
               log,
-              canReturn: fired && version === 'v3' && !shots,
+              canReturn: !shots || !!outcome().reason || affected(),
               canFinishAndContinue:
-                version === 'v3' &&
+                !outcome().reason &&
                 shots > 0 &&
                 !affected() &&
                 (i + 1 < routes.length || !!(to && moveState(engine.env(f.state)))),
             });
-          if (choice === 'Return' && fired && !shots) {
+          if (choice === 'Return') {
             f.pass();
             break;
           }
@@ -172,7 +173,7 @@ export function reviewMovement(
           if (!shot) throw Error('Invalid firing choice');
           const start = f.events.length;
           f.act(shot.action);
-          fired = true;
+
           log.push(
             'Attack ' +
               ++shots +
@@ -190,21 +191,26 @@ export function reviewMovement(
           log.push('No First Fire opportunity');
         }
         const remaining = routes.slice(i + 1);
-        if (to && !affected() && moveState(engine.env(f.state)))
-          remaining.unshift({ ...r, ongoing: true, from: to, path: r.path.slice(j + 1) });
-        // Only skip a whole group once the engine has closed its movement.
-        const nextGroup =
-          version === 'v3' &&
-          remaining.length > 0 &&
-          !moveState(engine.env(f.state)) &&
-          r.units.every((id) => {
-            const p = f.state.pieces[id];
-            return p?.loc.kind === 'hex' && (p.tags['broken'] || p.tags['pinned']);
+        const active = moveState(engine.env(f.state));
+        if (to && active) {
+          const subgroup = groups([r]).find(
+            (g) =>
+              g.units.length === active.units.length &&
+              g.units.every((u) => active.units.includes(u)),
+          );
+          remaining.unshift({
+            ...(subgroup ?? r),
+            units: active.units,
+            ongoing: true,
+            from: to,
+            path: r.path.slice(j + 1),
           });
+        }
+        const nextGroup = affected() && !active && remaining.length > 0;
         const stopped =
-          (affected() && !nextGroup) ||
+          !!outcome().reason ||
           choices[cursor - 1] === 'Return' ||
-          (shots > 0 && version === 'v2');
+          (affected() && !active && !remaining.length);
         if (!shots && opportunity) log.push('Pass');
         if (affected())
           log.push(

@@ -1,6 +1,13 @@
-import type { Action, Engine, GameState } from '@asl/engine';
+import type { Action, Engine, GameState, LoggedEvent } from '@asl/engine';
 import { moveState, secretsInPlay } from '@asl/rules';
-import type { Frame, Group, Journal, Schedule, Transition } from './correspondence';
+import {
+  immediateHandoff,
+  parseHandoff,
+  pauseBefore,
+  movementOutcome,
+  type Handoff,
+} from '@asl/content';
+import type { Response, Frame, Group, Journal, Schedule, Transition } from './correspondence';
 
 export interface Game {
   engine: Engine;
@@ -33,11 +40,26 @@ function parseGroups(raw: unknown): Group[] {
 }
 
 // Cut the simulated all-pass line immediately before each First Fire decision.
-// Only passes can advance to another frame. Fire invalidates the entire suffix.
-export function planMovement({ engine, state }: Game, mover: string, raw: unknown) {
+// After each answer, continuation rebuilds the suffix against the actual position.
+export function planMovement(
+  { engine, state }: Game,
+  mover: string,
+  raw: unknown,
+  instructions: unknown = immediateHandoff,
+) {
+  const handoff = parseHandoff(instructions);
   const groups = parseGroups(raw);
-  check(state.phase === 'MPh' && state.attacker === mover && !secretsInPlay(state));
+  check(
+    state.phase === 'MPh' &&
+      state.attacker === mover &&
+      ['asl-sk1', 'asl-sk2', 'asl-sk3', 'asl-sk4'].includes(engine.ruleset.id),
+  );
   const frames: Frame[] = [];
+  // Never validate the unseen suffix against hidden units or future dice.
+  const incremental =
+    !!secretsInPlay(state) ||
+    groups.some((g) => g.path.some((h) => state.hexMarkers[h]?.['residualFp']));
+  const events: LoggedEvent[] = [];
   let actions: Action[] = [];
   function act(type: string, fields: Record<string, unknown> = {}) {
     const d = engine.currentDecision(state);
@@ -49,7 +71,8 @@ export function planMovement({ engine, state }: Game, mover: string, raw: unknow
     );
     const action = { type, side: d.owner, decisionId: d.id, ...fields };
     const next = engine.submit(state, action);
-    check(!next.state.result && !next.events.some((e) => e.type === 'dice.rolled'));
+    check(!next.state.result);
+    events.push(...next.events);
     state = next.state;
     actions.push(action);
   }
@@ -72,13 +95,13 @@ export function planMovement({ engine, state }: Game, mover: string, raw: unknow
     for (let i = 0; i <= g.path.length; i++) {
       const to = g.path[i];
       if (to) {
-        check(!state.hexMarkers[to]?.['residualFp']);
+        check(!pauseBefore(state, to, handoff));
         act('move.step', { to });
       } else if (moveState(engine.env(state))) act('move.end');
       else break;
       if (engine.currentDecision(state)?.kind === 'firstFire') {
         const choices = engine.legalActions(state, engine.currentDecision(state)!.owner);
-        check(choices.every((a) => a.type === 'defPass' || a.type === 'defFire'));
+        check(choices.every(isDefense));
         frames.push({
           actions: actions.slice(),
           group,
@@ -86,8 +109,17 @@ export function planMovement({ engine, state }: Game, mover: string, raw: unknow
           hex: to ?? g.path.at(-1) ?? g.from,
           ended: !to,
         });
+        if (incremental || events.some((e) => e.type === 'dice.rolled'))
+          return { groups, schedule: { handoff, frames, volley: [], tail: [] } as Schedule };
         act('defPass');
         actions = [];
+        events.length = 0;
+      } else {
+        // Random or revealing movement without a defense window requires single play.
+        check(
+          !events.some((e) => e.type === 'dice.rolled') &&
+            !movementOutcome(state, g.units, events, false, handoff).reason,
+        );
       }
     }
   }
@@ -95,7 +127,7 @@ export function planMovement({ engine, state }: Game, mover: string, raw: unknow
   check(last?.owner === mover && last.kind === 'phase' && !moveState(engine.env(state)));
   // Leave room for the final defensive sequence in the bounded transaction.
   check(frames.reduce((n, f) => n + f.actions.length + 1, actions.length) <= MAX_ACTIONS - 12);
-  const schedule: Schedule = { frames, tail: actions, volley: [] };
+  const schedule: Schedule = { handoff, frames, tail: actions, volley: [] };
   return { groups, schedule };
 }
 
@@ -104,7 +136,9 @@ export function provisional(j: Journal, side: string) {
   if (!x?.opened) return [];
   if (side === x.mover) return x.responses.slice(0, x.revealed).flatMap((r) => r.actions);
   check(side === x.defender && x.schedule);
-  const frame = x.prompt ? x.schedule.frames[x.responses.length] : undefined;
+  const frame = x.prompt
+    ? (x.schedule.current ?? x.schedule.frames[x.responses.length])
+    : undefined;
   return [
     ...x.responses.flatMap((r) => r.actions),
     ...(frame?.actions ?? []),
@@ -112,37 +146,35 @@ export function provisional(j: Journal, side: string) {
   ];
 }
 
+const isDefense = (a: Action) =>
+  [
+    'defPass',
+    'defFire',
+    'defRofDecline',
+    'defFire.ordnance',
+    'defFire.pf',
+    'reactionFire',
+    'defSmoke',
+    'defMotion',
+    'defMotion.turn',
+    'defMotion.turret',
+    'defMotion.done',
+    'conceal.drop',
+  ].includes(a.type);
 export function fireOptions({ engine, state }: Game, side: string) {
   const d = engine.currentDecision(state);
-  check(d?.owner === side && (d.kind === 'firstFire' || d.kind === 'rofResidual'));
-  return engine
-    .legalActions(state, side)
-    .filter((a) => a.type === 'defFire' || a.type === 'defPass' || a.type === 'defRofDecline');
+  check(
+    d?.owner === side &&
+      (d.kind === 'firstFire' || d.kind === 'rofResidual' || d.kind === 'motionFacing'),
+  );
+  return engine.legalActions(state, side).filter(isDefense);
 }
 
-export function respond(game: Game, j: Journal, side: string, index: number): Transition {
-  const x = j.exchange;
-  check(x?.opened && x.prompt && x.schedule && side === x.defender && Number.isSafeInteger(index));
-  const { frames, volley, tail } = x.schedule;
-  const frame = frames[x.responses.length]!;
-  const { engine } = game;
-  const state = provisional(j, side).reduce((s, a) => engine.submit(s, a).state, game.state);
-  const action = fireOptions({ engine, state }, side)[index];
-  check(action);
-  const after = engine.submit(state, action).state;
-  const d = engine.currentDecision(after);
-  check(d && !after.result);
-  if ((d.kind === 'firstFire' || d.kind === 'rofResidual') && d.owner === side) {
-    check(action.type !== 'defPass');
-    return { kind: 'shot', action };
-  }
-  const fired = volley.length > 0 || action.type === 'defFire';
-  const next = fired ? undefined : frames[x.responses.length + 1];
-  const actions = [...frame.actions, ...volley, action];
-  if (!next && !fired) actions.push(...tail);
-  const remaining = x.groups.slice(frame.group + 1);
-  const active = moveState(engine.env(after));
-  const g = x.groups[frame.group]!;
+// The engine owns stack membership, including replacements and stopped counters.
+function remainder(engine: Engine, state: GameState, groups: Group[], frame: Frame) {
+  const remaining = groups.slice(frame.group + 1);
+  const active = moveState(engine.env(state));
+  const g = groups[frame.group]!;
   if (!frame.ended && active?.units.length)
     remaining.unshift({
       ...g,
@@ -150,15 +182,155 @@ export function respond(game: Game, j: Journal, side: string, index: number): Tr
       from: frame.hex,
       path: g.path.slice(frame.offset),
     });
-  const text = frame.hex + ' · ' + (fired ? 'Fire' : 'Pass');
+  return remaining;
+}
+
+// Walk only to the next actual interrupt. Never replay an assumed pass after a shot.
+// Keep each unopposed expenditure separately reviewable by the mover.
+function continuation(
+  engine: Engine,
+  state: GameState,
+  groups: Group[],
+  first: Response,
+  settings: Handoff,
+  budget: number,
+) {
+  const unopposed: Response[] = [];
+  let last = first;
+  function stop(reason: string) {
+    last.moverText += ' · ' + reason;
+    return { unopposed, nextPrompt: null };
+  }
+  while (last.remaining?.length) {
+    const g = last.remaining[0]!;
+    const group = groups.findIndex((r) => r.id === g.id);
+    const to = g.path[0];
+    if (
+      !g.units.every((id) => {
+        const loc = state.pieces[id]?.loc;
+        return loc?.kind === 'hex' && loc.hex === g.from;
+      })
+    )
+      return stop('Revise movement');
+    if (to && pauseBefore(state, to, settings)) return stop('Paused before residual fire');
+    if (budget < 14) return stop('Continue with a new queue');
+    const actions: Action[] = [];
+    const events: LoggedEvent[] = [];
+    const act = (type: string, fields: Record<string, unknown> = {}) => {
+      const d = engine.currentDecision(state);
+      if (d?.owner !== state.attacker || d.kind !== 'phase') return false;
+      const a = { type, side: d.owner, decisionId: d.id, ...fields };
+      if (engine.validate(state, a)) return false;
+      const t = engine.submit(state, a);
+      actions.push(a);
+      events.push(...t.events);
+      state = t.state;
+      budget--;
+      return true;
+    };
+    if (
+      !moveState(engine.env(state)) &&
+      !act('move.start', { units: g.units, doubleTime: g.doubleTime })
+    )
+      return stop('Revise movement');
+    if (!(to ? act('move.step', { to }) : act('move.end'))) return stop('Revise movement');
+    const frame: Frame = {
+      actions,
+      group,
+      offset: groups[group]!.path.length - g.path.length + (to ? 1 : 0),
+      hex: to ?? g.from,
+      ended: !to,
+    };
+    const d = engine.currentDecision(state);
+    if (d?.kind === 'firstFire' && d.owner !== state.attacker) {
+      if (!engine.legalActions(state, d.owner).every(isDefense))
+        return stop('Individual decision required');
+      return { unopposed, nextPrompt: frame.hex, nextFrame: frame };
+    }
+    if (!d || state.result) return stop('Individual decision required');
+    const { reason } = movementOutcome(state, g.units, events, false, settings);
+    const text = frame.hex + (to ? ' · No First Fire opportunity' : ' · Move over');
+    last = {
+      actions,
+      remaining: remainder(engine, state, groups, frame),
+      defenderText: text,
+      moverText: text,
+    };
+    unopposed.push(last);
+    if (reason) return stop(reason);
+    if (d.owner !== state.attacker || d.kind !== 'phase')
+      return stop('Individual decision required');
+  }
+  return { unopposed, nextPrompt: null };
+}
+
+export function respond(
+  game: Game,
+  j: Journal,
+  side: string,
+  index: number,
+  handBack = false,
+): Transition {
+  const x = j.exchange;
+  check(x?.opened && x.prompt && x.schedule && side === x.defender && Number.isSafeInteger(index));
+  const { frames, volley, handoff = immediateHandoff } = x.schedule;
+  const frame = x.schedule.current ?? frames[x.responses.length]!;
+  const { engine } = game;
+  const prefix = x.responses.flatMap((r) => r.actions);
+  let state = prefix.reduce((s, a) => engine.submit(s, a).state, game.state);
+  const events: LoggedEvent[] = [];
+  const units = moveState(engine.env(state))?.units ?? x.groups[frame.group]!.units;
+  const actions = [...frame.actions, ...volley];
+  function apply(a: Action) {
+    const t = engine.submit(state, a);
+    events.push(...t.events);
+    state = t.state;
+  }
+  actions.forEach(apply);
+  const action = fireOptions({ engine, state }, side)[index];
+  check(action && (!handBack || action.type === 'defPass'));
+  apply(action);
+  actions.push(action);
+  const d = engine.currentDecision(state);
+  check(d && !state.result);
+  if (
+    (d.kind === 'firstFire' || d.kind === 'rofResidual' || d.kind === 'motionFacing') &&
+    d.owner === side
+  ) {
+    check(action.type !== 'defPass');
+    return { kind: 'shot', action };
+  }
+  const fired = [...volley, action].some(
+    (a) => a.type.startsWith('defFire') || a.type === 'reactionFire',
+  );
+  const { reason } = movementOutcome(state, units, events, fired, handoff);
+  const remaining = remainder(engine, state, x.groups, frame);
+  const description = [...volley, action]
+    .map((a) => {
+      if (a.type === 'conceal.drop') return 'Dropped concealment';
+      if (a.type === 'defMotion') return 'Motion attempt';
+      if (a.type === 'defSmoke') return 'Smoke attempt';
+      if (a.type === 'reactionFire' || a.type.startsWith('defFire')) return 'Fire';
+      return '';
+    })
+    .filter(Boolean);
+  const text = frame.hex + ' · ' + (description.join(' · ') || 'Pass');
+  const response: Response = { actions, remaining, moverText: text, defenderText: text };
+  if (reason || handBack || d.kind !== 'phase' || d.owner !== x.mover) {
+    response.moverText +=
+      ' · ' + (reason || (handBack ? 'Returned by defender' : 'Individual decision required'));
+    return { kind: 'answer', response, nextPrompt: null };
+  }
   return {
     kind: 'answer',
-    nextPrompt: next?.hex ?? null,
-    response: {
-      actions,
-      moverText: text,
-      defenderText: text,
-      remaining: next || fired ? remaining : [],
-    },
+    response,
+    ...continuation(
+      engine,
+      state,
+      x.groups,
+      response,
+      handoff,
+      MAX_ACTIONS - prefix.length - actions.length,
+    ),
   };
 }

@@ -29,13 +29,11 @@ The example above stops on a pin but lets the defender see B’s route through O
 
 Resolve the whole sequence at the current expenditure. Allow further legal shots until the defender passes or the engine closes the opportunity. Respect any intervening mandatory decisions. Keep the unused queue private for the mover to resume or edit, and revalidate it against the resulting board.
 
-- **Prototype test.** Test immediate handoff first. After any fire, return control before revealing another step, even if every shot missed.
-- **Friendly games.** After ineffective fire, let the defender continue one step at a time or hand back voluntarily. Examples include a miss or a passed morale check (MC) that leaves the mover unaffected. No standing order is needed, but the option to set them would be good.
-- **Future ranked games.** If ranked correspondence is introduced, require the immediate handoff tested above. The defender cannot continue after firing until the mover resumes the queue.
+The mover chooses **When to return movement** for each queue and can save defaults on this device. Return on hidden information, a break, an elimination or before entering at least 1 residual FP by default. Pin and any fire start off. Each condition works independently. The defender may always pass and hand back. No option automatically passes a defensive fire decision.
 
-Even a miss can leave residual fire. In friendly games, check the queue privately and pause before revealing a step that would enter new residual fire. If every mover in a group pins or breaks, finish legal fire, then offer **Continue with next group** or **Hand back**. Skip only the stopped group’s unused steps. Return for a partially stopped stack, invalid continuation or required mover choice. Later, consider standing instructions for specific outcomes.
+Check residual FP before exposing the next destination, including markers already present when the queue was sent. When a counter stops, continue with the engine’s mobile stack members if permitted. Skip unused steps for a closed group. Return control if a required decision or an illegal continuation prevents replay. Only the mover sees the unused paths, instructions and reason for stopping.
 
-Compare handoffs, paths the mover must rebuild and future moves exposed. After ineffective fire at O7, verify that immediate handoff keeps B private and that the mover can resume without re-entry. In friendly play, verify that the defender can continue through safe steps or return early.
+The daily pilot covers infantry movement in SK1 through SK4. Test the German gun line, vehicle reactions and Japanese concealment with the [two-seat exercise](docs/correspondence-phase-2.md#two-player-browser-exercise). Keep special movement such as driving vehicles and Banzai individual. Ranked correspondence remains a separate decision.
 
 ## Current behavior and code map
 
@@ -44,7 +42,7 @@ Compare handoffs, paths the mover must rebuild and future moves exposed. After i
 | Clocks | [Pace definitions](packages/platform/src/clock.ts), [server validation](functions/src/lib/clock.ts) | Live allows 10 minutes per move and 2 minutes per interrupt. Expiry permits a victory claim or forced pass. The disabled daily pace allows 3 days and 1 day respectively. Both retain five-second secret windows. |
 | Match creation | [Deploy panel](apps/web/src/lobby-v2/DeployPanel.tsx), [invitations](functions/src/invites.ts), [scheduled listings](functions/src/lobbyListings.ts) | The panel and scheduled games select Live. Server validation rejects unavailable paces. Changing timers alone leaves every DFF handoff in place. |
 | Seats | [Users](functions/src/lib/users.ts), [matches](functions/src/matches.ts) | One online seat uses `activeMatchId`. Computer and hotseat games bypass it. Audit all writers before allowing concurrent games. |
-| Movement | [SK1 movement](packages/rules/src/sk1/movement.ts), [hidden choices](packages/rules/src/asl/czWindow.ts) | Reuse the engine's legal decisions. Do not infer fire opportunities from hex count. Exclude hidden information from the first pilot. |
+| Movement | [SK1 movement](packages/rules/src/sk1/movement.ts), [hidden choices](packages/rules/src/asl/czWindow.ts) | Reuse the engine's legal decisions. Do not infer fire opportunities from hex count. Keep hidden information in the referee and project each seat separately. |
 | Synchronization | [Online session](apps/web/src/game/onlineSession.ts), [server](functions/src/online.ts), [Firestore rules](firestore.rules) | Preserve server validation, per-seat visibility, sequence checks and deterministic replay. The opponent can read the filtered setup preview, so keep private movement plans separate. |
 
 ## Implementation phases
@@ -89,11 +87,11 @@ Use the same development server. Each version saves its own exercise in this bro
 The original link above still runs the preset experiment.
 
 - [V2 · Immediate handoff](http://127.0.0.1:5173/?fixture=correspondence-v2)
-- [V3 · Friendly continuation](http://127.0.0.1:5173/?fixture=correspondence-v3)
+- [V3 · Configurable continuation](http://127.0.0.1:5173/?fixture=correspondence-v3)
 
 Start empty. Select K8, L9 or J8 on the map. J8 lets you choose the squad, leader or
 stack. Plot highlighted steps and save each path. Try reordering or editing before sending.
-These exercises use the Crossroads infantry counters and Double Time.
+These exercises use the Crossroads infantry counters and Double Time. Both use the same controls. V2 starts with return on any fire enabled. V3 starts with the defaults above.
 
 For a repeatable comparison, load the A → B → C sample. Send it and pass three times.
 Select P5, choose 467 + LMG, select O7 and fire. A passes its MC. Try another legal
@@ -111,8 +109,7 @@ attack at O7, or finish fire here after the first shot to compare the two handof
 
 The [authenticated exercise](docs/correspondence-phase-2.md#two-player-browser-exercise)
 tests cross-device drafts, immediate withdrawal, consent after opening, private fire
-and replay against the V2 server. The server also skips empty Rally turns for the
-audited SK1 runtime. The local exercises remain available for movement planning.
+and replay with configurable handoffs. The server checks for empty Rally turns across SK1–SK4 on the reviewed runtime. The local exercises remain available for movement planning.
 
 #### Prototype design goals
 
@@ -154,7 +151,8 @@ and runtime `3e2c27cb2bffb92f4eaada84cda64dc811c72e8100f8dc2d2b02a6b9389d1be0`:
 A player can close the game at any decision and resume in the same browser profile on the
 same device without losing work or learning anything beyond the authorized review position.
 
-- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers immediate handoff, private review and prefix commits in the emulator. Connecting the authenticated match UI remains open.
+- Setup recovery is integrated on this branch. Its local storage checks also cover correspondence drafts. The [server movement pilot](docs/correspondence-phase-2.md#server-movement-pilot) covers configurable handoffs, private review and prefix commits in the emulator. Connecting the authenticated match UI remains open.
+- Apply the setup recovery safeguards to all local correspondence drafts. Movement queues and defensive reviews expire after seven days without edits. Setup, Rally and order drafts expire after 30 days. Submitted exchanges and saved defaults are independent of draft expiry.
 - Another device resumes at the last server-recorded decision. Opening the game, reading history or editing locally preserves drafts elsewhere. Continuing play from either device invalidates drafts based on the previous server revision.
 - See [draft ownership and revision checks](docs/correspondence-phase-2.md#draft-ownership-and-revision-checks) for storage, stale-draft warnings and recovery tests.
 

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { deleteApp, getApp } from 'firebase-admin/app';
 import type { CallableRequest } from 'firebase-functions/v2/https';
-import { DEMO_SCENARIO, FixtureBuilder } from '@asl/content';
-import { COL, actionDocId } from '@asl/platform';
+import { DEMO_SCENARIO, immediateHandoff, FixtureBuilder } from '@asl/content';
+import { COL, ROOM_VIEWER, actionDocId } from '@asl/platform';
 import { db } from '../src/lib/app';
 import { runtimes, runtimeManifest } from '../src/lib/recordingRuntime';
 import { correspondenceMovement } from '../src/correspondence';
@@ -43,6 +43,7 @@ async function check() {
       mode: 'online',
       status: 'active',
       model: 'views',
+      roomServed: true,
       competition: 'friendly',
       pace: 'live',
       playerIds: ['a', 'b'],
@@ -64,12 +65,15 @@ async function check() {
     );
     for (const side of ['am', 'ge', 'public'])
       batch.create(ref.collection(COL.views).doc(side), { seq: count, eventSeq: 0 });
+    const room = ref.collection(COL.views).doc(ROOM_VIEWER);
+    batch.create(room, { seq: count, held: null, rewinds: 0 });
     await batch.commit();
     await assert.rejects(call('a', 'read'));
     await ref.update({ pace: 'daily' });
     await assert.rejects(call('outsider', 'read'));
     await assert.rejects(call('b', 'submit', { revision: 0, groups }));
-    const sent = await call('a', 'submit', { revision: 0, groups });
+    const sent = await call('a', 'submit', { revision: 0, groups, handoff: immediateHandoff });
+    assert.deepEqual(sent.handoff, immediateHandoff);
     assert.equal(sent.stage, 'waiting');
     const bypass = {
       auth: { uid: 'a', token: { member: true } },
@@ -125,8 +129,11 @@ async function check() {
       assert.equal(JSON.stringify(review.steps).includes('dice.rolled'), i === 4);
     }
     assert.equal((await ref.collection(COL.actions).get()).size, count);
+    assert.equal((await room.collection(COL.steps).get()).size, 0);
     const commit = { revision: review.revision, id: randomUUID() };
     const result = await call('a', 'commit', commit);
+    assert.equal((await room.collection(COL.steps).get()).size, result.count - count);
+    assert.equal((await room.get()).get('seq'), result.count);
     assert.equal(result.confirmedBoard.pieces[groups[0]!.units[0]!].loc.hex, 'yO7');
     assert.deepEqual(result.groups[0].path, ['yN6']);
     assert.deepEqual(await call('a', 'commit', commit), result);

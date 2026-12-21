@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { openDraft, type DraftScope } from '../src/correspondence/drafts';
 import { openSetup, setupKey } from '../src/game/setupRecovery';
 import { newGame, SK_S7 } from '@asl/content';
@@ -81,4 +81,49 @@ it('discards old device edits when a single action resets the journal revision',
   expect(openDraft({ ...scope, count: 5, revision: 7 }, (x) => x, storage).clear()).toBe(
     'conflict',
   );
+});
+
+it.each(['movement', 'defense', 'orders'] as const)('expires %s only after inactivity', (kind) => {
+  const storage = browser();
+  const day = 86400000;
+  const limit = kind === 'orders' ? 30 : 7;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(day);
+  try {
+    const load = () => openDraft({ ...scope, kind }, (x) => x, storage);
+    const first = load();
+    first.save(['A']);
+    clock.mockReturnValue(2 * day);
+    first.save(['B']);
+    const before = storage.getItem(first.key);
+    clock.mockReturnValue((limit + 2) * day - 1);
+    const resumed = load();
+    expect(resumed.value).toEqual(['B']);
+    resumed.save(['B']);
+    expect(storage.getItem(first.key)).toBe(before);
+    clock.mockReturnValue((limit + 2) * day);
+    expect(resumed.current()).toBe(false);
+    expect(load().value).toBeUndefined();
+    expect(storage.getItem(first.key)).toBeNull();
+    expect(first.save(['A'])).toBe('conflict');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('keeps a private queue usable on quota failure and rejects copied records', () => {
+  const storage = browser();
+  const local = openDraft(scope, (x) => x, storage);
+  local.save(['A']);
+  const other = openDraft({ ...scope, uid: 'other' }, (x) => x, storage);
+  storage.setItem(other.key, storage.getItem(local.key)!);
+  expect(openDraft({ ...scope, uid: 'other' }, (x) => x, storage).issue).toBe('invalid');
+  const blocked = openDraft(scope, (x) => x, {
+    ...storage,
+    setItem() {
+      throw Error('quota');
+    },
+  });
+  expect(blocked.save(['B'])).toBe('unavailable');
+  expect(blocked.current()).toBe(true);
+  expect(openDraft(scope, (x) => x, storage).value).toEqual(['A']);
 });

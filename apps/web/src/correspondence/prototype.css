@@ -74,3 +74,27 @@
   display: block;
   min-height: 2.6em;
 }
+.handoff-settings {
+  margin: 12px 0;
+  border: 1px solid var(--line-hi);
+  border-radius: 6px;
+  background: var(--panel-2);
+  padding: 10px;
+}
+.handoff-settings summary {
+  cursor: pointer;
+  color: var(--brass-hi);
+}
+.handoff-settings label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.handoff-settings input {
+  width: 17px;
+  height: 17px;
+}
+.handoff-settings select {
+  padding: 5px;
+}

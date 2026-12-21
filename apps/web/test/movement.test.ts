@@ -1,3 +1,4 @@
+import { defaultHandoff } from '@asl/content';
 import { it, expect } from 'vitest';
 import { crossroads, play } from '../src/correspondence/exchange';
 import { groups, reviewMovement, type Choice, type Version } from '../src/correspondence/movement';
@@ -89,10 +90,17 @@ it('reuses the unedited remainder after the immediate handoff', () => {
   expect(resumed.state.pieces[routes[2]!.units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
   expect(resumed.state.rng).toEqual(shot.state.rng);
 });
-it('skips the broken squad’s remaining step only in Friendly play', () => {
+it('skips the broken squad’s remaining step when return on break is off', () => {
   const demo = crossroads('pbem1');
   const replay = (v: Version, choices: Choice[]) =>
-    reviewMovement(demo.engine, demo.state, demo.routes, choices, v);
+    reviewMovement(
+      demo.engine,
+      demo.state,
+      demo.routes,
+      choices,
+      v,
+      v === 'v3' ? { ...defaultHandoff, break: false } : undefined,
+    );
   expect(replay('v2', finished).prompt).toBeUndefined();
   expect(replay('v3', finished).prompt?.handoff).toBe('nextGroup');
   const next = replay('v3', [...finished, 'Continue']);
@@ -107,8 +115,11 @@ it('logs the 9-1 stack crossing M7 without asking for a pass after P6 fires', ()
     (o) => o.sources.includes('yP6') && o.label.includes('HMG'),
   )!;
   const choices: Choice[] = [...before, p6.index, 'Pass', 'Continue'];
-  expect(run(choices, 'v3').prompt?.hex).toBe('yK8');
-  const result = run([...choices, 'Pass'], 'v3');
+  expect(run(choices.slice(0, -1), 'v3').responses.at(-1)?.label).toContain('Broken');
+  const continueAfterBreak = (answers: Choice[]) =>
+    reviewMovement(engine, state, routes, answers, 'v3', { ...defaultHandoff, break: false });
+  expect(continueAfterBreak(choices).prompt?.hex).toBe('yK8');
+  const result = continueAfterBreak([...choices, 'Pass']);
   expect(result.prompt?.hex).toBe('yN6');
   expect(result.responses.at(-1)?.label).toContain(
     'M7 · Step 3 · 1 MF · No First Fire opportunity',
@@ -116,4 +127,25 @@ it('logs the 9-1 stack crossing M7 without asking for a pass after P6 fires', ()
   for (const id of routes[2]!.units) {
     expect(result.responses.at(-1)?.state.pieces[id]!.loc).toMatchObject({ hex: 'yM7' });
   }
+});
+it('treats pin and break as independent return instructions', () => {
+  const demo = crossroads('pbem1');
+  const broken = (stop: boolean) =>
+    reviewMovement(demo.engine, demo.state, demo.routes, finished, 'v3', {
+      ...defaultHandoff,
+      break: stop,
+      pin: !stop,
+    });
+  expect(broken(true).responses.at(-1)?.stopped).toBe(true);
+  expect(broken(false).prompt?.handoff).toBe('nextGroup');
+  const before: Choice[] = [...finished, 'Continue', 'Pass', ...passes, 'Pass'];
+  const p1 = run(before, 'v3').prompt!.options.find((o) => o.sources.includes('yP1'))!.index;
+  const pinned = (stop: boolean) =>
+    reviewMovement(engine, state, routes, [...before, p1, 'Pass'], 'v3', {
+      ...defaultHandoff,
+      pin: stop,
+      break: !stop,
+    });
+  expect(pinned(true).responses.at(-1)?.stopped).toBe(true);
+  expect(pinned(false).prompt?.handoff).toBe('nextGroup');
 });

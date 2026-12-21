@@ -2,12 +2,20 @@ import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { decodeRecordedAction } from '@asl/content';
 import type { Action, GameState } from '@asl/engine';
-import { COL, actionDocId, type MatchDoc, type MatchActionDoc } from '@asl/platform';
+import {
+  COL,
+  ROOM_VIEWER,
+  type FullViewDoc,
+  actionDocId,
+  type MatchDoc,
+  type MatchActionDoc,
+} from '@asl/platform';
 import { REPLAYS, db, now } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { summaryOf } from './lib/scenarios';
 import { replayStoredMatch } from './lib/recordingRuntime';
 import {
+  roomStepOf,
   snapshotsOf,
   stepsOf,
   viewersOf,
@@ -16,7 +24,7 @@ import {
   type ViewStep,
   type ViewSnapshot,
 } from './lib/views';
-import { writeSnapshots, writeSteps } from './lib/viewStore';
+import { writeRoomMark, writeRoomStep, writeSnapshots, writeSteps } from './lib/viewStore';
 import {
   advanceJournal,
   checkedJournal,
@@ -56,6 +64,8 @@ interface Command {
   id: string;
   groups?: Group[];
   option?: number;
+  handoff?: unknown;
+  handBack?: boolean;
 }
 function requirePilot(ok: unknown): asserts ok {
   if (!ok)
@@ -90,6 +100,34 @@ function playback(
   return { state, steps, snapshots, count };
 }
 
+// Only send the defender's declared pieces, public target hex and firing choices.
+// Keep any target identity (including concealed units) and engine IDs on the server.
+function defenseDetails(action: Action) {
+  if (['defFire', 'defPass', 'defRofDecline'].includes(action.type)) return {};
+  const fields = (action['shot'] ?? action['pf'] ?? action) as Record<string, unknown>;
+  const keys = [
+    'weapon',
+    'unit',
+    'units',
+    'vehicle',
+    'with',
+    'director',
+    'target',
+    'targetType',
+    'ammo',
+    'ca',
+    'vca',
+    'tca',
+    'intensive',
+    'backblast',
+  ];
+  return {
+    details: Object.fromEntries(
+      keys.filter((key) => Object.hasOwn(fields, key)).map((key) => [key, fields[key]]),
+    ),
+  };
+}
+
 async function run(tx: Transaction, uid: string, cmd: Command) {
   const id = requireString(cmd.matchId, 'matchId');
   requirePilot(!id.includes('/'));
@@ -100,7 +138,6 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   requirePilot(
     match?.pace === 'daily' &&
       match.recording &&
-      !match.roomServed &&
       !match.seed &&
       match.status === 'active' &&
       match.model === 'views' &&
@@ -141,6 +178,10 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     requirePilot(doc.get('seq') === j.count && Number.isSafeInteger(doc.get('eventSeq')));
     bases[doc.id] = doc.get('eventSeq') as number;
   }
+  const room = match.roomServed
+    ? ((await tx.get(ref.collection(COL.views).doc(ROOM_VIEWER))).data() as FullViewDoc | undefined)
+    : undefined;
+  if (match.roomServed) requirePilot(room);
   let committedBoard: GameState | undefined;
   function commit(prefix: Action[], remaining?: Group[]) {
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
@@ -162,6 +203,19 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         at: now(),
       });
     });
+    if (room) {
+      const original = { seq: room.seq, held: room.held ?? null };
+      let mark = original;
+      let before = game.state;
+      for (const [i, action] of prefix.entries()) {
+        const transition = engine.submit(before, action);
+        const next = roomStepOf(before, transition, j.count + i + 1, action.side, mark);
+        writeRoomStep(tx, ref, next.step);
+        mark = next.mark;
+        before = transition.state;
+      }
+      writeRoomMark(tx, ref, mark, original);
+    }
     writeSteps(tx, ref, accepted.steps);
     committedBoard = accepted.snapshots.find((v) => v.viewer === side)!.state;
     writeSnapshots(tx, ref, accepted.snapshots);
@@ -185,7 +239,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       switch (cmd.kind) {
         case 'submit': {
           requirePilot(!j.exchange && j.actor === side);
-          const plan = planMovement(game, side, cmd.groups);
+          const plan = planMovement(game, side, cmd.groups, cmd.handoff);
           const first = plan.schedule.frames[0];
           j = first
             ? advanceJournal(j, side, { kind: 'submit', ...plan, prompt: first.hex })
@@ -206,7 +260,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
           break;
         case 'answer':
           requirePilot(j.exchange?.undo !== 'pending');
-          j = advanceJournal(j, side, respond(game, j, side, cmd.option!));
+          j = advanceJournal(j, side, respond(game, j, side, cmd.option!, cmd.handBack === true));
           break;
         case 'commit': {
           const x = j.exchange;
@@ -236,6 +290,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       ? fireOptions({ engine, state: current.state }, side).map((a, index) => ({
           index,
           type: a.type,
+          ...defenseDetails(a),
           ...(a.type === 'defFire' ? { decl: a['decl'] } : {}),
           ...(a.type === 'defRofDecline' ? { sw: a['sw'] } : {}),
         }))

@@ -1,4 +1,4 @@
-import { sweepSetups } from './game/setupStorage';
+import { sweepDrafts } from './game/sweepDrafts';
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
@@ -15,7 +15,7 @@ import './lobby-v2/lobby.css';
 import './aar/aar.css';
 
 installErrorLog();
-sweepSetups();
+sweepDrafts();
 installTranslateGuard();
 installStaleBuildReload();
 

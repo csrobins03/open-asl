@@ -1,3 +1,11 @@
+import {
+  type Handoff,
+  defaultHandoff,
+  immediateHandoff,
+  parseHandoff,
+  pauseBefore,
+} from '@asl/content';
+import { preferences, HandoffPanel } from './HandoffPanel';
 import type { Action } from '@asl/engine';
 import type { Statics } from '@asl/rules';
 import { useExercise } from './useExercise';
@@ -29,12 +37,18 @@ export default function Prototype() {
     arm(undefined);
     aim('');
   }
-  function resolve(state: typeof demo.state, paths: Route[], decisions: Decision[]) {
+  function resolve(
+    state: typeof demo.state,
+    paths: Route[],
+    decisions: Decision[],
+    policy?: Handoff,
+  ) {
     return version
-      ? reviewMovement(engine, state, paths, decisions as Choice[], version)
+      ? reviewMovement(engine, state, paths, decisions as Choice[], version, policy)
       : play(engine, state, paths, decisions as Answer[]);
   }
   type Snapshot = {
+    handoff?: Handoff;
     actions: Action[];
     history: string[];
     routes: Route[];
@@ -77,7 +91,16 @@ export default function Prototype() {
         (x.draft && (x.index < 0 || x.index > x.routes.length || !validRoute(x.draft)))
       )
         throw Error('Invalid movement draft');
-      const replay = resolve(base, x.routes, x.answers);
+      const replay = resolve(
+        base,
+        x.routes,
+        x.answers,
+        x.handoff
+          ? parseHandoff(x.handoff)
+          : version === 'v3'
+            ? { ...defaultHandoff, break: false }
+            : undefined,
+      );
       if (
         (x.mode === 'Review responses' && !replay.responses[x.cursor]) ||
         (x.mode === 'Defensive First Fire' && !replay.prompt)
@@ -87,6 +110,15 @@ export default function Prototype() {
     },
   );
   const saved = exercise.saved;
+  const owner = 'local-' + version;
+  const [handoff, setHandoff] = useState(
+    () =>
+      saved?.handoff ??
+      (saved && version === 'v3'
+        ? { ...defaultHandoff, break: false }
+        : preferences(owner, version === 'v2' ? immediateHandoff : defaultHandoff)),
+  );
+
   const [confirmed, confirm] = useState(() => ({
     state:
       saved?.actions.reduce((state, a) => engine.submit(state, a).state, demo.state) ?? demo.state,
@@ -104,6 +136,7 @@ export default function Prototype() {
   useLayoutEffect(
     () =>
       exercise.save({
+        handoff,
         actions: confirmed.actions,
         history,
         routes,
@@ -114,15 +147,15 @@ export default function Prototype() {
         cursor,
         keep,
       }),
-    [confirmed, history, routes, mode, index, draft, answers, cursor, keep],
+    [handoff, confirmed, history, routes, mode, index, draft, answers, cursor, keep],
   );
   const recording = mode === 'Record movement',
     defending = mode === 'Defensive First Fire',
     review = mode === 'Review responses';
   const plan = useMemo(() => play(engine, base, routes), [engine, base, routes]);
   const exchange = useMemo(
-    () => (defending || review ? resolve(base, routes, answers) : undefined),
-    [engine, base, routes, answers, defending, review],
+    () => (defending || review ? resolve(base, routes, answers, handoff) : undefined),
+    [engine, base, routes, answers, handoff, defending, review],
   );
   const current = exchange?.responses[cursor];
   const prompt = exchange?.prompt;
@@ -241,7 +274,7 @@ export default function Prototype() {
     clearSelection();
     const next = [...answers, ...decisions];
     setAnswers(next);
-    const result = resolve(base, routes, next);
+    const result = resolve(base, routes, next, handoff);
     if (!result.prompt && result.responses.length) setMode('Review responses');
   }
   function accept(resume: boolean) {
@@ -254,6 +287,8 @@ export default function Prototype() {
     const accepted = resume || exchange!.error ? last : exchange!;
     confirm({ state: accepted.state, actions: [...confirmed.actions, ...accepted.actions] });
     const rest = resume || exchange!.error || last.stopped ? last.remaining : [];
+    if (!rest.length)
+      setHandoff(preferences(owner, version === 'v2' ? immediateHandoff : defaultHandoff));
     setRoutes(rest);
     setKeep(rest.map((r) => r.name));
     setAnswers([]);
@@ -282,9 +317,7 @@ export default function Prototype() {
         <p>{defending ? 'German defender' : 'American mover'} · Turn 1 · Movement</p>
         {version && (
           <details className="movement-guide" open>
-            <summary>
-              Exercise guide · {version === 'v2' ? 'Immediate handoff' : 'Friendly continuation'}
-            </summary>
+            <summary>Exercise guide · {version}</summary>
             <div>
               {recording
                 ? history.length
@@ -294,7 +327,7 @@ export default function Prototype() {
                   ? windowDff?.handoff
                     ? windowDff.handoff === 'nextGroup'
                       ? 'This group cannot move further. Skip its remaining steps or hand back to the mover.'
-                      : 'Return now or reveal one more safe step. Movement into new residual fire pauses for the mover.'
+                      : 'Return now or reveal one more safe step. The mover’s return conditions apply before the next step.'
                     : windowDff?.canFinishAndContinue
                       ? 'Fire again, or finish fire here and choose whether to continue movement or hand back.'
                       : windowDff?.log.length
@@ -312,6 +345,13 @@ export default function Prototype() {
             </div>
           </details>
         )}
+        {recording && version && <HandoffPanel owner={owner} value={handoff} change={setHandoff} />}
+        {recording &&
+          version &&
+          routes[0]?.path[0] &&
+          pauseBefore(base, routes[0].path[0], handoff) && (
+            <p>Residual fire at the first step. Edit the route or return conditions.</p>
+          )}
         {recording && (
           <>
             <p>
@@ -419,7 +459,7 @@ export default function Prototype() {
                     Load sample A → B → C
                   </button>
                 )}
-                {version === 'v3' && !history.length && !routes.length && (
+                {version && !history.length && !routes.length && (
                   <button
                     onClick={() => {
                       close();
@@ -446,7 +486,18 @@ export default function Prototype() {
                     </button>
                   ))}
                 {routes.length > 0 ? (
-                  <button className="primary" disabled={!!plan.error} onClick={send}>
+                  <button
+                    className="primary"
+                    disabled={
+                      !!plan.error ||
+                      !!(
+                        version &&
+                        routes[0]?.path[0] &&
+                        pauseBefore(base, routes[0].path[0], handoff)
+                      )
+                    }
+                    onClick={send}
+                  >
                     Send for review
                   </button>
                 ) : (
@@ -646,7 +697,7 @@ export default function Prototype() {
         <hr />
         <nav>
           <a href="/?fixture=correspondence-v2">V2 · Immediate</a> ·{' '}
-          <a href="/?fixture=correspondence-v3">V3 · Friendly</a>
+          <a href="/?fixture=correspondence-v3">V3 · Return conditions</a>
         </nav>
         <button className="ghost mini" onClick={exercise.reset}>
           Reset demonstration

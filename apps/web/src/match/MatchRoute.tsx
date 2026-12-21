@@ -1,4 +1,4 @@
-import { finishSetups } from '../game/setupStorage';
+import { finishDrafts } from '../game/sweepDrafts';
 import { retireSetup, setupKey } from '../game/setupRecovery';
 import { refreshStaleGame } from '../diagnostics/gameRecovery';
 import { prepareRecording } from './recordingRuntime';
@@ -70,7 +70,7 @@ function MatchBoard({ id }: { id?: string }) {
         if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
         const match = snap.data() as MatchDoc | undefined;
         if (!match) return setLoaded({ error: t('match.matchRoute.noSuchMatch') });
-        finishSetups(user.uid, id, match);
+        finishDrafts(user.uid, id, match);
         const scenario = scenarioForMatch(match);
         if (!scenario) return setLoaded({ error: t('match.matchRoute.unknownScenario', { id: match.scenarioId }) });
         if (first) {
@@ -151,7 +151,7 @@ function OutdatedGate({ match, matchId, text, canEnd }: { match: MatchDoc; match
     setError(null);
     try {
       const { status } = await api('leaveMatch', { matchId, reason: 'ruleset' });
-      finishSetups(user.uid, matchId, { seats: match.seats, status });
+      finishDrafts(user.uid, matchId, { seats: match.seats, status });
       navigate('/app');
     } catch (e) {
       setError(errorOf(e).message);
@@ -273,7 +273,7 @@ function ComputerMatch({ matchId, match, scenario, actions, runtimeId, onReload 
     setConceding('busy');
     try {
       const { status } = await api('leaveMatch', { matchId });
-      finishSetups(user.uid, matchId, { seats: match.seats, status });
+      finishDrafts(user.uid, matchId, { seats: match.seats, status });
       navigate(match.campaign ? '/app/starter-kit/season' : '/app');
     } catch (e) {
       setConcedeError(errorOf(e).message);
@@ -504,7 +504,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     setConceding('busy');
     try {
       const { status } = await api('leaveMatch', { matchId });
-      finishSetups(user.uid, matchId, { seats: match.seats, status });
+      finishDrafts(user.uid, matchId, { seats: match.seats, status });
       setConceding(null);
     } catch (e) {
       setConcedeError(errorOf(e).message);
