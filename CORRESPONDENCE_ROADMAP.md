@@ -159,7 +159,7 @@ same device without losing work or learning anything beyond the authorized revie
 ### 2. Record movement and skip empty decisions
 
 See the [Phase 2 investigation](docs/correspondence-phase-2.md) for the decision audit, setup recovery findings and proposed storage design.
-See the [Rally workup and walkthroughs](docs/correspondence-rally.md) for the separate development fixture at `/?fixture=rally`, the action inventory and measured handoffs.
+Follow [upstream Rally order](packages/rules/src/sk1/rally.ts#L353). The attacker completes Rally, then the defender completes Rally. Empty-turn checks preserve that order. The alternating activity prototype, walkthrough and regression tests are archived on `archive/correspondence-rally` at `8cdf370`.
 
 - Open the pilot to opt-in, unranked matches across the full Starter Kit range. Cover infantry, guns, vehicles and concealed units. Fall back to individual engine decisions whenever a move cannot be queued safely. Enforce eligibility on the server.
 - In every phase, automatically pass only when the engine confirms that passing or finishing is the sole legal choice. Record the reason in the log and continue without confirmation, undo, a clock handoff or an alert. If eligibility is uncertain, stop for the player.

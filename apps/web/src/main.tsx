@@ -28,8 +28,6 @@ function developmentFixture() {
     case 'correspondence-v3':
     case 'correspondence':
       return lazy(() => import('./correspondence/Prototype'));
-    case 'rally':
-      return lazy(() => import('./correspondence/RallyPrototype'));
     default:
       return null;
   }
