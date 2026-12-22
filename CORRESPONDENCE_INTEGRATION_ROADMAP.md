@@ -133,6 +133,10 @@ and that an all-pass queue ends in the same position as individual Live moves.
 
 ### 3. Review defense and results on the normal board
 
+Keep the match board mounted from Prep Fire through Movement. While the server
+confirms the phase change and loads the private draft, keep the board read-only
+so the existing phase wheel can finish without a temporary queue screen.
+
 - Replace the exhaustive firing buttons with Live selection of firers, weapons and
   targets. Never suggest eligible firing hexes. Allow all legal follow-up shots and
   retained rate-of-fire decisions before closing the expenditure.

@@ -5,7 +5,15 @@ import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard } from '
 import { MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
 import { projectMovement, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  cloneElement,
+  type ReactElement,
+  type ComponentProps,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { moveState, type ScenarioDef } from '@asl/rules';
 import type { Session } from '../game/session';
 import type { LoggedEvent, Action, GameState, Engine } from '@asl/engine';
@@ -122,6 +130,8 @@ const describe = (g: Group) =>
   pathLabel(g);
 interface Props {
   normalBoard?: boolean;
+  matchScreen?: ReactElement<ComponentProps<typeof GameScreen>>;
+  mode?: 'closed' | 'saving' | 'open';
   committedLog?: LoggedEvent[];
   matchId: string;
   seat: string;
@@ -140,6 +150,8 @@ interface Props {
 }
 export default function MovementQueue({
   normalBoard,
+  matchScreen,
+  mode = 'open',
   committedLog,
   matchId,
   seat,
@@ -151,6 +163,7 @@ export default function MovementQueue({
   clock,
   signal,
 }: Props) {
+  const enabled = mode === 'open';
   const statics = engine.statics as import('@asl/rules').Statics;
   const placements = useMemo(
     () =>
@@ -168,6 +181,7 @@ export default function MovementQueue({
   const [handoff, setHandoff] = useState(() => preferences('demo'));
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
   const pending = useRef(false);
   const [failed, setFailed] = useState(false);
   const refreshDue = useRef(false);
@@ -182,6 +196,7 @@ export default function MovementQueue({
       if (kind === 'read') refreshDue.current = true;
       return;
     }
+    const request = generation.current;
     pending.current = true;
     setFailed(false);
     setBusy(true);
@@ -199,6 +214,7 @@ export default function MovementQueue({
         revision: view?.revision,
         ...fields,
       });
+      if (request !== generation.current) return;
       // Entering the defender's queue is explicit consent to begin review.
       // Ordinary match reads and the standalone exercise remain passive.
       if (normalBoard && kind === 'read' && v.side === seat && v.stage === 'unopened') {
@@ -210,6 +226,7 @@ export default function MovementQueue({
           count: v.count,
           revision: v.revision,
         });
+        if (request !== generation.current) return;
         v = opened.data;
       }
       if (view?.exerciseRun && v.exerciseRun !== view.exerciseRun) {
@@ -243,6 +260,7 @@ export default function MovementQueue({
       }
       show(v);
     } catch (e) {
+      if (request !== generation.current) return;
       setFailed(true);
       if (kind === 'withdraw' || kind === 'requestWithdrawal') {
         notify(
@@ -250,20 +268,36 @@ export default function MovementQueue({
         );
       } else notify((e as Error).message);
     } finally {
-      pending.current = false;
-      setBusy(false);
-      if (refreshDue.current) {
-        refreshDue.current = false;
-        void run();
+      if (request === generation.current) {
+        pending.current = false;
+        setBusy(false);
+        if (refreshDue.current) {
+          refreshDue.current = false;
+          void run();
+        }
       }
     }
   }
   useEffect(() => {
+    if (!enabled) {
+      generation.current++;
+      pending.current = refreshDue.current = false;
+      slot.current = undefined;
+      unsaved.current = undefined;
+      show(undefined);
+      setGroups([]);
+      select('');
+      choose('');
+      setOriginal(undefined);
+      setBusy(false);
+      setFailed(false);
+      return;
+    }
     const refresh = () => void run();
     refresh();
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
-  }, [signal]);
+  }, [enabled, enabled ? signal : undefined]);
   function edit(next: Group[], policy = handoff) {
     if (
       next.length > 12 ||
@@ -946,6 +980,18 @@ export default function MovementQueue({
     () => reviewLog(board?.seq ?? 0, committedLog, view?.steps),
     [view?.steps, committedLog, board?.seq],
   );
+  if (matchScreen && mode === 'closed') return matchScreen;
+  if (matchScreen && (!enabled || !view)) {
+    // The confirmed board is ready before the private orders. Keep its phase
+    // animation running while the read is in flight, including on retry.
+    return cloneElement(matchScreen, {
+      movementQueue: {
+        pending: true,
+        readOnly: true,
+        button: failed ? renderPanel() : <span role="status">Loading movement queue…</span>,
+      },
+    });
+  }
   if (normalBoard && board && view && !idle) {
     const defend = view.stage === 'defend' && view.turn && !paused;
     const check: Session['check'] = (action) => {
