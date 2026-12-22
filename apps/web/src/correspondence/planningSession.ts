@@ -31,6 +31,40 @@ export type Group = {
   assault?: boolean;
 };
 
+// Only split inside an existing command list. An already separated branch
+// keeps its identity on refresh and never gets a second start declaration.
+export function splitResumedOrders(
+  groups: Group[],
+  resumed: ReturnType<typeof previewSpecial>['resumed'],
+) {
+  if (!resumed.length) return groups;
+  let offset = 0;
+  return groups.flatMap((group) => {
+    const commands = group.commands;
+    if (!commands) return [group];
+    const start = offset;
+    offset += commands.length;
+    const branches: Group[] = [];
+    let current = group;
+    let first = 0;
+    for (const branch of resumed) {
+      if (branch.offset <= start || branch.offset >= offset) continue;
+      const end = branch.offset - start;
+      branches.push({ ...current, commands: commands.slice(first, end) });
+      first = end;
+      current = {
+        id: crypto.randomUUID(),
+        from: branch.from,
+        units: branch.units,
+        doubleTime: false,
+        path: [],
+        commands: commands.slice(first),
+      };
+    }
+    return [...branches, current];
+  });
+}
+
 // Preserve group identities when upgrading simple infantry paths to declarations.
 // A restart after stopping belongs to the same vehicle until its MPh ends.
 export function appendOrder(

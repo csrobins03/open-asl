@@ -2,7 +2,7 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { DEMO_SCENARIO, FixtureBuilder, newGame, SK_S30 } from '@asl/content';
+import { DEMO_SCENARIO, FixtureBuilder, newGame, SK_S30, previewSpecial } from '@asl/content';
 import { crossroads } from '../src/correspondence/exchange';
 import MovementQueue, { type Position } from '../src/correspondence/MovementQueue';
 import { planningSession } from '../src/correspondence/planningSession';
@@ -378,6 +378,162 @@ it('plots S30 infantry and a CE Sherman from the American entry row', async () =
   } finally {
     Element.prototype.scrollIntoView = previous;
     act(() => root.unmount());
+    localStorage.clear();
+  }
+});
+
+it('separates a resumed squad at M8, restores it and edits it with other orders in place', async () => {
+  const { engine, state } = crossroads();
+  const units = Object.values(state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9')
+    .map((p) => p.id);
+  const data: Position = {
+    stage: 'idle',
+    side: 'am',
+    turn: true,
+    count: 3,
+    revision: 0,
+    runtime: 'test',
+    decisionId: 'split',
+    confirmedBoard: state,
+  };
+  const call = vi.fn(async () => ({ data }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const previous = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const render = (signal: string) =>
+    act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="split"
+          signal={signal}
+          seat="am"
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+  const issue = (action: { type: string; [key: string]: unknown }) =>
+    act(() => {
+      expect(screen.props.session.act(action)).toBeNull();
+    });
+  const panels = () => [...node.querySelectorAll('.queue-route')];
+  try {
+    await render('first');
+    issue({ type: 'move.start', units });
+    issue({ type: 'move.step', to: 'yM8' });
+    issue({ type: 'move.split', units: [units[1]] });
+    issue({ type: 'move.step', to: 'yN7' });
+    issue({ type: 'move.end' });
+    issue({ type: 'move.step', to: 'yL8' });
+    expect(panels()).toHaveLength(2);
+    expect(panels()[1]?.textContent).toContain('Split from #1 at M8');
+    issue({ type: 'move.end' });
+    await render('reload');
+    act(() => panels()[1]!.click());
+    expect(screen.props.movementQueue!.plan!.arrows).toMatchObject([{ from: 'yM8', to: 'yL8' }]);
+    const edit = [...panels()[1]!.parentElement!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Edit orders',
+    );
+    act(() => edit!.click());
+    const pieces = screen.props.session.state.pieces;
+    expect(pieces[units[0]!]!.tags.moved).toBe(true);
+    expect(pieces[units[1]!]!.tags.moved).toBeFalsy();
+  } finally {
+    act(() => root.unmount());
+    Element.prototype.scrollIntoView = previous;
+    localStorage.clear();
+  }
+});
+
+it('can continue the current stack without deleting the later command queue', async () => {
+  const { engine, state, routes } = crossroads();
+  const current = routes[0]!;
+  const other = routes[1]!;
+  const board = previewSpecial(engine, state, [
+    JSON.stringify({ type: 'move.start', units: current.units }),
+    JSON.stringify({ type: 'move.step', to: 'yL8' }),
+  ]).state;
+  const later = {
+    id: 'later',
+    units: other.units,
+    from: other.from,
+    doubleTime: false,
+    path: [],
+    commands: [
+      JSON.stringify({ type: 'move.start', units: other.units }),
+      JSON.stringify({ type: 'move.step', to: 'yL8' }),
+      JSON.stringify({ type: 'move.end' }),
+    ],
+  };
+  const data: Position = {
+    stage: 'idle',
+    turn: true,
+    runtime: 'test',
+    side: 'am',
+    decisionId: 'continued',
+    count: 5,
+    revision: 1,
+    confirmedBoard: board,
+    groups: [later],
+  };
+  const call = vi.fn(async () => ({ data }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const previous = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="continued"
+          seat="am"
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+    const button = [...node.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Continue current stack at L8',
+    );
+    expect(button).toBeDefined();
+    act(() => button!.click());
+    act(() => {
+      expect(screen.props.session.act({ type: 'move.step', to: 'yM8' })).toBeNull();
+    });
+    act(() => {
+      expect(screen.props.session.act({ type: 'move.end' })).toBeNull();
+    });
+    const routes = node.querySelectorAll('.queue-route');
+    expect(routes).toHaveLength(2);
+    expect(routes[0]?.textContent).toContain('L8→ M8');
+    expect(routes[1]?.textContent).toContain('L9→ L8');
+    const send = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Send queue');
+    await act(async () => send!.click());
+    expect(call).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'submit',
+        groups: [
+          expect.objectContaining({
+            units: current.units,
+            from: 'yL8',
+            commands: [
+              JSON.stringify({ type: 'move.step', to: 'yM8' }),
+              JSON.stringify({ type: 'move.end' }),
+            ],
+          }),
+          later,
+        ],
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+    Element.prototype.scrollIntoView = previous;
     localStorage.clear();
   }
 });

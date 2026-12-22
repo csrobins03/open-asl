@@ -93,19 +93,21 @@ export function projectMovement(
 export function previewSpecial(engine: Engine, state: GameState, commands: string[]) {
   const labels: string[] = [];
   const steps: { from: string; to: string }[] = [];
+  const resumed: { offset: number; units: string[]; from: string }[] = [];
   try {
     for (const key of commands) {
       const option = movementOrder(engine, state, key);
       if (!option) throw Error();
       const action = option.action;
-      const unit = action.unit ?? moveState(engine.env(state))?.units[0];
+      const before = moveState(engine.env(state));
+      const unit = action.unit ?? before?.units[0];
       const loc = typeof unit === 'string' ? state.pieces[unit]?.loc : undefined;
       const from = movementHex(loc);
       if (typeof action.to === 'string' && from) steps.push({ from, to: action.to });
       labels.push(specialLabel(option.fields, state));
       if (endsSequence(action.type)) {
         if (labels.length !== commands.length) throw Error();
-        return { labels, steps, options: [], state, terminal: true };
+        return { labels, steps, resumed, options: [], state, terminal: true };
       }
       const next = engine.submit(state, option.action);
       if (next.events.some((e) => e.type === 'dice.rolled')) throw Error();
@@ -115,11 +117,17 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
         if (d?.kind !== 'firstFire') break;
         state = engine.submit(state, { type: 'defPass', decisionId: d.id, side: d.owner }).state;
       }
+      // The engine can resume a waiting part of a stack without move.start.
+      // Its first order belongs at the split hex, with MF already spent.
+      const after = moveState(engine.env(state));
+      const fromHex = after?.hex ?? after?.off;
+      if (before && after && fromHex && !after.units.some((id) => before.units.includes(id)))
+        resumed.push({ offset: labels.length, units: after.units, from: fromHex });
     }
-    return { labels, steps, options: specialOptions(engine, state), state };
+    return { labels, steps, resumed, options: specialOptions(engine, state), state };
   } catch {
     labels.push('Review required. Remove the last order or use individual movement.');
-    return { labels, steps, options: [], state, invalid: true };
+    return { labels, steps, resumed, options: [], state, invalid: true };
   }
 }
 

@@ -242,7 +242,11 @@ orders, edit the stack in the queue first.
 Select the path panel to show just that route on the board. Select it again
 to restore the previous overlay. Boxed actions stay in order at their hex,
 including target and facing arrows. A group resuming a split is indented
-and names the original group and split hex.
+and names the original group and split hex. Its arrows begin at that hex.
+**Edit orders** shows the subgroup before its final End Move so the counters
+are available for editing. After a handoff, **Continue current stack** returns
+to the confirmed position. The first new order replaces that stack’s remaining
+path and keeps later groups queued.
 Use **Edit orders** to return to an earlier group. **Remove last order** affects
 only that group. Choose **Finish editing** to project the
 later groups again. **Remove group** leaves the other groups intact.

@@ -435,3 +435,44 @@ it('rejects a detached step when its original group was removed from the draft',
     ]),
   ).toThrow();
 });
+
+it('resumes the second M9 squad from M8 after the first finishes at N7', () => {
+  const units = Object.values(game.state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9')
+    .map((p) => p.id);
+  const orders = [
+    { type: 'move.start', units },
+    { type: 'move.step', to: 'yM8' },
+    { type: 'move.step', units: [units[0]], to: 'yN7' },
+    { type: 'move.end' },
+    { type: 'move.step', to: 'yL8' },
+    { type: 'move.end' },
+  ].map((a) => JSON.stringify(a));
+  const preview = previewSpecial(engine, game.state, orders);
+  expect(preview.resumed).toEqual([{ offset: 4, units: [units[1]], from: 'yM8' }]);
+  expect(preview.invalid).toBeFalsy();
+  const parent = {
+    id: 'one',
+    units,
+    from: 'yM9',
+    path: [],
+    commands: orders.slice(0, 4),
+    doubleTime: false,
+  };
+  const child = {
+    ...parent,
+    id: 'two',
+    units: [units[1]!],
+    from: 'yM8',
+    commands: orders.slice(4),
+  };
+  const plan = planMovement(game, 'am', [parent, child]);
+  const sent = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let j = advanceJournal(sent, 'ge', { kind: 'open' });
+  for (let i = 0; i < 8 && j.exchange?.prompt; i++) j = answer(j);
+  expect(at(j)).toEqual(preview.state);
+});

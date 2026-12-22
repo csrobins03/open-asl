@@ -280,7 +280,7 @@ function remainder(engine: Engine, state: GameState, groups: Group[], frame: Fra
       remaining.unshift({
         ...g,
         units: active?.units.length ? active.units : g.units,
-        from: frame.hex,
+        from: active?.hex ?? active?.off ?? frame.hex,
         commands: g.commands.slice(frame.offset),
       });
     }

@@ -2,6 +2,7 @@ import { routeDisplays } from './routeDisplay';
 import {
   type BoardMove,
   replaceBoardMove,
+  splitResumedOrders,
   appendOrder,
   reviewLog,
   planningSession,
@@ -305,8 +306,20 @@ export default function MovementQueue({
         }
         setOwner(uid);
         const policy = local.value?.handoff ?? v.handoff ?? preferences(uid);
-        const restored =
+        let restored =
           v.stage === 'idle' ? (local.value?.groups ?? v.groups ?? []) : (v.groups ?? []);
+        const base = v.snapshot?.state ?? v.confirmedBoard;
+        if (
+          base &&
+          restored.some((g) => g.commands?.slice(0, -1).some((key) => key.includes('move.end')))
+        ) {
+          const preview = previewSpecial(
+            engine,
+            base,
+            restored.flatMap((g) => g.commands ?? []),
+          );
+          restored = splitResumedOrders(restored, preview.resumed);
+        }
         setHandoff(policy);
         setGroups(restored);
         if (input && v.stage === 'idle' && v.turn && v.confirmedBoard) {
@@ -419,7 +432,9 @@ export default function MovementQueue({
   const [source, choose] = useState('');
   const [editing, setEditing] = useState('');
   const [focus, setFocus] = useState('');
+  const [resumeCurrent, setResumeCurrent] = useState(false);
   function select(id: string) {
+    setResumeCurrent(false);
     setFocus('');
     setEditing(id);
   }
@@ -434,14 +449,27 @@ export default function MovementQueue({
   }
   const active = board && mover && view?.stage === 'idle' ? moveState(engine.env(board)) : null;
   const ongoing = active?.units.length && (active.hex || active.off) ? active : null;
+  const firstIsCurrent =
+    !!ongoing &&
+    groups[0]?.from === (ongoing.hex ?? ongoing.off) &&
+    groups[0]?.units.length === ongoing.units.length &&
+    ongoing.units.every((id) => groups[0]!.units.includes(id));
+  const needsCurrent = !!ongoing && !firstIsCurrent;
+  const continueFirst = !!ongoing && !!groups[0]?.commands && (resumeCurrent || needsCurrent);
+  // An ended subgroup becomes editable just before its end order. Later
+  // subgroups keep their orders but are not projected as already moved.
+  const endOrder = JSON.stringify({ type: 'move.end' });
+  const editEnd = selected?.commands?.at(-1) === endOrder;
   const special = useMemo(
     () =>
       groups[0]?.commands
         ? groups
             .slice(0, selected ? groups.indexOf(selected) + 1 : undefined)
-            .flatMap((g) => g.commands ?? [])
+            .flatMap((g) =>
+              editEnd && g === selected ? g.commands!.slice(0, -1) : (g.commands ?? []),
+            )
         : undefined,
-    [groups, selected],
+    [groups, selected, editEnd],
   );
   function trimOrders(group: Group, length: number) {
     const commands = group.commands!.slice(0, length);
@@ -454,8 +482,6 @@ export default function MovementQueue({
     )
       select(commands.length && group !== groups.at(-1) ? group.id : '');
   }
-  const needsCurrent =
-    !special && ongoing && (!groups.length || groups[0]?.units.join() !== ongoing.units.join());
   const incomplete = !special && groups.some((g, i) => !g.path.length && !(i === 0 && ongoing));
   const candidates = Object.values(board?.pieces ?? {}).filter(
     (p) =>
@@ -525,7 +551,9 @@ export default function MovementQueue({
     () =>
       normalBoard && idle && mover && board
         ? special
-          ? orders?.state
+          ? continueFirst
+            ? board
+            : orders?.state
           : needsCurrent
             ? board
             : editingIndex === undefined
@@ -541,6 +569,7 @@ export default function MovementQueue({
       board,
       special,
       needsCurrent,
+      continueFirst,
       engine,
       groups,
       editingIndex,
@@ -710,6 +739,19 @@ export default function MovementQueue({
                             )}
                           </details>
                         )}
+                      {special && ongoing && !ongoing.vehicle && (
+                        <button
+                          onClick={() => {
+                            select('');
+                            setResumeCurrent(!resumeCurrent);
+                          }}
+                        >
+                          {resumeCurrent
+                            ? 'Cancel continuation'
+                            : 'Continue current stack at ' +
+                              logLabel((ongoing.hex ?? ongoing.off)!)}
+                        </button>
+                      )}
                       {!special && (
                         <>
                           <p>
@@ -798,9 +840,14 @@ export default function MovementQueue({
                           {incomplete && (
                             <p>Plot a destination for each new group before sending.</p>
                           )}
-                          {needsCurrent && ongoing && !ongoing.vehicle && (
+                          {ongoing && !ongoing.vehicle && !selected && (
                             <button
                               onClick={() => {
+                                if (firstIsCurrent) {
+                                  setOriginal(groups[0]);
+                                  select(groups[0]!.id);
+                                  return;
+                                }
                                 const id = crypto.randomUUID();
                                 edit([
                                   {
@@ -846,6 +893,7 @@ export default function MovementQueue({
                           !groups.length ||
                           incomplete ||
                           !!needsCurrent ||
+                          resumeCurrent ||
                           !!orders?.invalid ||
                           (!!special && !!selected)
                         }
@@ -1006,7 +1054,9 @@ export default function MovementQueue({
                               Finish editing
                             </button>
                           ) : (
-                            (!g.commands || i + 1 < groups.length) && (
+                            (!g.commands ||
+                              i + 1 < groups.length ||
+                              g.commands.at(-1) === endOrder) && (
                               <button
                                 className="mini"
                                 disabled={selected === g}
@@ -1189,8 +1239,26 @@ export default function MovementQueue({
       {
         sequence: !!special || !!needsCurrent,
         append(action) {
-          if (pending.current || !board || orders?.terminal || orders?.invalid)
+          if (
+            pending.current ||
+            !board ||
+            (!continueFirst && (orders?.terminal || orders?.invalid))
+          )
             return 'Review the last order.';
+          if (continueFirst && ongoing) {
+            const group: Group = {
+              id: firstIsCurrent ? groups[0]!.id : crypto.randomUUID(),
+              from: (ongoing.hex ?? ongoing.off)!,
+              units: ongoing.units,
+              commands: [JSON.stringify(action)],
+              path: [],
+              doubleTime: false,
+            };
+            const rest = firstIsCurrent ? groups.slice(1) : groups;
+            if (!edit([group, ...rest])) return 'Could not update this draft.';
+            select(action.type === 'move.end' || !rest.length ? '' : group.id);
+            return null;
+          }
           const moving = moveState(engine.env(plan));
           // A CE/BU change can precede the vehicle's first MP. Keep it
           // with that vehicle even when another stack was plotted first.
@@ -1212,9 +1280,16 @@ export default function MovementQueue({
           const from = movementHex(loc) ?? moving?.hex ?? moving?.off;
           const newGroup = starts || !groups.length;
           if (newGroup && !from) return 'Start movement on the board.';
+          if (editEnd && action.type === 'move.end') {
+            select('');
+            return null;
+          }
+          const targetGroup = editEnd
+            ? { ...selected!, commands: selected!.commands!.slice(0, -1) }
+            : selected;
           const next = appendOrder(
-            groups,
-            selected,
+            editEnd ? groups.map((g) => (g === selected ? targetGroup! : g)) : groups,
+            targetGroup,
             !!active,
             action,
             newGroup
@@ -1229,8 +1304,15 @@ export default function MovementQueue({
             next.slice(0, through).flatMap((g) => g.commands!),
           );
           if (preview.invalid) return 'Resolve the previous orders first.';
-          if (!edit(next)) return 'Could not update this draft.';
-          if (action.type === 'move.end' || action.type === 'vmove.end' || through === next.length)
+          if (editEnd && !preview.terminal && moveState(engine.env(preview.state)))
+            next[through - 1]!.commands!.push(endOrder);
+          const separated = splitResumedOrders(next, preview.resumed);
+          if (!edit(separated)) return 'Could not update this draft.';
+          if (
+            action.type === 'move.end' ||
+            action.type === 'vmove.end' ||
+            (!editEnd && through === next.length)
+          )
             select('');
           setOriginal(undefined);
           return null;
@@ -1260,7 +1342,7 @@ export default function MovementQueue({
           pending: true,
           canEndPhase,
           button: <div className="correspondence queue-panel">{renderPanel()}</div>,
-          readOnly: !!orders?.terminal || !!orders?.invalid,
+          readOnly: !continueFirst && (!!orders?.terminal || !!orders?.invalid),
           plan: routes,
         }}
       />
