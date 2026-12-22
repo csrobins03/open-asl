@@ -408,13 +408,14 @@ export function respond(
   side: string,
   choice: number | Partial<Action>,
   handBack = false,
+  submitted = game.state,
 ): Transition {
   const x = j.exchange;
   check(x?.opened && x.prompt && x.schedule && side === x.defender);
   const { frames, volley, handoff = immediateHandoff } = x.schedule;
   const frame = x.schedule.current ?? frames[x.responses.length]!;
   const { engine } = game;
-  const prefix = x.responses.flatMap((r) => r.actions);
+  const prefix = x.responses.slice(x.published ?? 0).flatMap((r) => r.actions);
   let state = prefix.reduce((s, a) => engine.submit(s, a).state, game.state);
   const events: LoggedEvent[] = [];
   const group = x.groups[frame.group]!;
@@ -499,6 +500,6 @@ export function respond(
   return {
     kind: 'answer',
     response,
-    ...continuation(engine, state, game.state, x.groups, response, handoff),
+    ...continuation(engine, state, submitted, x.groups, response, handoff),
   };
 }

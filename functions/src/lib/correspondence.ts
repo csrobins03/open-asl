@@ -23,6 +23,7 @@ export interface Frame {
   ended: boolean;
 }
 export interface Schedule {
+  start?: { count: number; eventSeq: number };
   handoff?: Handoff;
   current?: Frame;
   frames: Frame[];
@@ -180,7 +181,11 @@ export function project(j: Journal, uid: string) {
       ...(x.schedule?.handoff ? { handoff: x.schedule.handoff } : {}),
       reviewStarted: x.opened,
       ...(x.prompt === null
-        ? { canReveal: x.revealed < x.responses.length, canResume: canResume(x) }
+        ? {
+            canReveal: x.revealed < x.responses.length,
+            canResume: x.revealed >= (x.published ?? 0) && canResume(x),
+            replaying: x.revealed < (x.published ?? 0),
+          }
         : {}),
       responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
     };
@@ -290,6 +295,7 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
       if (
         (x &&
           (!x.revealed ||
+            x.revealed < (x.published ?? 0) ||
             side !== x.mover ||
             x.prompt !== null ||
             (x.revealed < x.responses.length && !canResume(x)))) ||

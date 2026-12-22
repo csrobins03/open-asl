@@ -225,7 +225,7 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 | `cancelWithdrawal` | Only the submitter may cancel. Resume review without changing the prompt. |
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
 | `answer` | Send the board declaration as `action` with `normalBoard: true`. The separate exercise uses an option index. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. An ordinary pass advances the queue. Only include `handBack: true` when the server offers `canHandBack` after a defensive action. The server rechecks each subsequent expenditure against the actual result. |
-| `reveal` | In normal matches, save the next expenditure and its defensive results to the recording and viewer histories in the same transaction as the review cursor. Later responses remain private. The exercise still defers publication until acceptance. |
+| `reveal` | Replay a recorded step without writing it again. Beyond the recorded position, save each newly confirmed expenditure and its defensive results together with the review cursor. The standalone exercise retains its existing acceptance flow. |
 | `commit` | Close review without rewriting saved actions. Stop early only when `canResume` is true for the current defensive action. Discard later responses and return unused paths privately for editing and resubmission. |
 
 The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
@@ -235,8 +235,12 @@ The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex o
 The normal board uses the same movement controls as Live. Each vehicle or
 infantry stack keeps its own orders. End one move before starting the next.
 Stopping and restarting a vehicle during its move keeps both orders in its group.
-Use **Edit orders** to return to an earlier group. **Trim here** and **Remove
-last order** affect only that group. Choose **Finish editing** to project the
+Select the path panel to show just that route on the board. Select it again
+to restore the previous overlay. Boxed actions stay in order at their hex,
+including target and facing arrows. A group resuming a split is indented
+and names the original group and split hex.
+Use **Edit orders** to return to an earlier group. **Remove last order** affects
+only that group. Choose **Finish editing** to project the
 later groups again. **Remove group** leaves the other groups intact.
 
 If defensive fire destroys a vehicle, the server drops its remaining commands.
@@ -258,10 +262,15 @@ group against the changed board before advancing.
   windows stay with the defender. Use individual play for unsupported interrupts.
 
 Sending a queue accepts existing residual FP along that route. Compare each destination with the board at submission. Pause before new or increased residual FP that meets the threshold, even on the final step. Resubmitting the remaining path accepts the updated markers without changing the saved return settings. Random movement before the first defensive window can still require individual play.
-The queue accepts up to 12 groups and 64 KiB of serialized intentions. The
-server records each revealed expenditure with its defensive results. The
-80-action write limit applies to a single transaction. Longer exchanges span
-multiple reveals. The journal stores each group's orders once and tracks the
+On the normal board, each completed pass enters history as the defender advances.
+The first defensive action and all follow-up shots enter history together when
+the expenditure closes. Even if standing orders allow play to continue, the
+server holds later results privately for the mover. Review replays from the
+submitted position while the live board stays current. Each resubmission starts
+this process again.
+
+The queue accepts up to 12 groups and 64 KiB of serialized intentions. Each
+transaction can write up to 80 actions. The journal stores each group once and tracks the
 remaining orders by position. Terminal results and special decisions beyond this pilot
 need integration before rollout. Ordinary action submission is blocked during an exchange.
 Live timeout and undo shortcuts are disabled for daily tables. The lobby lists active correspondence games independently of the Live seat. Advisory clocks allow three days per move and one day for defensive review. Opening a queue, firing again or revealing another response keeps the existing deadline. Expiry never forces a pass or awards a win. Server journal cleanup at match end and consent-based undo after a response remain open. Measure replay cost before
@@ -310,7 +319,7 @@ hand back** voluntarily returns movement after a defensive action. A plain pass
 advances the submitted plan when the handoff settings permit it.
 
 As mover, reveal through O7. Check the log, counters and residual FP against the
-defender's results. Each reveal writes that expenditure to match history. Reload halfway through
+defender's results. Only steps beyond the first defended expenditure add to history. Reload halfway through
 review and check that the same rolls appear once. After a defensive action,
 choose **Edit remaining moves** to revise future orders before revealing the next
 response. A plain pass alone doesn't unlock early editing. **Finish review**

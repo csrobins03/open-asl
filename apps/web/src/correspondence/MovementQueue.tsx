@@ -1,6 +1,7 @@
+import { routeDisplays } from './routeDisplay';
 import { appendOrder, reviewLog, planningSession, type Group } from './planningSession';
 import { GameScreen } from '../GameScreen';
-import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard, stepLabel } from './paths';
+import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard } from './paths';
 import { MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
 import { projectMovement, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
@@ -53,6 +54,7 @@ export type Position = {
   withdrawal?: 'pending' | 'refused';
   reviewStarted?: boolean;
   canReveal?: boolean;
+  replaying?: boolean;
   canResume?: boolean;
   groups?: Group[];
   reviewRoute?: Group & { completed: number };
@@ -113,13 +115,6 @@ function draft(matchId: string, uid: string, v: Position) {
       };
     },
   );
-}
-function orderLabel(key: string, board?: GameState) {
-  try {
-    return specialLabel(JSON.parse(key), board);
-  } catch {
-    return 'Invalid order';
-  }
 }
 const describe = (g: Group) =>
   (g.id.length === 36 ? g.units.map((u) => u.split('.').slice(-2, -1)[0]).join(' + ') : g.id) +
@@ -303,7 +298,12 @@ export default function MovementQueue({
       }),
     );
   const [source, choose] = useState('');
-  const [editing, select] = useState('');
+  const [editing, setEditing] = useState('');
+  const [focus, setFocus] = useState('');
+  function select(id: string) {
+    setFocus('');
+    setEditing(id);
+  }
   const [original, setOriginal] = useState<Group>();
   const editor = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -397,7 +397,12 @@ export default function MovementQueue({
     [idle, mover, board, engine, special, groups, normalBoard],
   );
 
-  const routes = useMemo(() => queueOverlay(groups, editingIndex), [groups, editingIndex]);
+  const displays = useMemo(() => routeDisplays(groups, board), [groups, board]);
+  const focused = groups.find((g) => g.id === focus)?.id;
+  const routes = useMemo(
+    () => queueOverlay(displays, editingIndex, focused),
+    [displays, editingIndex, focused],
+  );
   const plan = useMemo(
     () =>
       normalBoard && idle && mover && board
@@ -520,7 +525,11 @@ export default function MovementQueue({
                               End each unit’s move before starting another. The preview assumes
                               defensive passes.
                             </p>
-                            {orders.steps.length > 0 && <p>{stepLabel(orders.steps)}</p>}
+                            {orders.invalid && (
+                              <p role="alert">
+                                Review required. Remove the last order or use individual movement.
+                              </p>
+                            )}
                             {orders.terminal && (
                               <p>
                                 Send to resolve this order. Movement returns to you after any
@@ -803,9 +812,17 @@ export default function MovementQueue({
                         <p role="status">{logLabel(view.responses.at(-1)!)}</p>
                       ) : null}
                       {normalBoard && view.canReveal && (
-                        <p>Each step you reveal is saved to match history.</p>
+                        <p>
+                          {view.replaying
+                            ? 'Replaying recorded movement.'
+                            : 'Each step you reveal is saved to match history.'}
+                        </p>
                       )}
-                      {view.canReveal && <button onClick={() => run('reveal')}>Reveal next</button>}
+                      {view.canReveal && (
+                        <button onClick={() => run('reveal')}>
+                          {view.replaying ? 'Replay next' : 'Reveal next'}
+                        </button>
+                      )}
                       {!!view.responses?.length && (!view.canReveal || view.canResume) && (
                         <button onClick={() => run('commit')}>
                           {normalBoard
@@ -822,113 +839,87 @@ export default function MovementQueue({
                 </>
               )}
               {mover &&
-                groups.map((g, i) =>
-                  g.commands ? (
-                    <article key={g.id}>
-                      <details open={g.commands.length <= 5 || selected === g}>
-                        <summary>
-                          {i + 1}.{' '}
-                          {g.units
-                            .map((id) => board?.pieces[id]?.defId.split('.').at(-1) ?? id)
-                            .join(' + ')}{' '}
-                          · {g.from.slice(1)} · {g.commands.length}{' '}
-                          {g.commands.length === 1 ? 'order' : 'orders'}
-                        </summary>
-                        {g.commands.map((key, j) => {
-                          const index =
-                            groups
-                              .slice(0, i)
-                              .reduce((n, group) => n + (group.commands?.length ?? 0), 0) + j;
-                          const label = orders?.labels[index] ?? orderLabel(key, board);
-                          return (
-                            <p key={j}>
-                              {label}{' '}
-                              {idle && j < g.commands!.length - 1 && (
-                                <button className="mini" onClick={() => trimOrders(g, j + 1)}>
-                                  Trim here
-                                </button>
-                              )}
-                            </p>
-                          );
-                        })}
-                      </details>
-                      {idle && (
-                        <>
-                          {selected === g ? (
-                            <button onClick={() => select('')}>Finish editing</button>
-                          ) : (
-                            i + 1 < groups.length && (
-                              <button onClick={() => select(g.id)}>Edit orders</button>
-                            )
-                          )}
-                          {!selected && i > (ongoing ? 1 : 0) && (
-                            <button className="mini" onClick={() => reorder(i, -1)}>
-                              Earlier
-                            </button>
-                          )}
-                          <button className="mini" onClick={() => trimOrders(g, 0)}>
-                            Remove group
-                          </button>
-                        </>
-                      )}
-                    </article>
-                  ) : (
-                    <article key={g.id}>
-                      <span
-                        style={{ color: '#' + routes.palette[i]!.toString(16).padStart(6, '0') }}
+                groups.map((g, i) => {
+                  const route = displays[i]!;
+                  const showing = focused === g.id;
+                  const color = '#' + routes.palette[i]!.toString(16).padStart(6, '0');
+                  return (
+                    <article
+                      key={g.id}
+                      className={route.splitFrom ? 'split-route' : undefined}
+                      style={{ borderColor: showing ? color : undefined }}
+                    >
+                      <button
+                        type="button"
+                        className="queue-route"
+                        aria-pressed={showing}
+                        onClick={() => setFocus(showing ? '' : g.id)}
                       >
-                        {i + 1}.
-                      </span>{' '}
-                      {describe(g)}
-                      {g.assault && ' · Assault Move'}
-                      {preview?.labels[i] && <span> · {preview?.labels[i]}</span>}
-                      {g.doubleTime && (
-                        <span>
-                          {' '}
-                          ·{' '}
-                          {g.units.every((id) => board?.pieces[id]?.tags['cx'])
-                            ? 'CX active'
-                            : 'CX at ' + g.from.slice(1)}
+                        {route.splitFrom && (
+                          <small>
+                            ↳ Split from #{route.splitFrom} at {logLabel(g.from)}
+                          </small>
+                        )}
+                        <strong>
+                          <span style={{ color }}>{i + 1}.</span> {route.title}
+                        </strong>
+                        {preview?.labels[i] && <span> · {preview.labels[i]}</span>}
+                        <span className="route-parts">
+                          {route.parts.map(({ kind, text }, j) => (
+                            <span
+                              key={j}
+                              className={kind === 'action' ? 'route-action' : undefined}
+                            >
+                              {kind === 'step' && '→ '}
+                              {text}
+                            </span>
+                          ))}
                         </span>
-                      )}
+                      </button>
                       {idle && (
                         <div>
-                          {i > (ongoing ? 1 : 0) && (
+                          {g.commands && selected === g ? (
+                            <button className="mini" onClick={() => select('')}>
+                              Finish editing
+                            </button>
+                          ) : (
+                            (!g.commands || i + 1 < groups.length) && (
+                              <button
+                                className="mini"
+                                disabled={selected === g}
+                                onClick={() => {
+                                  setOriginal(g);
+                                  select(g.id);
+                                  choose('');
+                                }}
+                              >
+                                {g.commands ? 'Edit orders' : 'Edit path'}
+                              </button>
+                            )
+                          )}
+                          {(!g.commands || !selected) && i > (ongoing ? 1 : 0) && (
                             <button className="mini" onClick={() => reorder(i, -1)}>
                               Earlier
                             </button>
                           )}
-                          {(!ongoing || i > 0) && i + 1 < groups.length && (
+                          {!g.commands && (!ongoing || i > 0) && i + 1 < groups.length && (
                             <button className="mini" onClick={() => reorder(i, 1)}>
                               Later
                             </button>
                           )}
+                          <button
+                            className="mini"
+                            onClick={() =>
+                              g.commands ? trimOrders(g, 0) : edit(groups.filter((_, j) => j !== i))
+                            }
+                          >
+                            Remove group
+                          </button>
                         </div>
                       )}
-                      {idle && (
-                        <button
-                          className="mini"
-                          disabled={selected === g}
-                          onClick={() => {
-                            setOriginal(g);
-                            select(g.id);
-                            choose('');
-                          }}
-                        >
-                          Edit path
-                        </button>
-                      )}
-                      {idle && (
-                        <button
-                          className="mini"
-                          onClick={() => edit(groups.filter((_, j) => j !== i))}
-                        >
-                          Remove
-                        </button>
-                      )}
                     </article>
-                  ),
-                )}
+                  );
+                })}
             </>
           )}
         </fieldset>
@@ -997,11 +988,13 @@ export default function MovementQueue({
           pending: !defend,
           readOnly: !defend,
           plan:
-            mover && view.reviewRoute
-              ? reviewOverlay(view.reviewRoute)
-              : mover && orders
-                ? { arrows: orders.steps }
-                : undefined,
+            mover && focused
+              ? routes
+              : mover && view.reviewRoute
+                ? reviewOverlay(view.reviewRoute)
+                : mover && orders
+                  ? { arrows: orders.steps }
+                  : undefined,
           button: <div className="correspondence queue-panel">{renderPanel()}</div>,
         }}
       />
@@ -1074,7 +1067,7 @@ export default function MovementQueue({
           pending: true,
           button: <div className="correspondence queue-panel">{renderPanel()}</div>,
           readOnly: !!orders?.terminal || !!orders?.invalid,
-          plan: special ? { arrows: orders?.steps } : routes,
+          plan: routes,
         }}
       />
     );
@@ -1096,8 +1089,8 @@ export default function MovementQueue({
                           selectedPieces: new Set(selected.units),
                         }
                       : {}),
-                    badges: special ? [] : routes.badges,
-                    arrows: special ? orders?.steps : routes.arrows,
+                    badges: routes.badges,
+                    arrows: routes.arrows,
                   }
                 : view?.prompt
                   ? { selectedHex: view.prompt }

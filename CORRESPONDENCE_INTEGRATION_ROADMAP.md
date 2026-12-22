@@ -25,6 +25,18 @@ and [two-player exercise](docs/correspondence-phase-2.md#two-player-browser-exer
 as repeatable checks. The [Phase 2 investigation](docs/correspondence-phase-2.md)
 covers the server protocol, private drafts and recovery.
 
+On the normal board, record passes as the defender advances. Record the first
+defended expenditure with all its shots when that window closes. Later orders
+stay private until the mover confirms each step, regardless of handoff settings.
+Review starts at submission and replays recorded steps without changing the live
+position. Each resubmission starts a new review.
+
+Infantry and vehicle panels show the full route with boxed actions. Selecting
+a panel isolates its path and numbered start without opening the editor. Split
+groups are indented and identify the parent group and hex. The first special
+action still converts paths to commands internally. Check MF and MP totals
+for mixed queues and verify the badges on narrow screens in the browser.
+
 ## What the prototypes taught us
 
 | Observation | Integration decision |
@@ -136,7 +148,7 @@ the committed replay and a spectator for premature disclosure or repeated rolls.
   See the [walkthrough](docs/correspondence-phase-2.md#normal-match-interface).
 - Automated checks compare directed and undirected fire with Live, exercise
   split stacks, ROF and residual thresholds, and check overlapping event histories.
-  The emulator checks private fire and publication of each revealed expenditure,
+  The emulator checks first fire, private continuation and replay from submission,
   including retries. Closing review releases remaining orders without duplicating history.
 - Still check the spectator UI, FX off, repeated reconnects and a second shot in
   the browser. Compare the accepted replay with both seats.

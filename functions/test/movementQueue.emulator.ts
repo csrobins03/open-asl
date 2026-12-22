@@ -55,7 +55,7 @@ async function challenge() {
   }
 }
 
-// More than 80 actions across multiple vehicles, published one reveal at a time.
+// More than 80 actions across multiple vehicles, published as the defender passes.
 async function armorBatches() {
   const matchId = 'armor-' + randomUUID();
   const ref = journalRef(db, matchId).parent.parent!;
@@ -98,19 +98,21 @@ async function armorBatches() {
       for (let i = 0; i < 9; i++) {
         assert.equal(view.prompt, group.from);
         view = await call('b', 'answer', {
-          count: base,
+          count: view.count,
           revision: view.revision,
           action: { type: 'defPass' },
         });
       }
     }
     assert.equal(view.stage, 'waiting');
-    assert.equal((await ref.get()).get('actionCount'), base);
+    assert.equal((await ref.get()).get('actionCount'), base + 95);
     let review = await call('a', 'read');
+    assert.equal(review.replaying, true);
+    assert.equal(review.confirmedBoard.seq, initial.confirmedBoard.seq);
     for (let i = 0; i < 45; i++) {
       const prior = review.count;
       review = await call('a', 'reveal', { count: prior, revision: review.revision });
-      assert.equal(review.count, prior + review.steps.length);
+      assert.equal(review.count, prior);
       assert.equal((await ref.get()).get('actionCount'), review.count);
     }
     assert.equal(review.canReveal, false);
@@ -130,7 +132,7 @@ async function armorBatches() {
   }
 }
 
-async function check() {
+async function check(normalBoard: boolean) {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   const matchId = 'movement-' + randomUUID();
@@ -157,8 +159,10 @@ async function check() {
       data: { matchId, kind, count, id: randomUUID(), ...params },
     } as unknown as CallableRequest);
   try {
-    await challenge();
-    await armorBatches();
+    if (!normalBoard) {
+      await challenge();
+      await armorBatches();
+    }
     const batch = db.batch();
     batch.create(ref, {
       mode: 'online',
@@ -206,9 +210,19 @@ async function check() {
     const sent = await call('a', 'submit', {
       revision: restored.revision,
       groups,
-      handoff: immediateHandoff,
+      normalBoard,
+      handoff: normalBoard
+        ? {
+            ...immediateHandoff,
+            fire: false,
+            pin: false,
+            reveal: false,
+            break: false,
+            residual: false,
+          }
+        : immediateHandoff,
     });
-    assert.deepEqual(sent.handoff, immediateHandoff);
+    if (!normalBoard) assert.deepEqual(sent.handoff, immediateHandoff);
     assert.equal(sent.stage, 'waiting');
     const defenseClock = (await ref.get()).get('deadline');
     assert.equal(defenseClock.side, 'ge');
@@ -259,12 +273,16 @@ async function check() {
     );
     await assert.rejects(call('b', 'answer', { ...first, id: randomUUID() }));
     for (let i = 0; i < 2; i++)
-      view = await call('b', 'answer', { revision: view.revision, option: pass() });
+      view = await call('b', 'answer', {
+        count: view.count,
+        revision: view.revision,
+        option: pass(),
+      });
     assert.equal(view.prompt, 'yO7');
     const shot = view.options.find((o: { decl?: { units: string[] } }) =>
       o.decl?.units.some((id) => view.snapshot.state.pieces[id].loc.hex === 'yP5'),
     );
-    const board = { normalBoard: true, revision: view.revision };
+    const board = { count: view.count, normalBoard: true, revision: view.revision };
     const beforeFire = await call('b', 'read', board);
     assert(!('options' in beforeFire));
     assert.equal(beforeFire.canHandBack, false);
@@ -282,6 +300,48 @@ async function check() {
     assert.deepEqual(fired.steps, view.steps);
     assert.equal(view.options[pass()].canHandBack, true);
     assert.equal(view.prompt, 'yO7');
+    if (normalBoard) {
+      assert(board.count > count);
+      assert.equal(fired.count, board.count);
+      view = await call('b', 'answer', {
+        count: view.count,
+        revision: view.revision,
+        option: pass(),
+      });
+      const boundary = view.count;
+      assert.equal(boundary, board.count + 3); // Step, fire and pass.
+      assert.equal(view.stage, 'defend');
+      while (view.stage === 'defend') {
+        view = await call('b', 'answer', {
+          count: boundary,
+          revision: view.revision,
+          option: pass(),
+        });
+        assert.equal(view.count, boundary);
+      }
+      let replay = await call('a', 'read');
+      assert.deepEqual(replay.confirmedBoard, start.confirmedBoard);
+      for (let i = 1; i <= 4; i++) {
+        replay = await call('a', 'reveal', {
+          count: boundary,
+          revision: replay.revision,
+          normalBoard,
+        });
+        assert.equal(replay.count, boundary);
+        assert.equal(replay.canResume, i === 4);
+        assert.equal(JSON.stringify(replay.steps).includes('dice.rolled'), i === 4);
+      }
+      const reload = await call('a', 'read');
+      assert.deepEqual(reload.snapshot, replay.snapshot);
+      assert.equal(reload.canReveal, true);
+      const request = { count: boundary, revision: reload.revision, normalBoard, id: randomUUID() };
+      const confirmed = await call('a', 'reveal', request);
+      assert(confirmed.count > boundary);
+      assert.equal((await call('a', 'reveal', request)).count, confirmed.count);
+      assert.equal((await ref.collection(COL.actions).get()).size, confirmed.count);
+      console.log('Verified first fire, private continuation and mover replay.');
+      return;
+    }
     assert.deepEqual(await call('a', 'read'), waiting);
     const finished = await call('b', 'answer', { revision: view.revision, option: pass() });
     let review = await call('a', 'read');
@@ -374,7 +434,8 @@ async function check() {
     );
   } finally {
     await db.recursiveDelete(ref);
-    await deleteApp(getApp());
   }
 }
-void check();
+void check(false)
+  .then(() => check(true))
+  .finally(() => deleteApp(getApp()));

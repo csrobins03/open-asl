@@ -164,7 +164,12 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     requirePilot(a.seq === i + 1);
     return decodeRecordedAction(a);
   });
-  const game = await replayStoredMatch(match, seed, actions);
+  const saved = stored!.exists ? parseJournal(stored!.get('json') as string) : undefined;
+  const start = saved?.exchange?.schedule?.start;
+  let submitted: GameState | undefined;
+  const game = await replayStoredMatch(match, seed, actions, (step) => {
+    if (step.actionIndex === start?.count) submitted = step.before;
+  });
   const { engine, state, runtimeId } = game;
   const decision = engine.currentDecision(state);
   requirePilot(decision);
@@ -174,7 +179,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     { count: match.actionCount, actor: decision.owner, runtime: runtimeId, decisionId: key },
     engine.ruleset.id,
   );
-  let j: Journal = stored!.exists ? parseJournal(stored!.get('json') as string) : initial;
+  let j: Journal = saved ?? initial;
   // A regular single action between queues starts a fresh base.
   if (!j.exchange && j.count < match.actionCount) j = initial;
   const side = checkedJournal(match, j, uid, runtimeId);
@@ -192,7 +197,13 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   if (match.roomServed) requirePilot(room);
   let committedBoard: GameState | undefined;
   let revealedSteps: ViewStep[] | undefined;
-  function commit(prefix: Action[], remaining?: Group[], review?: Journal) {
+  let live: Game = game;
+  function commit(
+    prefix: Action[],
+    remaining?: Group[],
+    review?: Journal,
+    published = review?.exchange?.revealed,
+  ) {
     requirePilot(prefix.length <= MAX_ACTIONS);
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
     const d = engine.currentDecision(accepted.state);
@@ -204,12 +215,14 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     };
     // Advance the recording and the review cursor in one transaction. The
     // defender's remaining responses still replay from this exact position.
-    if (review) requirePilot(review.exchange && d.owner === side && prefix.length);
+    if (review) requirePilot(review.exchange && d.owner === review.exchange.mover && prefix.length);
+    const owner = review?.actor ?? d.owner;
     const next: Journal = review
       ? {
           ...review,
           ...position,
-          exchange: { ...review.exchange!, published: review.exchange!.revealed },
+          actor: owner,
+          exchange: { ...review.exchange!, published },
         }
       : advanceJournal(j, side, { kind: 'commit', ...position, remaining });
     prefix.forEach((a, i) => {
@@ -234,6 +247,8 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       }
       writeRoomMark(tx, ref, mark, original);
     }
+    live = { engine, state: accepted.state };
+    for (const snapshot of accepted.snapshots) bases[snapshot.viewer] = snapshot.eventSeq;
     writeSteps(tx, ref, accepted.steps);
     committedBoard = accepted.snapshots.find((v) => v.viewer === side)!.state;
     writeSnapshots(tx, ref, accepted.snapshots);
@@ -246,11 +261,11 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     }
     tx.update(ref, {
       actionCount: accepted.count,
-      summary: { ...summaryOf(engine, accepted.state), seq: accepted.count },
+      summary: { ...summaryOf(engine, accepted.state), toMove: owner, seq: accepted.count },
       updatedAt: now(),
       undo: null,
       deadline:
-        review && match!.deadline
+        review && match!.deadline?.side === owner
           ? { ...match!.deadline, seq: accepted.count }
           : deadlineAfter(match!, engine, accepted.state, accepted.count),
     });
@@ -268,6 +283,8 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         case 'submit': {
           requirePilot(!j.exchange && j.actor === side);
           const plan = planMovement(game, side, cmd.groups, cmd.handoff);
+          if (cmd.normalBoard === true)
+            plan.schedule.start = { count: j.count, eventSeq: bases[side]! };
           const first = plan.schedule.frames[0];
           j = first
             ? advanceJournal(j, side, { kind: 'submit', ...plan, prompt: first.hex })
@@ -288,14 +305,17 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         case 'reveal': {
           const review = advanceJournal(j, side, { kind: 'reveal' });
           j =
-            cmd.normalBoard === true ||
-            j.exchange?.published ||
-            review.exchange!.responses.reduce((n, r) => n + r.actions.length, 0) > MAX_ACTIONS
-              ? commit(provisional(review, side), undefined, review)
-              : review;
+            review.exchange!.revealed <= (review.exchange!.published ?? 0)
+              ? review
+              : cmd.normalBoard === true ||
+                  j.exchange?.published ||
+                  review.exchange!.responses.reduce((n, r) => n + r.actions.length, 0) > MAX_ACTIONS
+                ? commit(provisional(review, side), undefined, review)
+                : review;
           break;
         }
-        case 'answer':
+        case 'answer': {
+          const previous = j.exchange;
           requirePilot(j.exchange?.undo !== 'pending');
           if (cmd.normalBoard === true) requirePilot(cmd.action && typeof cmd.action === 'object');
           j = advanceJournal(
@@ -307,9 +327,22 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
               side,
               cmd.normalBoard === true ? cmd.action! : cmd.option!,
               cmd.handBack === true,
+              submitted,
             ),
           );
+          const x = j.exchange!;
+          // Close a whole expenditure together, including repeated shots. After the
+          // first non-pass response only the mover may publish further movement.
+          if (start && previous && x.responses.length > previous.responses.length) {
+            const firstDefense = x.responses.findIndex((r) =>
+              r.actions.some((a) => a.side === x.defender && a.type !== 'defPass'),
+            );
+            const through = firstDefense < 0 ? x.responses.length : firstDefense + 1;
+            const prefix = x.responses.slice(x.published ?? 0, through).flatMap((r) => r.actions);
+            if (prefix.length) j = commit(prefix, undefined, j, through);
+          }
           break;
+        }
         case 'commit': {
           const x = j.exchange;
           requirePilot(x && side === x.mover && x.revealed > 0 && x.prompt === null);
@@ -362,6 +395,28 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     }
   }
   const view = { ...project(j, uid), count: j.count };
+  const x = j.exchange;
+  // Rewind only the mover's review. The match and both live seats stay at the
+  // published position, even across reloads or repeated reveal requests.
+  if (
+    start &&
+    submitted &&
+    x &&
+    side === x.mover &&
+    !x.prompt &&
+    x.revealed <= (x.published ?? 0)
+  ) {
+    const base = { [side]: start.eventSeq };
+    const shown = x.responses.slice(0, x.revealed).flatMap((r) => r.actions);
+    const seat = [{ side, viewer: side }];
+    if (!shown.length)
+      return {
+        ...view,
+        confirmedBoard: snapshotsOf(engine, submitted, start.count, seat, seed, base)[0]!.state,
+      };
+    const replay = playback({ engine, state: submitted }, shown, start.count, seed, base, seat);
+    return { ...view, snapshot: replay.snapshots[0], steps: replay.steps };
+  }
   const visible = provisional(j, side);
   if (!visible.length || j.exchange?.undo === 'pending')
     return {
@@ -371,7 +426,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         committedBoard ??
         snapshotsOf(engine, state, j.count, [{ side, viewer: side }], seed, bases)[0]!.state,
     };
-  const current = playback(game, visible, j.count, seed, bases, [{ side, viewer: side }]);
+  const current = playback(live, visible, j.count, seed, bases, [{ side, viewer: side }]);
   if (cmd.normalBoard === true) {
     const decision = engine.currentDecision(current.state);
     return {
