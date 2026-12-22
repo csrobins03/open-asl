@@ -93,7 +93,7 @@ export function executeRally(
   const decision = engine.currentDecision(state);
   if (
     !plan.finish ||
-    !plan.orders.length ||
+    (!plan.orders.length && plan.finish !== 'done') ||
     state.result ||
     state.phase !== 'RPh' ||
     decision?.kind !== 'phase' ||

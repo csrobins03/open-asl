@@ -164,3 +164,14 @@ it.each([false, 'afterOrders'] as const)(
     expect(f.engine.currentDecision(state)?.owner).toBe(finish ? 'am' : 'ge');
   },
 );
+
+it('requires explicit Done for an empty queue when German Rally has optional transfers', () => {
+  const f = defender();
+  for (const finish of [true, false, 'afterOrders'] as const)
+    expect(executeRally(f.engine, f.state, 'ge', { ...plan, orders: [], finish })).toEqual([]);
+  expect(() => parseRally({ ...plan, finish: 'done' })).toThrow();
+  const steps = executeRally(f.engine, f.state, 'ge', { ...plan, orders: [], finish: 'done' });
+  expect(steps.map((s) => s.action.type)).toEqual(['endPhase']);
+  expect(steps[0]!.transition.state.phase).toBe('PFPh');
+  expect(steps[0]!.transition.state.pieces[weapon]!.loc).toMatchObject({ by: squad });
+});

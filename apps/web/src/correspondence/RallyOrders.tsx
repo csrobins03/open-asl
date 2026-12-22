@@ -76,7 +76,8 @@ export function RallyOrders({
         );
         slot.current = local;
         setSaved(data);
-        setPlan(local.value ?? parseRally(data));
+        const restored = local.value ?? parseRally(data);
+        setPlan({ ...restored, finish: !!restored.finish });
         if (local.issue)
           report('The previous local draft could not be restored. Showing server orders.');
       })
@@ -99,7 +100,13 @@ export function RallyOrders({
     );
     setPlan(next);
   }
-  async function submit(next: RallyPlan) {
+  async function submit(withdraw = false) {
+    const next: RallyPlan = withdraw
+      ? { orders: [], finish: true }
+      : {
+          orders: plan.orders,
+          finish: !plan.finish ? false : plan.orders.length ? 'afterOrders' : 'done',
+        };
     if (!slot.current?.current()) {
       report('Reopen to load the current draft.');
       return;
@@ -112,10 +119,16 @@ export function RallyOrders({
         kind: 'save',
         revision: saved?.revision,
         target,
-        plan: { ...next, finish: next.finish ? 'afterOrders' : false },
+        plan: next,
       });
       slot.current.clear();
-      announce(next.orders.length ? 'Rally orders submitted.' : 'Rally orders withdrawn.');
+      announce(
+        withdraw
+          ? 'Rally orders withdrawn.'
+          : next.finish === 'done'
+            ? 'End Rally submitted.'
+            : 'Rally orders submitted.',
+      );
       close();
     } catch (e) {
       report(errorOf(e).message);
@@ -157,7 +170,10 @@ export function RallyOrders({
       )}
       {saved && (
         <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
-          <p>{saved.orders.length} submitted · Edits stay on this device until submitted.</p>
+          <p>
+            {saved.finish === 'done' ? 'End Rally submitted' : saved.orders.length + ' submitted'} ·
+            Edits stay on this device until submitted.
+          </p>
           <p role="status">{plan.orders.length} / 16 queued</p>
           <ol>
             {plan.orders.map((g, i) => (
@@ -196,18 +212,20 @@ export function RallyOrders({
           <p className="hint">
             {plan.finish
               ? 'Skip remaining optional actions. A required decision or invalid order still pauses play.'
-              : 'Return control to me after these orders.'}
+              : plan.orders.length
+                ? 'Return control to me after these orders.'
+                : 'Queue an action or check End Rally to submit.'}
           </p>
           <div className="buttons">
             <button
               className="primary"
-              disabled={invalid || !plan.orders.length}
-              onClick={() => submit(plan)}
+              disabled={invalid || (!plan.orders.length && !plan.finish)}
+              onClick={() => submit()}
             >
-              Submit orders
+              {plan.orders.length ? 'Submit orders' : 'Submit End Rally'}
             </button>
-            {!!saved.orders.length && (
-              <button onClick={() => submit({ orders: [], finish: true })}>Withdraw orders</button>
+            {(!!saved.orders.length || saved.finish === 'done') && (
+              <button onClick={() => submit(true)}>Withdraw orders</button>
             )}
           </div>
         </fieldset>

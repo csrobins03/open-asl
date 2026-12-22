@@ -22,7 +22,9 @@ export interface RallyOrder {
 export interface RallyPlan {
   orders: RallyOrder[];
   // Older submitted plans used true to authorize only an empty Rally.
-  finish: boolean | 'afterOrders';
+  // Empty 'afterOrders' plans were withdrawals. Only 'done' explicitly
+  // declines optional actions without queueing any orders.
+  finish: boolean | 'afterOrders' | 'done';
 }
 export interface SavedRally extends RallyPlan {
   revision: number;
@@ -35,7 +37,9 @@ export function parseRally(value: unknown): RallyPlan {
   if (
     !Array.isArray(orders) ||
     orders.length > 16 ||
-    (typeof finish !== 'boolean' && finish !== 'afterOrders')
+    (finish === 'done'
+      ? orders.length !== 0
+      : typeof finish !== 'boolean' && finish !== 'afterOrders')
   )
     throw Error('Invalid plan');
   const token = (s: string) => typeof s === 'string' && s.length > 0 && s.length <= 128;

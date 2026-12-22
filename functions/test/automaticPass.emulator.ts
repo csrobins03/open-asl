@@ -14,10 +14,20 @@ async function check() {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   assert.equal(process.env['FUNCTIONS_EMULATOR'], 'true');
-  for (const mode of ['live', 'daily', 'ordered', 'planned', 'withdrawn', 'room']) {
+  for (const mode of [
+    'live',
+    'daily',
+    'ordered',
+    'planned',
+    'withdrawn',
+    'room',
+    'done',
+    'cancelDone',
+  ]) {
     const pace = mode === 'live' ? 'live' : 'daily';
+    const done = mode === 'done' || mode === 'cancelDone';
     const planning =
-      mode === 'ordered' || mode === 'planned' || mode === 'room' || mode === 'withdrawn';
+      done || mode === 'ordered' || mode === 'planned' || mode === 'room' || mode === 'withdrawn';
     const ref = db.collection(COL.matches).doc('rally-' + randomUUID());
     const scenario = planning
       ? DEMO_SCENARIO
@@ -81,20 +91,22 @@ async function check() {
           hex: 'yP5',
         };
         const ordered = mode === 'ordered';
-        const orders = ordered
-          ? [
-              transfer,
-              {
-                type: 'rally.transfer',
-                hex: 'yP6',
-                ids: ['ge.3.0.ge.447.1.sw2', 'ge.1.0.ge.467.1'],
-              },
-            ]
-          : [repair, transfer];
+        const orders = done
+          ? []
+          : ordered
+            ? [
+                transfer,
+                {
+                  type: 'rally.transfer',
+                  hex: 'yP6',
+                  ids: ['ge.3.0.ge.447.1.sw2', 'ge.1.0.ge.467.1'],
+                },
+              ]
+            : [repair, transfer];
         const params = {
           target: initial.target,
           revision: initial.revision,
-          plan: { orders, finish: ordered ? 'afterOrders' : false },
+          plan: { orders, finish: done ? 'done' : ordered ? 'afterOrders' : false },
         };
         await assert.rejects(
           request('b', 'save', {
@@ -107,7 +119,7 @@ async function check() {
         await assert.rejects(request('b', 'save', params));
         await assert.rejects(request('a', 'read'));
         await assert.rejects(request('other', 'read'));
-        if (mode === 'withdrawn')
+        if (mode === 'withdrawn' || mode === 'cancelDone')
           await request('b', 'save', {
             ...params,
             revision: saved.revision,
@@ -121,7 +133,11 @@ async function check() {
         data: { matchId: ref.id, seq: 1, action: { type: 'endPhase' } },
       } as unknown as CallableRequest);
       const n =
-        mode === 'ordered' ? 4 : mode === 'planned' || mode === 'room' || mode === 'daily' ? 2 : 1;
+        mode === 'ordered'
+          ? 4
+          : mode === 'planned' || mode === 'room' || mode === 'daily' || mode === 'done'
+            ? 2
+            : 1;
       assert.equal(result.seq, n);
       if (mode === 'room') {
         const room = ref.collection(COL.views).doc(ROOM_VIEWER);
@@ -132,11 +148,11 @@ async function check() {
       assert.equal(parent.get('actionCount'), n);
       assert.equal(
         parent.get('deadline.side'),
-        mode === 'daily' || mode === 'ordered' ? 'am' : 'ge',
+        mode === 'daily' || mode === 'done' || mode === 'ordered' ? 'am' : 'ge',
       );
       assert.equal(
         parent.get('summary.phase'),
-        mode === 'daily' || mode === 'ordered' ? 'PFPh' : 'RPh',
+        mode === 'daily' || mode === 'done' || mode === 'ordered' ? 'PFPh' : 'RPh',
       );
       const doc = await ref.collection(COL.actions).doc(actionDocId(n)).get();
       if (planning) {
@@ -149,7 +165,11 @@ async function check() {
       }
       assert.equal(
         doc.get('automaticReason'),
-        mode === 'daily' ? emptyRallyReason : mode === 'ordered' ? queuedRallyReason : undefined,
+        mode === 'daily'
+          ? emptyRallyReason
+          : mode === 'ordered' || mode === 'done'
+            ? queuedRallyReason
+            : undefined,
       );
       for (const side of ['am', 'ge', 'public']) {
         const v = ref.collection(COL.views).doc(side);
@@ -172,7 +192,7 @@ async function check() {
           } as unknown as CallableRequest);
         await assert.rejects(undo('b'));
         await assert.rejects(undo('a', n, at - 1));
-        if (mode === 'daily' || mode === 'withdrawn') {
+        if (mode === 'daily' || mode === 'withdrawn' || mode === 'cancelDone') {
           await undo('a');
           const restored = await ref.get();
           assert.equal(restored.get('actionCount'), 0);

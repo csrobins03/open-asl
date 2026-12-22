@@ -132,7 +132,8 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     ? await planRef(matchId, owner.owner).get() : null;
   const rallyNotes = new Map<number, string[]>();
   const plan = orders?.data() as SavedRally | undefined;
-  if (plan?.target === String(rally.turn) && plan.orders.length && owner) {
+  const submitted = plan?.target === String(rally.turn) && (plan.orders.length > 0 || plan.finish === 'done');
+  if (submitted && owner) {
     automatic.splice(passedAttacker ? 1 : 0);
     const base = manualSeq + automatic.length;
     automatic.push(...executeRally(pos.engine, rally, owner.owner, plan, (offset, text) => {
@@ -141,7 +142,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     }));
   }
   const passReason = (action: Action) =>
-    plan?.finish === 'afterOrders' && action.side === owner?.owner && plan.target === String(rally.turn) && plan.orders.length
+    submitted && (plan.finish === 'afterOrders' || plan.finish === 'done') && action.side === owner?.owner
       ? queuedRallyReason : emptyRallyReason;
   const seq = manualSeq + automatic.length;
   const finalState = automatic.at(-1)?.transition.state ?? next.state;

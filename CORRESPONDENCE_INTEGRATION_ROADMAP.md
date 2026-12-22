@@ -20,6 +20,9 @@ recovery and vehicle orders keep separate sequences for each moving group. Decla
 only at the start. Smoke, recovery and Bounding First Fire end the sequence for
 result review. See the [movement controls](docs/correspondence-phase-2.md#normal-match-interface).
 
+Defenders can submit **End Rally** with zero actions or withdraw it before
+their Rally begins. A submitted finish still requires the engine to allow Done.
+
 Keep the [prototype walkthroughs](CORRESPONDENCE_ROADMAP.md#compare-the-movement-prototypes)
 and [two-player exercise](docs/correspondence-phase-2.md#two-player-browser-exercise)
 as repeatable checks. The [Phase 2 investigation](docs/correspondence-phase-2.md)
