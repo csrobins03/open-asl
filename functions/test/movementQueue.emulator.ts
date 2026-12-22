@@ -118,7 +118,19 @@ async function check() {
     await assert.rejects(call('b', 'submit', { revision: 0, groups }));
     const start = await call('a', 'read');
     assert.match(previewPaths(engine, start.confirmedBoard, groups)[0]!, / MF/);
-    const sent = await call('a', 'submit', { revision: 0, groups, handoff: immediateHandoff });
+    const oneStep = [{ ...groups[0]!, path: ['yL8'] }];
+    const one = await call('a', 'submit', { revision: start.revision, groups: oneStep });
+    assert.equal(one.stage, 'waiting');
+    assert.equal((await ref.get()).get('actionCount'), count);
+    const restored = await call('a', 'withdraw', { revision: one.revision });
+    assert.equal(restored.stage, 'idle');
+    assert.deepEqual(restored.groups, oneStep);
+    assert.equal((await ref.get()).get('actionCount'), count);
+    const sent = await call('a', 'submit', {
+      revision: restored.revision,
+      groups,
+      handoff: immediateHandoff,
+    });
     assert.deepEqual(sent.handoff, immediateHandoff);
     assert.equal(sent.stage, 'waiting');
     const defenseClock = (await ref.get()).get('deadline');

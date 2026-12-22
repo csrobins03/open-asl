@@ -4,19 +4,20 @@ import { randomUUID } from 'node:crypto';
 import { deleteApp, getApp } from 'firebase-admin/app';
 import type { CallableRequest } from 'firebase-functions/v2/https';
 import { newGame, DEMO_SCENARIO } from '@asl/content';
-import { COL, ROOM_VIEWER, actionDocId } from '@asl/platform';
+import { queuedRallyReason, COL, ROOM_VIEWER, actionDocId } from '@asl/platform';
 import { db } from '../src/lib/app';
 import { correspondenceRally, planRef } from '../src/rallyOrders';
-import { submitAction } from '../src/online';
+import { submitAction, requestUndo } from '../src/online';
 import { emptyRallyReason, reviewedRuntime } from '../src/lib/automaticPass';
 
 async function check() {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   assert.equal(process.env['FUNCTIONS_EMULATOR'], 'true');
-  for (const mode of ['live', 'daily', 'planned', 'withdrawn', 'room']) {
+  for (const mode of ['live', 'daily', 'ordered', 'planned', 'withdrawn', 'room']) {
     const pace = mode === 'live' ? 'live' : 'daily';
-    const planning = mode === 'planned' || mode === 'room' || mode === 'withdrawn';
+    const planning =
+      mode === 'ordered' || mode === 'planned' || mode === 'room' || mode === 'withdrawn';
     const ref = db.collection(COL.matches).doc('rally-' + randomUUID());
     const scenario = planning
       ? DEMO_SCENARIO
@@ -79,10 +80,21 @@ async function check() {
           ids: ['ge.0.0.ge.467.1', transfer.ids[0]],
           hex: 'yP5',
         };
+        const ordered = mode === 'ordered';
+        const orders = ordered
+          ? [
+              transfer,
+              {
+                type: 'rally.transfer',
+                hex: 'yP6',
+                ids: ['ge.3.0.ge.447.1.sw2', 'ge.1.0.ge.467.1'],
+              },
+            ]
+          : [repair, transfer];
         const params = {
           target: initial.target,
           revision: initial.revision,
-          plan: { orders: [repair, transfer], finish: false },
+          plan: { orders, finish: ordered ? 'afterOrders' : false },
         };
         await assert.rejects(
           request('b', 'save', {
@@ -91,7 +103,7 @@ async function check() {
           }),
         );
         const saved = await request('b', 'save', params);
-        assert.deepEqual((await request('b', 'read')).orders, [repair, transfer]);
+        assert.deepEqual((await request('b', 'read')).orders, orders);
         await assert.rejects(request('b', 'save', params));
         await assert.rejects(request('a', 'read'));
         await assert.rejects(request('other', 'read'));
@@ -108,7 +120,8 @@ async function check() {
         auth: { uid: 'a', token: { member: true } },
         data: { matchId: ref.id, seq: 1, action: { type: 'endPhase' } },
       } as unknown as CallableRequest);
-      const n = mode === 'planned' || mode === 'room' || mode === 'daily' ? 2 : 1;
+      const n =
+        mode === 'ordered' ? 4 : mode === 'planned' || mode === 'room' || mode === 'daily' ? 2 : 1;
       assert.equal(result.seq, n);
       if (mode === 'room') {
         const room = ref.collection(COL.views).doc(ROOM_VIEWER);
@@ -117,8 +130,14 @@ async function check() {
       }
       const parent = await ref.get();
       assert.equal(parent.get('actionCount'), n);
-      assert.equal(parent.get('deadline.side'), mode === 'daily' ? 'am' : 'ge');
-      assert.equal(parent.get('summary.phase'), mode === 'daily' ? 'PFPh' : 'RPh');
+      assert.equal(
+        parent.get('deadline.side'),
+        mode === 'daily' || mode === 'ordered' ? 'am' : 'ge',
+      );
+      assert.equal(
+        parent.get('summary.phase'),
+        mode === 'daily' || mode === 'ordered' ? 'PFPh' : 'RPh',
+      );
       const doc = await ref.collection(COL.actions).doc(actionDocId(n)).get();
       if (planning) {
         assert.equal((await planRef(ref.id, 'ge').get()).exists, false);
@@ -128,7 +147,10 @@ async function check() {
         );
         await assert.rejects(request('b', 'read', { count: n }));
       }
-      assert.equal(doc.get('automaticReason'), mode === 'daily' ? emptyRallyReason : undefined);
+      assert.equal(
+        doc.get('automaticReason'),
+        mode === 'daily' ? emptyRallyReason : mode === 'ordered' ? queuedRallyReason : undefined,
+      );
       for (const side of ['am', 'ge', 'public']) {
         const v = ref.collection(COL.views).doc(side);
         assert.equal((await v.get()).get('seq'), n);
@@ -140,6 +162,31 @@ async function check() {
           (await v.collection(COL.steps).doc(actionDocId(n)).get()).get('automaticReason'),
           doc.get('automaticReason'),
         );
+      }
+      if (pace === 'daily') {
+        const at = doc.get('at').toMillis();
+        const undo = (uid: string, seq = n, rallyEndAt = at) =>
+          requestUndo.run({
+            auth: { uid, token: { member: true } },
+            data: { matchId: ref.id, seq, rallyEndAt },
+          } as unknown as CallableRequest);
+        await assert.rejects(undo('b'));
+        await assert.rejects(undo('a', n, at - 1));
+        if (mode === 'daily' || mode === 'withdrawn') {
+          await undo('a');
+          const restored = await ref.get();
+          assert.equal(restored.get('actionCount'), 0);
+          assert.equal(restored.get('summary.phase'), 'RPh');
+          assert.equal(restored.get('summary.toMove'), 'am');
+          assert.equal(restored.get('deadline.side'), 'am');
+          assert.equal((await ref.collection(COL.actions).get()).size, 0);
+          for (const side of ['am', 'ge', 'public']) {
+            const view = ref.collection(COL.views).doc(side);
+            assert.equal((await view.get()).get('seq'), 0);
+            assert.equal((await view.collection(COL.steps).get()).size, 0);
+          }
+          await assert.rejects(undo('a'));
+        } else await assert.rejects(undo('a'));
       }
     } finally {
       await db.recursiveDelete(ref);

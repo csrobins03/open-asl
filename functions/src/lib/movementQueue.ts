@@ -25,8 +25,9 @@ function parseGroups(raw: unknown): Group[] {
   check(Array.isArray(raw) && raw.length > 0 && raw.length <= 12);
   const seen = new Set<string>();
   let steps = 0;
-  return raw.map(({ id, units, path, from, doubleTime, commands }: Group) => {
+  return raw.map(({ id, units, path, from, doubleTime, assault, commands }: Group) => {
     check(token(id) && !seen.has(id) && token(from) && typeof doubleTime === 'boolean');
+    check(assault === undefined || (typeof assault === 'boolean' && !commands));
     seen.add(id);
     check(
       Array.isArray(units) &&
@@ -42,7 +43,7 @@ function parseGroups(raw: unknown): Group[] {
       check(raw.length === 1 && !path.length && !doubleTime && validCommands(commands));
       return { id, units, path, from, doubleTime, commands };
     }
-    return { id, units, path, from, doubleTime };
+    return { id, units, path, from, doubleTime, ...(assault ? { assault } : {}) };
   });
 }
 
@@ -139,11 +140,16 @@ export function planMovement(
       check(
         group === 0 &&
           active.doubleTime === g.doubleTime &&
+          !!active.assault === !!g.assault &&
           JSON.stringify(active.units) === JSON.stringify(g.units),
       );
     else {
       check(g.path.length);
-      act('move.start', { units: g.units, doubleTime: g.doubleTime });
+      act('move.start', {
+        units: g.units,
+        doubleTime: g.doubleTime,
+        ...(g.assault ? { assault: true } : {}),
+      });
     }
     for (let i = 0; i <= g.path.length; i++) {
       const to = g.path[i];
@@ -314,7 +320,11 @@ function continuation(
     };
     if (
       !moveState(engine.env(state)) &&
-      !act('move.start', { units: g.units, doubleTime: g.doubleTime })
+      !act('move.start', {
+        units: g.units,
+        doubleTime: g.doubleTime,
+        ...(g.assault ? { assault: true } : {}),
+      })
     )
       return stop('Revise movement');
     if (!(to ? act('move.step', { to }) : act('move.end'))) return stop('Revise movement');

@@ -1,3 +1,4 @@
+import { undoRallyEnd } from './lib/rallyUndo';
 import { planRef } from './rallyOrders';
 import { executeRally } from './lib/rallyOrders';
 import type { SavedRally } from '@asl/content';
@@ -13,7 +14,7 @@ import { RuleError, type Action, type Engine, type GameState } from '@asl/engine
 import { CZ_WINDOW, czChoiceIllegal, czSecretFree, viewMemo, type CzChoice, type CzPrefs, type ViewMemo } from '@asl/rules';
 import { actionTiming, atOnceChoice, closingChoice, sameEarlyAnswer, windowAnswerRefusal, type EarlyAnswerDoc } from './lib/windows';
 import type { FullViewMark, ScenarioDef } from '@asl/rules';
-import { COL, PUBLIC_VIEWER, actionDocId, recordEarlyQuit, type MatchActionDoc, type MatchDoc, type MatchResult } from '@asl/platform';
+import { queuedRallyReason, COL, PUBLIC_VIEWER, actionDocId, recordEarlyQuit, type MatchActionDoc, type MatchDoc, type MatchResult } from '@asl/platform';
 import { REPLAYS, db, now } from './lib/app';
 import { roomStepOf, snapshotsOf, stepsOf, usesRoom, usesViews, viewersOf, type ViewSeqs, type ViewStep } from './lib/views';
 import { rewindRoom, rewindViews, roomMarkBefore, roomMarkOf, seedOf, viewSeqsBefore, viewSeqsOf, writeRoomMark, writeRoomStep, writeSnapshots, writeSteps } from './lib/viewStore';
@@ -139,6 +140,9 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
       rallyNotes.set(seq, [...(rallyNotes.get(seq) ?? []), text]);
     }));
   }
+  const passReason = (action: Action) =>
+    plan?.finish === 'afterOrders' && action.side === owner?.owner && plan.target === String(rally.turn) && plan.orders.length
+      ? queuedRallyReason : emptyRallyReason;
   const seq = manualSeq + automatic.length;
   const finalState = automatic.at(-1)?.transition.state ?? next.state;
   // Under the views model the lobby summary counts actions, not events: the real event count would tell a seat how
@@ -152,7 +156,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     for (const [i, { action, transition }] of automatic.entries()) {
       const bases = Object.fromEntries(views.snapshots.map((v) => [v.viewer, v.eventSeq]));
       const extra = stepsOf(pos.engine, previous, transition, manualSeq + i + 1, action.side, viewersOf(before, previous.sides), pos.seed, bases, pos.viewMemo);
-      views.steps.push(...extra.steps.map(step => action.type === 'endPhase' ? { ...step, automaticReason: emptyRallyReason } : step));
+      views.steps.push(...extra.steps.map(step => action.type === 'endPhase' ? { ...step, automaticReason: passReason(action) } : step));
       views.snapshots = extra.snapshots;
       previous = transition.state;
     }
@@ -227,7 +231,7 @@ async function playAction(matchId: string, before: MatchDoc, pos: Omit<Position,
     tx.set(ref.collection(COL.actions).doc(actionDocId(manualSeq)), actionDoc);
     automatic.forEach(({ action }, i) => {
       const n = manualSeq + i + 1;
-      tx.create(ref.collection(COL.actions).doc(actionDocId(n)), { seq: n, json: JSON.stringify(action), runtimeId: pos.runtimeId, at: now(), ...(action.type === 'endPhase' ? { automaticReason: emptyRallyReason } : {}) });
+      tx.create(ref.collection(COL.actions).doc(actionDocId(n)), { seq: n, json: JSON.stringify(action), runtimeId: pos.runtimeId, at: now(), ...(action.type === 'endPhase' ? { automaticReason: passReason(action) } : {}) });
     });
     writeViews(tx);
     // The presentation clock, read in this transaction so that no two commits move it back.
@@ -365,7 +369,8 @@ function seatOf(match: MatchDoc, uid: string): string {
 }
 
 /**
- * requestUndo: a seated player asks the opponent to take back the last recorded action, which
+ * Daily Rally finishes can be withdrawn immediately while still eligible.
+ * In Live, a seated player asks the opponent to take back the last recorded action, which
  * must be their own. A refused request stands while the match is still at that action.
  */
 export const requestUndo = onCall(REPLAYS, async (req) => {
@@ -373,9 +378,13 @@ export const requestUndo = onCall(REPLAYS, async (req) => {
   const matchId = requireString(req.data?.matchId, 'matchId');
   const seq = req.data?.seq;
   const before = await activeMatch(matchId);
-  if (before.pace === 'daily') throw new HttpsError('failed-precondition', 'Unavailable in correspondence.');
   const side = seatOf(before, uid);
   if (seq !== before.actionCount || seq < 1) throw new HttpsError('failed-precondition', 'The position has moved on.', { code: 'stale' });
+  if (before.pace === 'daily') {
+    const result = await undoRallyEnd(matchId, before, side, req.data.rallyEndAt);
+    positions.delete(matchId);
+    return result;
+  }
   const actions = await recording(matchId, before);
   if (actions[actions.length - 1]?.side !== side) throw new HttpsError('failed-precondition', 'Only your own last action can be taken back, before the other side has answered it.');
   if (await revealedByLast(before, await seedOf(matchRef(matchId), before), actions)) throw new HttpsError('failed-precondition', 'That action rolled dice or showed you something hidden: it cannot be taken back.', { code: 'revealed' });

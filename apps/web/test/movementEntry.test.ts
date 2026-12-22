@@ -1,7 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
 import type { MatchDoc } from '@asl/platform';
-import { movementEntry } from '../src/match/movementEntry';
+import { matchControls, movementEntry } from '../src/match/movementEntry';
 const { engine, state } = newGame(DEMO_SCENARIO, 'pbem10');
 const f = new FixtureBuilder(engine, state);
 f.until('MPh');
@@ -40,4 +40,45 @@ it('keeps the queue out of live play, spectators and unsupported games', () => {
   expect(
     movementEntry(match, 'am', { ...f.state, rulesetId: 'full-asl' }, f.decision),
   ).toBeUndefined();
+});
+
+it('starts the mover in the queue, keeps the defender on the board and protects the confirmed view', () => {
+  const entry = movementEntry(match, 'am', f.state, f.decision);
+  expect(entry?.autoOpen).toBe(true);
+  expect(movementEntry(match, 'am', f.state, f.decision, 'sent')?.autoOpen).toBe(true);
+  expect(movementEntry(match, 'ge', f.state, f.decision, 'unopened')?.autoOpen).toBe(false);
+  const act = vi.fn(() => null),
+    open = vi.fn(),
+    undo = { canUndo: true, askUndo: vi.fn() };
+  const controls = matchControls(match, entry, 'board', act, undo, open);
+  controls.act({ type: 'move.start' });
+  expect(open).toHaveBeenCalledOnce();
+  expect(act).not.toHaveBeenCalled();
+  controls.act({ type: 'endPhase' });
+  expect(act).toHaveBeenCalledOnce();
+  const pending = movementEntry(match, 'am', f.state, f.decision, 'sent');
+  expect(
+    matchControls(match, pending, 'individual', act, undo, open).act({ type: 'move.step' }),
+  ).toBeTruthy();
+  expect(act).toHaveBeenCalledOnce();
+});
+it('omits Live Undo even for an individual daily action awaiting First Fire', () => {
+  const act = vi.fn(() => null),
+    undo = { canUndo: true, askUndo: vi.fn() };
+  const direct = matchControls(
+    match,
+    undefined,
+    undefined,
+    act,
+    { ...undo, canUndo: false },
+    vi.fn(),
+  );
+  expect(matchControls(match, undefined, undefined, act, undo, vi.fn()).undoLabel).toBe(
+    'Reopen Rally',
+  );
+  expect(direct.askUndo).toBeUndefined();
+  expect(direct.canUndo).toBe(false);
+  expect(matchControls({ pace: 'live' }, undefined, undefined, act, undo, vi.fn())).toMatchObject(
+    undo,
+  );
 });

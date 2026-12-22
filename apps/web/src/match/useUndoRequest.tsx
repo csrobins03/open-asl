@@ -26,13 +26,15 @@ export function useUndoRequest(matchId: string, match: MatchDoc, session: Online
   }, [undo?.id, undo?.status]);
 
   const refused = undo?.status === 'refused' && undo.side === mySide && undo.seq === match.actionCount;
+  const daily = match.pace === 'daily';
   const canUndo =
     !!mySide &&
     match.status === 'active' &&
     !session.state.result &&
     !session.sending &&
     session.actionCount === match.actionCount &&
-    session.lastSide === mySide &&
+    (daily ? match.competition === 'friendly' && !match.roomServed && !!match.recording &&
+      !match.undo && !session.movement && session.rallyEndAt !== undefined && !asking : session.lastSide === mySide) &&
     undo?.status !== 'pending' &&
     !refused;
 
@@ -50,6 +52,10 @@ export function useUndoRequest(matchId: string, match: MatchDoc, session: Online
   const request = async () => {
     setAsking('busy');
     await run(async () => {
+      if (daily) {
+        await api('requestUndo', { matchId, seq: match.actionCount, rallyEndAt: session.rallyEndAt });
+        return;
+      }
       const { id } = await api('requestUndo', { matchId, seq: match.actionCount });
       setWatching(id);
     });
@@ -68,7 +74,7 @@ export function useUndoRequest(matchId: string, match: MatchDoc, session: Online
 
   const mine = watching !== null && undo?.id === watching ? undo : null;
   let dialog: ReactNode = null;
-  if (asking) {
+  if (asking && !daily) {
     dialog = (
       <Modal title={t('match.useUndoRequest.askTitle')} kicker={t('match.useUndoRequest.kicker')} onClose={asking === 'confirm' ? () => setAsking(null) : undefined}>
         <p>{t('match.useUndoRequest.askText')}</p>
@@ -128,7 +134,11 @@ export function useUndoRequest(matchId: string, match: MatchDoc, session: Online
 
   return {
     canUndo,
-    askUndo: () => setAsking('confirm'),
+    askUndo: () => {
+      if (!canUndo) return;
+      if (daily) void request();
+      else setAsking('confirm');
+    },
     dialogs: (
       <>
         {dialog}

@@ -23,6 +23,7 @@ export interface Session {
   canUndo: boolean;
   /** Online: undo is asked of the opponent; the Undo button opens the request instead of calling undo(). */
   askUndo?(): void;
+  undoLabel?: string;
   /** Number of actions submitted so far (the replayed ones included). */
   actionCount: number;
   /** Set when the recorded actions could not be replayed (ruleset drift); the game is not playable. */

@@ -32,7 +32,7 @@ async function seed() {
   }
   assert.equal(new Set(Object.values(seats).map((s) => s.uid)).size, 2);
   const batch = db.batch();
-  await createExercise(batch, id, kit, seats);
+  await createExercise(batch, id, kit, seats, process.env['RALLY'] === '1' ? 'RPh' : 'MPh');
   await batch.commit();
   if (accounts.length) {
     console.log('http://127.0.0.1:5173/app/match/' + id);

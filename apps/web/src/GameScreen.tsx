@@ -335,7 +335,8 @@ interface Props {
   /** A column between the board and the orders panel, e.g. the table chat rail. */
   aside?: ReactNode;
   rallyOrders?: ReactNode;
-  movementQueue?: { pending: boolean; button: ReactNode };
+  rallyPlanner?: ReactNode;
+  movementQueue?: { pending: boolean; button: ReactNode; plan?: Pick<BoardOverlay, 'arrows' | 'badges'> };
   /** The after action report's place on the victory screen (see GameOver). */
   aar?: AarCue | null;
   /** What the match did for this player's decorations, once the server has scored it. */
@@ -502,7 +503,7 @@ function VehicleEntryMp({ hexLabel, destinations, left, check, enter }: {
   );
 }
 
-function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, rallyOrders, movementQueue, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
+function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvingChange, onShown, slow = false, aside, rallyOrders, rallyPlanner, movementQueue, aar = null, awards = null, quitLabel, players, settingsExtra, ss }: Props) {
   const { engine } = session;
   const [fxLevel, setFxLevel] = useFxLevel();
   // The screen shows the game as far as the dice have been revealed (see usePresentation).
@@ -7508,10 +7509,12 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
     const o0 = driftShown || windCounter ? { ...overlay, ...(driftShown ? { driftLines: driftShown } : {}), ...(windCounter ? { windCounter } : {}) } : overlay;
     const o = losThreads ? { ...o0, los: losThreads } : o0;
     const t = theirHex ? { ...o, theirSelection: { hex: theirHex, color: theirColor } } : o;
+    const plan = movementQueue?.plan;
+    if (plan) return { ...t, arrows: plan.arrows, badges: [...(t.badges ?? []), ...(plan.badges ?? [])] };
     // A commentator's check lights its hexes (the firers, the target) over anything the screen lit.
     return ssMarks?.size ? { ...t, highlights: new Map([...(t.highlights ?? []), ...ssMarks]) } : t;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overlay, losThreads, theirHex, theirColor, ssMarks, driftShown, windCounter?.angle]);
+  }, [movementQueue?.plan, overlay, losThreads, theirHex, theirColor, ssMarks, driftShown, windCounter?.angle]);
   const result = state.result;
   const sideName = (s?: string) => (s ? (scenario.sides.find((x) => x.side === s)?.name ?? NATION[s] ?? s) : '');
   const gameOver = useMemo(() => gameOverText(env, scenario, state, sideName), [env, scenario, state.result]);
@@ -7735,7 +7738,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
               />
             }
             endPhase={
-              !owner
+              !owner || rallyPlanner || movementQueue?.plan
                 ? null
                 : decision?.kind === 'phase'
                 ? { label: endLabel, blocked: endBlocked, onClick: endPhase, attention: !!yourCall }
@@ -7856,7 +7859,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
             onFire={(decl) => { const pending = mgArcAsk; setMgArcAsk(null); run({ ...pending.action, decl }, pending.keepSelection); }}
           />
         )}
-        {yourCall && owner && (
+        {!rallyPlanner && !movementQueue?.plan && yourCall && owner && (
           <>
             <div className={`board-glow side-${owner}`} aria-hidden="true" />
             {callStrip && callHiddenIn !== phaseKey && (
@@ -8130,13 +8133,13 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
           <span className="side-expand-label">{t('screen.side.orders')}</span>
         </button>
         <div className="side-head">
-          <button className="ghost" onClick={onQuit}>{t('screen.side.lobby')}</button>
+          <button className="ghost" onClick={onQuit}>{rallyPlanner || movementQueue?.plan ? quitLabel : t('screen.side.lobby')}</button>
           <span className="spacer" />
           {session.mySide === undefined && (
             <button disabled={!session.canUndo} onClick={() => { session.undo(); reset(); }}>{t('screen.side.undo')}</button>
           )}
           {session.askUndo && (
-            <button disabled={!session.canUndo} onClick={session.askUndo} title={t('screen.side.askUndo')}>{t('screen.side.undo')}</button>
+            <button disabled={!session.canUndo} onClick={session.askUndo} title={session.undoLabel ?? t('screen.side.askUndo')}>{t('screen.side.undo')}</button>
           )}
           <button className="ghost side-collapse" onClick={() => setSideCollapsed(true)} title={t('screen.side.hideHint')} aria-label={t('screen.side.hide')}>
             ›
@@ -8165,6 +8168,8 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
             <p className="hint">{t('screen.resolving.hint')}</p>
             <button className="ghost small" onClick={fx.skip} title={t('screen.resolving.skipHint')}>{t('screen.resolving.skip')}</button>
           </section>
+        ) : rallyPlanner ? (
+          <section className="panel decision">{rallyPlanner}</section>
         ) : movementQueue?.pending ? (
           <section className="panel decision">{movementQueue.button}</section>
         ) : waitingOn ? (

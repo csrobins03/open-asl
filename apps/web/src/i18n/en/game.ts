@@ -1829,6 +1829,7 @@ export const game = {
   'game.describe.strengthCowerTo': '{from} column, {cower} to the {column} column',
   'game.describe.fortifiedSecretNote': '+1 Fortified Building (kept secret: it changed no result)',
   /** A phase's heading in the log; `side` is the side's name, `phase` the phase's ("Prep Fire Phase"). */
+  'game.describe.queuedRally': '{side} ended Rally as ordered.',
   'game.describe.emptyRally': '{side} automatically passed with no legal Rally action.',
   'game.describe.phaseTurn': 'Turn {turn} — {side} {phase}',
 

@@ -163,7 +163,7 @@ export interface BoardOverlay {
   /** Small pills above a hex (the moving stack's MF/MP left), drawn for every viewer; not interactive. */
   badges?: HexBadge[] | null;
   /** Arrows from one hex centre to another (an artillery salvo's drift from its target hex to where it landed). */
-  arrows?: { from: HexId; to: HexId; dashed?: boolean }[] | null;
+  arrows?: { from: HexId; to: HexId; dashed?: boolean; color?: number }[] | null;
   /**
    * Full ASL drifting SMOKE (ASLRB A24.61) under the pointer: a thin dashed line from each source hex along its chain of gray
    * counters, nearest first.
@@ -184,6 +184,8 @@ export interface BoardOverlay {
 }
 
 export interface HexBadge {
+  /** A queue number can sit on the starting hex once the counters leave. */
+  centerIfEmpty?: boolean;
   hex: HexId;
   text: string;
   /** Stand under the hex rather than above it (where the words of a result rise from the counters). */
@@ -1881,7 +1883,8 @@ export function BoardView({
       const below = o.y + (GEO.px.hexHeight / 2) * Math.max(1, 1 / scale) + ph / 2 + 3 * k;
       // A pill never covers a handle drawn about its hex, nor the handle's tag, nor another pill: it takes the other side of
       // the hex, or steps out past them.
-      const y = b.at ? o.y + (COUNTER / 2 / hexRoomRef.current) * Math.max(1, 1 / scale) + ph / 2 + 6 * k : badgeSpot(o.x, pw, ph, blocked ? [below] : b.below ? [below, above] : [above, below], o.y, [...handleBoxes, ...pillBoxes], 3 * k);
+      const emptyStart = b.centerIfEmpty && !Object.values(latest.current.state.pieces).some((p) => p.loc.kind === 'hex' && p.loc.hex === b.hex);
+      const y = emptyStart ? o.y : b.at ? o.y + (COUNTER / 2 / hexRoomRef.current) * Math.max(1, 1 / scale) + ph / 2 + 6 * k : badgeSpot(o.x, pw, ph, blocked ? [below] : b.below ? [below, above] : [above, below], o.y, [...handleBoxes, ...pillBoxes], 3 * k);
       pillBoxes.push({ x0: o.x - pw / 2, y0: y - ph / 2, x1: o.x + pw / 2, y1: y + ph / 2 });
       t.position.set(o.x, y);
       const bg = new Graphics().roundRect(o.x - pw / 2, y - ph / 2, pw, ph, 3 * k).fill({ color: 0x0a0c0a, alpha: 0.92 }).stroke({ color: UI.lineHi, width: 1 * k });
@@ -4170,8 +4173,8 @@ export function BoardView({
       }
     }
     // Arrows (an artillery salvo's drift): a shaft from hex centre to hex centre and a head at the far end.
-    const ARROW = 0xff7a3c;
     for (const a of o.arrows ?? []) {
+      const ARROW = a.color ?? 0xff7a3c;
       const ha = statics.map.hex(a.from);
       const hb = statics.map.hex(a.to);
       if (!ha || !hb) continue;

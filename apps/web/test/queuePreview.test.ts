@@ -1,3 +1,5 @@
+import { planningSession, type Group } from '../src/correspondence/planningSession';
+import { queueOverlay } from '../src/correspondence/paths';
 import { crossroads } from '../src/correspondence/exchange';
 import {
   logLabel,
@@ -8,7 +10,7 @@ import {
 } from '../src/correspondence/paths';
 import { expect, it } from 'vitest';
 import { FixtureBuilder, newGame, queueExercise } from '@asl/content';
-import { previewPaths } from '@asl/content';
+import { previewPaths, projectMovement } from '@asl/content';
 
 it.each(['sk1', 'sk2', 'sk3', 'sk4'])(
   'estimates %s MF and flags impossible steps without moving counters',
@@ -83,4 +85,81 @@ it('projects the whole stack and updates only its planned location after an edit
   expect(changed.pieces[a!.units[0]!]!.loc).toMatchObject({ hex: 'yN6' });
   expect(changed.pieces[b!.units[0]!]!.loc).toMatchObject({ hex: 'yO8' });
   expect(changed.rng).toBe(state.rng);
+});
+
+it('plans both M9 squads with their weapons separately, reordered and together', () => {
+  const { engine, state } = crossroads();
+  const units = Object.values(state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9' && p.side === state.attacker)
+    .map((p) => p.id);
+  expect(units).toHaveLength(2);
+  const routes = units.map((unit, i) => ({
+    id: 'squad' + i,
+    from: 'yM9',
+    units: [unit],
+    path: [i ? 'yN9' : 'yM8'],
+    doubleTime: false,
+  }));
+  const reversed = [...routes].reverse();
+  expect(queueOverlay(reversed).palette).toEqual(queueOverlay(routes).palette.reverse());
+  expect(queueOverlay(reversed).badges).toEqual([
+    { hex: 'yM9', centerIfEmpty: true, text: '1 · 2' },
+  ]);
+  for (const order of [routes, reversed, [{ ...routes[0]!, units }]]) {
+    const board = projectMovement(engine, state, order).state!;
+    for (const g of order)
+      for (const id of g.units) {
+        expect(board.pieces[id]?.loc).toMatchObject({ hex: g.path[0] });
+        expect(
+          Object.values(board.pieces).some((p) => p.loc.kind === 'held' && p.loc.by === id),
+        ).toBe(true);
+        expect(state.pieces[id]?.loc).toMatchObject({ hex: 'yM9' });
+      }
+  }
+});
+
+it('routes board declarations and steps only into the private draft and stops at uncertainty', () => {
+  const { engine, state, routes } = crossroads();
+  let draft: Group | null = null;
+  const session = (board = state) =>
+    planningSession(engine, board, draft ?? undefined, (g) => {
+      draft = g;
+      return null;
+    });
+  const start = session();
+  expect(start.sendFocus).toBeUndefined();
+  expect(start.publishDraft).toBeUndefined();
+  expect(start.act({ type: 'endPhase' })).toBeTruthy();
+  expect(start.act({ type: 'move.start', units: routes[0]!.units, assault: true })).toBeNull();
+  function current(): Group {
+    if (!draft) throw Error('Expected a draft');
+    return draft;
+  }
+  expect(current().assault).toBe(true);
+  const moving = () => projectMovement(engine, state, [current()], 0).state!;
+  expect(session(moving()).act({ type: 'move.step', to: 'yP1' })).toBeTruthy();
+  expect(session(moving()).act({ type: 'move.step', to: 'yL8' })).toBeNull();
+  expect(current().path).toEqual(['yL8']);
+  expect(
+    projectMovement(engine, { ...state, hexMarkers: { yL8: { residualFp: 2 } } }, [current()])
+      .state,
+  ).toBeUndefined();
+  expect(session(moving()).act({ type: 'move.end' })).toBeNull();
+  expect(draft).toBeNull();
+});
+
+it('replays only through the edited path and restores the plan on cancel', () => {
+  const { engine, state, routes } = crossroads();
+  const groups = routes.map((g) => ({ ...g, doubleTime: true }));
+  const first = projectMovement(engine, state, groups, 0).state!;
+  for (const g of groups.slice(1))
+    expect(first.pieces[g.units[0]!]!.loc).toMatchObject({ hex: g.from });
+  const c = groups[2]!;
+  const short = [...groups.slice(0, 2), { ...c, path: c.path.slice(0, 3) }];
+  expect(projectMovement(engine, state, short, 2).state!.pieces[c.units[0]!]!.loc).toMatchObject({
+    hex: 'yM7',
+  });
+  expect(projectMovement(engine, state, groups).state!.pieces[c.units[0]!]!.loc).toMatchObject({
+    hex: 'yN7',
+  });
 });

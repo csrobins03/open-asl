@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import type { Session } from '../src/game/session';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { it, expect, vi } from 'vitest';
 import { DEMO_SCENARIO, newGame } from '@asl/content';
@@ -9,6 +10,30 @@ import { RallyOrders } from '../src/correspondence/RallyOrders';
 const call = vi.hoisted(() => vi.fn());
 vi.mock('firebase/functions', () => ({ httpsCallable: () => call }));
 vi.mock('../src/firebase', () => ({ functions: {}, errorOf: (e: Error) => e }));
+
+vi.mock('../src/GameScreen', () => ({
+  GameScreen: ({
+    session,
+    rallyPlanner,
+    onQuit,
+  }: {
+    session: Session;
+    rallyPlanner: ReactNode;
+    onQuit: () => void;
+  }) => (
+    <>
+      <button
+        onClick={() =>
+          session.act({ type: 'rally.transfer', sw: 'ge.0.0.ge.467.1.sw1', to: 'ge.4.0.ge.L81.1' })
+        }
+      >
+        Pass LMG
+      </button>
+      <button onClick={onQuit}>Back to match</button>
+      {rallyPlanner}
+    </>
+  ),
+}));
 
 it('keeps a transfer local across a reopen until the defender submits it', async () => {
   const host = document.createElement('div');
@@ -26,18 +51,13 @@ it('keeps a transfer local across a reopen until the defender submits it', async
       expect(button?.disabled, label).toBe(false);
       button!.click();
     });
-  function choose(index: number, value: string) {
-    const select = document.querySelectorAll('select')[index]!;
-    act(() => {
-      select.value = value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(select.value).toBe(value);
-  }
-  try {
-    act(() =>
+  const open = () =>
+    act(async () => {
       root.render(
         <RallyOrders
+          scenario={DEMO_SCENARIO}
+          close={() => root.render(null)}
+          announce={() => {}}
           uid="b"
           side="ge"
           engine={engine}
@@ -46,21 +66,16 @@ it('keeps a transfer local across a reopen until the defender submits it', async
           count={0}
           target="1"
         />,
-      ),
-    );
-    await click('Prepare defender Rally');
-    choose(0, 'yP5');
-    choose(1, 'rally.transfer');
-    const ids = ['ge.0.0.ge.467.1.sw1', 'ge.4.0.ge.L81.1'];
-    choose(2, ids[0]!);
-    choose(3, ids[1]!);
-    await click('Add order');
-    expect(call).toHaveBeenCalledTimes(1);
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      );
     });
-    expect(document.querySelector('[role=dialog]')).toBeNull();
-    await click('Prepare defender Rally');
+  try {
+    await open();
+    const ids = ['ge.0.0.ge.467.1.sw1', 'ge.4.0.ge.L81.1'];
+    await click('Pass LMG');
+    expect(call).toHaveBeenCalledTimes(1);
+    await click('Back to match');
+    await open();
+    expect(document.querySelector('label')?.textContent).toContain('End Rally after queued orders');
     expect(document.querySelector('li')?.textContent).toContain('Transfer weapon');
     await click('Submit orders');
     expect(call).toHaveBeenLastCalledWith({
@@ -69,7 +84,7 @@ it('keeps a transfer local across a reopen until the defender submits it', async
       count: 0,
       target: '1',
       matchId: 'game',
-      plan: { orders: [{ type: 'rally.transfer', ids, hex: 'yP5' }], finish: true },
+      plan: { orders: [{ type: 'rally.transfer', ids, hex: 'yP5' }], finish: 'afterOrders' },
     });
     expect(
       localStorage.getItem(

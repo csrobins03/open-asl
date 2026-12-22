@@ -21,7 +21,8 @@ export interface RallyOrder {
 }
 export interface RallyPlan {
   orders: RallyOrder[];
-  finish: boolean;
+  // Older submitted plans used true to authorize only an empty Rally.
+  finish: boolean | 'afterOrders';
 }
 export interface SavedRally extends RallyPlan {
   revision: number;
@@ -31,7 +32,11 @@ export interface SavedRally extends RallyPlan {
 
 export function parseRally(value: unknown): RallyPlan {
   const { orders, finish } = value as RallyPlan;
-  if (!Array.isArray(orders) || orders.length > 16 || typeof finish !== 'boolean')
+  if (
+    !Array.isArray(orders) ||
+    orders.length > 16 ||
+    (typeof finish !== 'boolean' && finish !== 'afterOrders')
+  )
     throw Error('Invalid plan');
   const token = (s: string) => typeof s === 'string' && s.length > 0 && s.length <= 128;
   return {

@@ -2,7 +2,7 @@ import { RallyOrders } from '../correspondence/RallyOrders';
 import { rallyTarget } from '@asl/content';
 import { httpsCallable } from 'firebase/functions';
 import type { Position } from '../correspondence/MovementQueue';
-import { movementEntry } from './movementEntry';
+import { movementEntry, matchControls, type MovementView } from './movementEntry';
 import { finishDrafts } from '../game/sweepDrafts';
 import { retireSetup, setupKey } from '../game/setupRecovery';
 import { refreshStaleGame } from '../diagnostics/gameRecovery';
@@ -455,9 +455,13 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const win = useWindowClose(matchId, match, session, mySide, now);
   // What the board shows (it may still be revealing results): the bar follows it, never the latest position ahead of it.
   const [report, setReport] = useState<ShownReport | null>(null);
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [rallyOpen, setRallyOpen] = useState('');
+  const [rallyNotice, setRallyNotice] = useState<{ key: string; message: string }>();
+  // A closed planner shows the confirmed board. Direct play is an explicit fallback
+  // for actions the queue cannot represent, never the default for a short move.
+  const [movementView, setMovementView] = useState<MovementView>();
   useEffect(() => {
-    if (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide)) setQueueOpen(false);
+    if (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide)) setMovementView(undefined);
   }, [session.state.phase, session.state.attacker, session.movement, mySide]);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
@@ -524,12 +528,12 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     }
   };
 
-  if (queueOpen && entry && mySide) {
+  if (entry && mySide && (movementView ? movementView === 'queue' : entry.autoOpen && !session.sending)) {
     return <Suspense fallback={<Splash text="Loading movement queue…" />}>
-      <MovementQueue matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
+      <MovementQueue normalBoard matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
         connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
         clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
-        signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setQueueOpen(false)} />
+        signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setMovementView('board')} />
     </Suspense>;
   }
   const target = mySide && match.status === 'active' && match.pace === 'daily' &&
@@ -537,17 +541,33 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     match.rulesetId === 'starter-kit' && match.recording && !session.state.result &&
     (session.state.phase !== 'RPh' || latest?.owner === session.state.attacker)
     ? rallyTarget(session.state, mySide, scenario.firstSide) : null;
-  const rallyOrders = target && mySide ? <RallyOrders key={JSON.stringify([user.uid,matchId,mySide,target])}
-    uid={user.uid} matchId={matchId} side={mySide} target={target} count={session.actionCount}
-    engine={session.engine} state={session.state} /> : undefined;
+  const rallyKey = JSON.stringify([user.uid, matchId, mySide, target]);
+  if (target && mySide && rallyOpen === rallyKey)
+    return <RallyOrders key={rallyKey} uid={user.uid} matchId={matchId} side={mySide} target={target} count={session.actionCount}
+      engine={session.engine} state={session.state} scenario={scenario} close={() => setRallyOpen('')} announce={(message) => setRallyNotice({ key: rallyKey, message })} />;
+  const rallyOrders = target && mySide ? <>
+    <button onClick={() => { setRallyNotice(undefined); setRallyOpen(rallyKey); }}>Prepare defender Rally</button>
+    {rallyNotice?.key === rallyKey && <small role="status">{rallyNotice.message}</small>}
+  </> : undefined;
+  const confirmedOnly = entry && movementView !== 'individual';
   const movementQueue = entry && !session.sending ? {
     pending: entry.pending,
-    button: <button className="primary" onClick={() => setQueueOpen(true)}>{entry.label}</button>,
+    button: <>
+      <button className="primary" onClick={() => setMovementView('queue')}>{entry.label}</button>
+      {!entry.pending && (confirmedOnly ? (
+        <details>
+          <summary>Actions outside the queue</summary>
+          <p>Use only for unsupported actions. Individual moves go straight to the match and cannot be withdrawn.</p>
+          <button onClick={() => setMovementView('individual')}>Enable individual actions</button>
+        </details>
+      ) : <p className="warn">Individual actions are sent immediately and cannot be withdrawn.</p>)}
+    </>,
   } : undefined;
+  const controls = matchControls(match, entry, movementView, session.act, undo, () => setMovementView('queue'));
 
   return (
     <>
-      <GameScreen rallyOrders={rallyOrders} movementQueue={movementQueue} scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), ...(entry?.pending ? { act: () => 'Finish the movement exchange first.', canUndo: false } : { canUndo: undo.canUndo, askUndo: undo.askUndo }), czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
+      <GameScreen rallyOrders={rallyOrders} movementQueue={movementQueue} scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), ...controls, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />
       <div className={`online-strip ${toMove && toMove === mySide && !session.sending ? 'mine' : ''} ${folded ? 'folded' : ''}`}>
         <StripFold folded={folded} onToggle={toggleFold} />
         {mySide ? (

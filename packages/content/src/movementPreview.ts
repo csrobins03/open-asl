@@ -7,10 +7,21 @@ interface Path {
   units: string[];
   path: string[];
   doubleTime: boolean;
+  assault?: boolean;
 }
 
 // Only simulate the mover's own snapshot. Never ask the server about hypothetical paths.
 export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
+  return projectMovement(engine, state, groups).labels;
+}
+
+// Leave the edited group in motion so the normal move wheel can plot its next step.
+export function projectMovement(
+  engine: Engine,
+  state: GameState,
+  groups: Path[],
+  editing?: number,
+) {
   const mover = state.attacker;
   const labels: string[] = [];
   let uncertain = false;
@@ -32,7 +43,8 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
   function pass() {
     if (engine.currentDecision(state)?.kind === 'firstFire' && act('defPass')) throw Error();
   }
-  for (const g of groups) {
+  for (const [index, g] of groups.entries()) {
+    if (editing !== undefined && index > editing) break;
     if (uncertain) {
       labels.push('Check after earlier moves');
       continue;
@@ -42,7 +54,13 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
     try {
       const active = moveState(engine.env(state));
       if (active && active.units.join() !== g.units.join()) throw Error();
-      let error = active ? null : act('move.start', { units: g.units, doubleTime: g.doubleTime });
+      let error = active
+        ? null
+        : act('move.start', {
+            units: g.units,
+            doubleTime: g.doubleTime,
+            ...(g.assault ? { assault: true } : {}),
+          });
       for (const to of g.path) {
         if (error) break;
         target = to;
@@ -55,7 +73,7 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
         summary = [...totals].join(' / ') + ' MF spent';
         pass();
       }
-      if (!error && moveState(engine.env(state))) {
+      if (index !== editing && !error && moveState(engine.env(state))) {
         error = act('move.end');
         if (!error) pass();
       }
@@ -69,7 +87,7 @@ export function previewPaths(engine: Engine, state: GameState, groups: Path[]) {
     }
     labels.push(summary);
   }
-  return labels;
+  return { labels, state: uncertain ? undefined : state };
 }
 
 export function previewSpecial(engine: Engine, state: GameState, commands: string[]) {

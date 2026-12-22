@@ -3,15 +3,18 @@ import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from 'fir
 import type { Action, GameState, LoggedEvent } from '@asl/engine';
 import { engineFor } from '@asl/content';
 import type { ScenarioDef } from '@asl/rules';
-import { COL, PUBLIC_VIEWER, type ViewDoc, type ViewStepDoc } from '@asl/platform';
+import { queuedRallyReason, COL, PUBLIC_VIEWER, type ViewDoc, type ViewStepDoc } from '@asl/platform';
 import { api, db, errorOf } from '../firebase';
 import { recordError } from '../diagnostics/errorLog';
 import { useOnlineExtras } from './onlineExtras';
 import type { Session } from './session';
 import { emptyBook, noteView, rebuildBook, type LastSeenBook } from './lastSeen';
 import { t } from '../i18n';
+import { toDate } from '../ui/time';
+import { rallyEndAt, type OnlineStep } from './rallyEndAt';
 
 export interface OnlineSession extends Session {
+  rallyEndAt?: number;
   movement?: ViewDoc['movement'];
   mySide: string | null;
   /** The position has been received at least once; before that the board shows the empty map. */
@@ -48,7 +51,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
   const viewer = viewAs ?? PUBLIC_VIEWER;
   const [movement, setMovement] = useState<ViewDoc['movement']>();
   const [view, setView] = useState<View | null>(null);
-  const [steps, setSteps] = useState<Map<number, { side: string; events: LoggedEvent[] }>>(new Map());
+  const [steps, setSteps] = useState<Map<number, OnlineStep>>(new Map());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [outstanding, setOutstanding] = useState(0);
@@ -79,16 +82,17 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
       query(collection(db, COL.matches, matchId, COL.views, viewer, COL.steps), orderBy('seq', 'desc'), limit(LOG_WINDOW)),
       (snap) => {
         setSteps((cur) => {
-          const next = new Map<number, { side: string; events: LoggedEvent[] }>();
+          const next = new Map<number, OnlineStep>();
           for (const d of snap.docs) {
             const s = d.data() as ViewStepDoc;
             const existing = cur.get(s.seq);
-            if (existing) { next.set(s.seq, existing); continue; }
+            const at = toDate(s.at)?.getTime();
+            if (existing && existing.at === at) { next.set(s.seq, existing); continue; }
             const events = JSON.parse(s.json) as LoggedEvent[];
             // Attach display metadata without inserting an event or changing replay numbering.
-            if (s.automaticReason && events[0]) Object.assign(events[0], { automaticSide: s.side });
+            if (s.automaticReason && events[0]) Object.assign(events[0], { automaticSide: s.side, queuedRally: s.automaticReason === queuedRallyReason });
             if (s.rallyNotes && events.length) Object.assign(events[events.length - 1]!, { rallyNotes: s.rallyNotes });
-            next.set(s.seq, { side: s.side, events });
+            next.set(s.seq, { side: s.side, events, at, automatic: !!s.automaticReason });
           }
           return next;
         });
@@ -155,7 +159,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
             const res = await api('submitAction', { matchId, seq, action: full });
             if (res.step) {
               const step = res.step;
-              setSteps((cur) => (cur.has(step.seq) ? cur : new Map(cur).set(step.seq, { side: mySide, events: JSON.parse(step.eventsJson) as LoggedEvent[] })));
+              setSteps((cur) => (cur.has(step.seq) ? cur : new Map(cur).set(step.seq, { side: mySide, automatic: false, events: JSON.parse(step.eventsJson) as LoggedEvent[] })));
               takeView({ seq: step.seq, state: JSON.parse(step.stateJson) as GameState });
             }
           } catch (e) {
@@ -219,6 +223,7 @@ export function useOnlineGame(matchId: string, scenario: ScenarioDef, mySide: st
     sending: outstanding > 0,
     sendError,
     loadError,
+    rallyEndAt: view && mySide ? rallyEndAt(view.state, mySide, steps.get(view.seq), steps.get(view.seq - 1)) : undefined,
     lastSide,
     ...(book ? { lastSeen: book.book } : {}),
     ...extras,

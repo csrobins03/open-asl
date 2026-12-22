@@ -1,17 +1,18 @@
-import { useEffect, useState, useRef } from 'react';
+import { useMemo, useEffect, useState, useRef } from 'react';
 import { httpsCallable } from 'firebase/functions';
 import {
   parseRally,
-  rallyFields,
   rallyHex,
   type RallyPlan,
   type RallyType,
   type SavedRally,
 } from '@asl/content';
 import type { Engine, GameState } from '@asl/engine';
-import { defOf, isWeaponDef } from '@asl/rules';
+import type { ScenarioDef } from '@asl/rules';
 import { functions, errorOf } from '../firebase';
-import { Modal } from '../ui/Modal';
+import { GameScreen } from '../GameScreen';
+import { hexNamer, pieceLabel } from '../game/describe';
+import { defenderRallyView, rallyPlanningSession } from './rallyPlanning';
 import { openDraft } from './drafts';
 
 const labels: Record<RallyType, string> = {
@@ -34,19 +35,10 @@ interface Props {
   state: GameState;
   count: number;
   target: string;
+  scenario: ScenarioDef;
 }
-export function RallyOrders(props: Props) {
-  const [open, setOpen] = useState(false);
-  const [notice, announce] = useState('');
-  return (
-    <>
-      <button onClick={() => setOpen(true)}>Prepare defender Rally</button>
-      {notice && <small role="status">{notice}</small>}
-      {open && <Editor {...props} close={() => setOpen(false)} announce={announce} />}
-    </>
-  );
-}
-function Editor({
+export function RallyOrders({
+  scenario,
   uid,
   matchId,
   side,
@@ -61,9 +53,6 @@ function Editor({
   const [plan, setPlan] = useState<RallyPlan>({ orders: [], finish: true });
   const [error, report] = useState('');
   const [busy, setBusy] = useState(false);
-  const [hex, pick] = useState('');
-  const [type, choose] = useState<RallyType>('rally.rally');
-  const [ids, select] = useState<string[]>([]);
   const slot = useRef<ReturnType<typeof openDraft<RallyPlan>> | null>(null);
   const unsaved = useRef(false);
   const call = httpsCallable<Record<string, unknown>, SavedRally>(functions, 'correspondenceRally');
@@ -117,7 +106,14 @@ function Editor({
     }
     setBusy(true);
     try {
-      await call({ matchId, count, kind: 'save', revision: saved?.revision, target, plan: next });
+      await call({
+        matchId,
+        count,
+        kind: 'save',
+        revision: saved?.revision,
+        target,
+        plan: { ...next, finish: next.finish ? 'afterOrders' : false },
+      });
       slot.current.clear();
       announce(next.orders.length ? 'Rally orders submitted.' : 'Rally orders withdrawn.');
       close();
@@ -126,183 +122,106 @@ function Editor({
       setBusy(false);
     }
   }
-  const own = Object.values(state.pieces).filter((p) => p.side === side && rallyHex(state, p.id));
-  const hexes = [...new Set(own.map((p) => rallyHex(state, p.id)!))].sort();
-  const fields = rallyFields[type];
+  const preview = useMemo(() => defenderRallyView(state, side, target), [state, side, target]);
+  const session = rallyPlanningSession(engine, preview, plan.orders, (orders) => {
+    if (!saved || busy) return 'Wait for Rally orders to load.';
+    edit({ ...plan, orders });
+    return null;
+  });
+  function back() {
+    if (!busy && (!unsaved.current || window.confirm('Discard unsaved edits?'))) close();
+  }
+  const env = engine.env(preview);
+  const hexLabel = hexNamer(env);
   const name = (id: string) =>
     id === 'ma'
       ? 'Main armament'
-      : (state.pieces[id]?.defId ?? 'Missing counter') + ' (' + id + ')';
-  const complete = fields.every((_, i) => ids[i]) && new Set(ids).size === fields.length;
+      : state.pieces[id]
+        ? pieceLabel(env, state.pieces[id])
+        : 'Missing counter';
   const invalid = plan.orders.some((g) =>
     g.ids.some((id) => id !== 'ma' && rallyHex(state, id) !== g.hex),
   );
-  const types = (Object.keys(labels) as RallyType[]).filter((t) =>
-    t === 'vehicle.repair'
-      ? ['asl-sk3', 'asl-sk4'].includes(state.rulesetId)
-      : !['rally.deploy', 'rally.recombine'].includes(t) || state.rulesetId === 'asl-sk4',
-  );
-  return (
-    <Modal
-      title={'Defender Rally · Turn ' + target}
-      onClose={
-        busy
-          ? undefined
-          : () => {
-              if (!unsaved.current || window.confirm('Discard unsaved edits?')) close();
-            }
-      }
-    >
-      <div style={{ overflowY: 'auto', maxHeight: '65vh', padding: '1rem' }}>
-        <p>
-          Private orders run after the attacker finishes Rally. Each order must still be legal in
-          its original hex. Orders for eliminated counters and tasks already completed are skipped.
-          Check your private log for reasons. Moved counters or unresolved decisions require manual play.
+  const panel = (
+    <div>
+      <h2>Defender Rally · Turn {target}</h2>
+      <p className="hint">
+        Right-click a hex or counter to queue a Rally action. No rolls or counter changes occur
+        here. Submitted orders run in order after the attacker finishes Rally.
+      </p>
+      {!saved && !error && <p role="status">Loading orders…</p>}
+      {error && (
+        <p role="alert" className="warn">
+          {error}
         </p>
-        {error && (
-          <p role="alert" className="warn">
-            {error}
-          </p>
-        )}
-        {saved && (
-          <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
-            <p>{saved.orders.length} submitted · Edits stay on this device until submitted.</p>
-            <div className="buttons">
-              <select
-                aria-label="Rally hex"
-                value={hex}
-                onChange={(e) => {
-                  pick(e.target.value);
-                  select([]);
-                }}
-              >
-                <option value="">Choose hex</option>
-                {hexes.map((h) => (
-                  <option key={h}>{h}</option>
-                ))}
-              </select>
-              <select
-                aria-label="Order"
-                value={type}
-                onChange={(e) => {
-                  choose(e.target.value as RallyType);
-                  select([]);
-                }}
-              >
-                {types.map((t) => (
-                  <option key={t} value={t}>
-                    {labels[t]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {hex &&
-              fields.map((field, i) => {
-                const weapons = field === 'sw' || field === 'weapon';
-                const candidates = Object.values(state.pieces).filter((p) => {
-                  if (
-                    rallyHex(state, p.id) !== hex ||
-                    (p.side !== side &&
-                      !(type === 'rally.recover' && weapons && p.loc.kind === 'hex'))
-                  )
-                    return false;
-                  const def = defOf(engine, p);
-                  if (weapons)
-                    return (
-                      isWeaponDef(def) &&
-                      (type === 'rally.recover' ? p.loc.kind === 'hex' : p.loc.kind === 'held')
-                    );
-                  return field === 'vehicle'
-                    ? def.kind === 'vehicle'
-                    : field === 'leader'
-                      ? def.kind === 'leader'
-                      : ['squad', 'hs', 'crew', 'leader'].includes(def.kind);
-                });
-                return (
-                  <label key={field} style={{ display: 'block', marginTop: 8 }}>
-                    {field === 'sw' ? 'Weapon' : field === 'to' ? 'Recipient' : field}
-                    <select
-                      style={{ width: '100%' }}
-                      value={ids[i] ?? ''}
-                      onChange={(e) => {
-                        const copy = ids.slice();
-                        copy[i] = e.target.value;
-                        select(copy);
+      )}
+      {saved && (
+        <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
+          <p>{saved.orders.length} submitted · Edits stay on this device until submitted.</p>
+          <p role="status">{plan.orders.length} / 16 queued</p>
+          <ol>
+            {plan.orders.map((g, i) => (
+              <li key={i} style={{ overflowWrap: 'anywhere' }}>
+                {hexLabel(g.hex)} · {labels[g.type]} · {g.ids.map(name).join(' → ')}
+                <div className="buttons">
+                  {i > 0 && (
+                    <button
+                      onClick={() => {
+                        const orders = plan.orders.slice();
+                        orders.splice(i - 1, 0, ...orders.splice(i, 1));
+                        edit({ ...plan, orders });
                       }}
                     >
-                      <option value="">Choose counter</option>
-                      {field === 'weapon' && <option value="ma">Main armament</option>}
-                      {candidates.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {name(p.id)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                );
-              })}
-            <button
-              disabled={!hex || !complete || plan.orders.length >= 16}
-              onClick={() => {
-                edit({ ...plan, orders: [...plan.orders, { type, ids, hex }] });
-                select([]);
-              }}
-            >
-              Add order
-            </button>
-            <ol>
-              {plan.orders.map((g, i) => (
-                <li key={i} style={{ overflowWrap: 'anywhere' }}>
-                  {g.hex} · {labels[g.type]} · {g.ids.map(name).join(' → ')}
-                  <div className="buttons">
-                    {i > 0 && (
-                      <button
-                        onClick={() => {
-                          const orders = plan.orders.slice();
-                          orders.splice(i - 1, 0, ...orders.splice(i, 1));
-                          edit({ ...plan, orders });
-                        }}
-                      >
-                        Earlier
-                      </button>
-                    )}
-                    <button
-                      onClick={() =>
-                        edit({ ...plan, orders: plan.orders.filter((_, j) => i !== j) })
-                      }
-                    >
-                      Remove
+                      Earlier
                     </button>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            {invalid && <p className="warn">Remove orders for missing or moved counters.</p>}
-            <label>
-              <input
-                type="checkbox"
-                checked={plan.finish}
-                onChange={(e) => edit({ ...plan, finish: e.target.checked })}
-              />{' '}
-              Finish if no decisions remain
-            </label>
-            <div className="buttons">
-              <button
-                className="primary"
-                disabled={invalid || !plan.orders.length}
-                onClick={() => submit(plan)}
-              >
-                Submit orders
-              </button>
-              {!!saved.orders.length && (
-                <button onClick={() => submit({ orders: [], finish: true })}>
-                  Withdraw orders
-                </button>
-              )}
-            </div>
-          </fieldset>
-        )}
-      </div>
-    </Modal>
+                  )}
+                  <button
+                    onClick={() => edit({ ...plan, orders: plan.orders.filter((_, j) => i !== j) })}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {invalid && <p className="warn">Remove orders for missing or moved counters.</p>}
+          <label>
+            <input
+              type="checkbox"
+              checked={!!plan.finish}
+              onChange={(e) => edit({ ...plan, finish: e.target.checked })}
+            />{' '}
+            End Rally after queued orders
+          </label>
+          <p className="hint">
+            {plan.finish
+              ? 'Skip remaining optional actions. A required decision or invalid order still pauses play.'
+              : 'Return control to me after these orders.'}
+          </p>
+          <div className="buttons">
+            <button
+              className="primary"
+              disabled={invalid || !plan.orders.length}
+              onClick={() => submit(plan)}
+            >
+              Submit orders
+            </button>
+            {!!saved.orders.length && (
+              <button onClick={() => submit({ orders: [], finish: true })}>Withdraw orders</button>
+            )}
+          </div>
+        </fieldset>
+      )}
+    </div>
+  );
+  return (
+    <GameScreen
+      scenario={scenario}
+      session={session}
+      viewKey={matchId}
+      quitLabel="Back to match"
+      onQuit={back}
+      rallyPlanner={panel}
+    />
   );
 }

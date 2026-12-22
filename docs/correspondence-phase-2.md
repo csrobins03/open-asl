@@ -7,14 +7,22 @@ Draft for the opt-in, unranked Starter Kit pilot. These findings describe the so
 
 In a friendly Starter Kit correspondence match, open **Orders → Prepare defender Rally** during your Advance or Close Combat phase. You can also plan while the other player handles the next attacker Rally. Check the turn number before submitting.
 
-1. Pick the hex, order and counters. Add up to 16 orders. Use **Earlier** or **Remove** to change the sequence. The list offers candidate counters. The engine decides legality when the order runs.
-2. Leave **Finish if no decisions remain** checked to allow an empty Rally to finish. Clear it to take over after the queued actions. An unresolved choice or hidden information can still require a handoff.
+1. Right-click a hex or counter and choose a normal Rally action. It appears in the side queue without moving a counter or rolling dice. **Rally all** adds one order per eligible unit. Use **Earlier** or **Remove** to revise up to 16 orders. The menu uses the current board. If a choice requires an earlier order to succeed, leave it for manual play.
+2. **End Rally after queued orders** is checked by default. It authorizes **Done** after the queue and declines any remaining optional actions, including transfers back to previous holders. Clear it to take over after the queued actions. A mandatory decision or invalid order still stops execution. Plans submitted under the previous checkbox keep the empty-Rally condition until resubmitted.
 3. Choose **Submit orders** before going offline. A local edit does not replace the submitted plan until you submit again. **Withdraw orders** cancels the submitted plan. Both require the current server revision.
 4. When the attacker finishes Rally, the server executes the valid orders in order, including authorized rolls. It skips orders involving confirmed losses, including a lost leader, destroyed weapons and wrecks. It also skips unnecessary repairs, rallies of unbroken units and transfers to the current holder. Each skip appears only in the defender’s log with the order number, hex and reason. A displaced counter, an unexplained missing record, another illegal action or an unexpected decision stops execution for manual review. Completed actions stay in the normal match history. The remaining instructions are discarded. Continue manually from that position.
 
-For a quick check, invite a second player to friendly correspondence on Demo Crossroads. While the Americans have the first Rally decision, the German player can queue a weapon transfer at yP5 from the squad to the leader. Clear the finish checkbox, submit and disconnect the German player. Finish the American Rally and reconnect as Germany. Check that the leader holds the weapon and Germany still has Rally control. Repeat with withdrawal to verify the squad keeps the weapon.
+For a quick check, invite a second player to friendly correspondence on Demo Crossroads or set `RALLY=1` on the [normal match seed command](#normal-match-interface). While the Americans have the first Rally decision, the German player can right-click P5, choose **Pass item…** and queue the LMG transfer from the squad to the 8-1 leader. Clear the finish checkbox, submit and disconnect the German player. Finish the American Rally and reconnect as Germany. Check that the leader holds the weapon and Germany still has Rally control. Repeat with withdrawal to verify the squad keeps the weapon.
+
+To test the checked option, queue the P5 LMG transfer and transfer the P6 DC to
+the 4-6-7. Submit with **End Rally after queued orders** checked. Once the Americans
+finish Rally, verify both transfers and American Prep Fire without a German prompt.
 
 Local drafts use the seven-day orders slot for the signed-in seat and target turn. Submitted plans live under the server-only correspondence collection. They are consumed in the action transaction and cleared on match completion or abandonment. The referee publishes each executed action through normal viewer redaction. A stale submission cannot replace newer orders.
+
+### Undo an accidental Rally finish
+
+In a friendly daily Starter Kit match, choose **Undo** after **Done** to reopen your Rally. Both seats return to the previous decision. An automatic empty defender pass made with that finish also rolls back. Earlier Rally actions stand. A later action, dice result or executed defender order closes this opportunity. Tables using the hidden-information room are excluded. Movement queues use their own withdrawal controls.
 
 ## Rally rules to verify before automation
 
@@ -30,10 +38,14 @@ not confirmed defects in [the Rally module](../packages/rules/src/sk1/rally.ts).
 | RPh-03 | **Sequencing** (§3.1a–h). The booklet orders the steps and specifies attacker first where applicable. The engine groups decisions by player. Can the defender still recover a weapon before seeing the attacker's repair roll? Test that case before batching decisions. Vehicle Shock is step (g) outside the infantry pilot. Marker removal is (h). |
 | RPh-04 | **Pinned units** (§§3.1d, 3.7 and Good Order glossary). Advance expressly requires unpinned units. Rally specifies Good Order. The engine requires both in either phase. Can a unit actually be pinned at the transfer step in a supported scenario? |
 
-Keep uncertain cases manual. In particular, distinguish a player declining a legal transfer
-under a standing order from the engine proving that no transfer exists. For a transfer-only
-order, ask again if any other optional action becomes available. Test a newly rallied leader
-who can rally others and a voluntary DM choice at the end of Rally before declaring a side done.
+The Starter Kit engine gives the attacker the first Rally decision. Once the attacker
+finishes, the defender acts. Within each seat's Rally, the engine checks each action
+against the current position without advancing through a fixed sequence of substeps.
+For example, the [Rally tests](../packages/rules/test/rally.test.ts) allow a leader to
+recover a weapon after self-rallying. The queue preserves the submitted order.
+An explicit instruction to finish declines optional actions even when an earlier
+order made one available. Without that instruction, a new choice such as a newly
+rallied leader helping another unit remains with the player.
 
 ## Which decisions can the server skip?
 
@@ -240,7 +252,9 @@ Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
 
 ### Normal match interface
 
-The current match entry opens the prototype queue. Before live-style playtesting, use the normal board to select firers, weapons and targets. Keep the exhaustive action buttons confined to development exercises. Play movement, shots, dice and results through the existing match effects as each seat receives its events. Respect animation settings, hide unrevealed events and avoid playing an event twice on refresh or commit.
+Infantry planning uses the normal board. The draft stays on the mover's device until sent.
+Defensive review still uses the prototype buttons and text results. Normal selection of
+firers and weapons, animations and result playback are scheduled for the next milestone.
 
 Start `pnpm dev` at the repository root. In another terminal at the root, create two emulator accounts and a daily match.
 
@@ -254,11 +268,25 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
 
 Sign in at http://127.0.0.1:5173/login in separate browser profiles with the two emails and password `password`. Open the same printed match URL in both. Substitute `sk2`, `sk3` or `sk4` for another fixture.
 
-1. In Orders, choose **Plan movement queue**. On SK1 select K8, add the American squad, plot L8, finish the path and send. The server checks the submitted path.
+1. The mover starts in the queue automatically. On Crossroads, right-click K8, choose **Move**, click L8 and choose **Send queue**. A single step can be sent directly from the editor. **Finish path** lets you add another group before sending. Use **Move as…** for Assault Movement or Double Time.
 2. The defender's private view offers **Review incoming movement** automatically. Open review and pass through the queued movement.
 3. As mover, reveal the response, accept the exchange and return to the match. Check the squad at L8.
 
+Before the defender opens review, **Withdraw queue** restores the entire draft. Once review opens, **Request withdrawal** requires consent and closes on the first defensive decision. For an accidental Rally finish, see [Undo](#undo-an-accidental-rally-finish).
+
 While an exchange is pending, use the queue controls to finish it. Each seat receives status changes through its existing view listener. Spectators receive no queue notices. The ordinary board shows committed moves only.
+
+To test a stack, left-click M9 and untick one squad in the stack list before
+right-clicking M9. Move the selected squad to M8 and finish its path. Plot the
+other squad to N9. Choose **Earlier** on the second row. Check for both numbers
+at M9 and match the colored routes to the list. Choose **Edit path** on the
+first row to see the second squad back at M9. Click a hex in the path to trim
+it, then **Cancel edits** to restore it. To move both squads together, remove
+both rows and select the full stack. Carried weapons stay with their squads.
+
+An uncertain step such as residual fire stops the MF estimate. The queue
+editor can still record intentions beyond that point. Choose **Back to match** to end the phase or inspect the confirmed position. Use **Actions outside the queue** only
+for actions the queue cannot represent. These commit immediately without withdrawal.
 
 ### Two-player browser exercise
 

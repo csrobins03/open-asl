@@ -12,6 +12,7 @@ export interface Group {
   path: string[];
   commands?: string[];
   doubleTime: boolean;
+  assault?: boolean;
 }
 export type Order = 'declineRecovery' | 'declineRepair' | 'declineTransfer' | 'keepDM';
 export interface Frame {

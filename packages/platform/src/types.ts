@@ -282,6 +282,8 @@ export interface UndoRequest {
   at: Timestamp;
 }
 
+export const queuedRallyReason = 'End Rally after queued orders';
+
 /** matches/{matchId}/actions/{seq}: a recorded player action, JSON-encoded. */
 export interface MatchActionDoc {
   automaticReason?: string;
@@ -466,7 +468,7 @@ export interface Callables extends SeasonCallables {
   /** Full ASL: either seat, once a window's fixed time is up; the server plays its one recorded answer. */
   closeWindow: { req: { matchId: string }; res: { seq: number } };
   /** Ask the opponent to take back your last action, which must be the last one recorded (`seq`). */
-  requestUndo: { req: { matchId: string; seq: number }; res: { id: string } };
+  requestUndo: { req: { matchId: string; seq: number; rallyEndAt?: number }; res: { id: string } };
   /** Withdraw your pending undo request and play on. */
   cancelUndo: { req: { matchId: string }; res: void };
   /** The opponent's answer to a pending undo request; allowing it removes the action from the recording. */

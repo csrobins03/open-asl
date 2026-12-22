@@ -51,6 +51,10 @@ it('labels automatic Rally passes without changing the replay event sequence', (
   Object.assign(events[0]!, { automaticSide: 'ge' });
   const lines = describeEvents(f.engine.env(f.state), events);
   expect(lines.filter((l) => l.text.includes('no legal Rally action'))).toHaveLength(1);
+  Object.assign(events[0]!, { queuedRally: true });
+  const ordered = describeEvents(f.engine.env(f.state), events);
+  expect(ordered.some((l) => l.text.includes('ended Rally as ordered'))).toBe(true);
+  expect(ordered.some((l) => l.text.includes('no legal Rally action'))).toBe(false);
   expect(events.map((e) => e.seq)).toEqual(original);
 });
 

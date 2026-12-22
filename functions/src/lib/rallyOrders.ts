@@ -90,7 +90,28 @@ export function executeRally(
       return pause();
     }
   }
-  if (plan.finish && engine.currentDecision(state)?.owner === side)
+  const decision = engine.currentDecision(state);
+  if (
+    !plan.finish ||
+    !plan.orders.length ||
+    state.result ||
+    state.phase !== 'RPh' ||
+    decision?.kind !== 'phase' ||
+    decision.owner !== side
+  )
+    return steps;
+  if (plan.finish === true) {
     steps.push(...automaticPasses(engine, state, plan.runtime));
+    return steps;
+  }
+  // The player chose Done in advance. Respect the same blockers as manual Done.
+  const action = { type: 'endPhase', side, decisionId: decision.id };
+  try {
+    if (engine.validate(state, action)) return steps;
+    const transition = engine.submit(state, action);
+    if (!transition.state.result) steps.push({ action, transition });
+  } catch {
+    note?.(steps.length, 'Could not finish Rally. Continue manually.');
+  }
   return steps;
 }

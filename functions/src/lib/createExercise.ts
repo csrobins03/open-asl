@@ -12,6 +12,7 @@ export async function createExercise(
   id: string,
   kit: string,
   seats: Record<string, { uid: string; displayName: string }>,
+  phase: 'RPh' | 'MPh' = 'MPh',
 ) {
   const { scenario } = queueExercise(kit);
   const runtimeId = runtimeManifest.currentId;
@@ -20,7 +21,7 @@ export async function createExercise(
   const { engine, state } = runtimes.registry.runtime(runtimeId).create(scenario, seed);
   const f = new FixtureBuilder(engine, state);
   while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
-  f.until('MPh');
+  f.until(phase);
   const count = f.actions.length;
   const ref = db.collection(COL.matches).doc(id);
   batch.create(ref, {

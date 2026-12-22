@@ -68,6 +68,7 @@ it('refuses malformed, stale and impossible routes before opening review', () =>
 });
 it('keeps every unrevealed frame private and reproduces individual all-pass movement', () => {
   expect(provisional(sent, 'ge')).toEqual([]);
+  expect(plan.schedule.frames).toHaveLength(15);
   expect(JSON.stringify(project(opened, 'b'))).not.toMatch(/private-|yM8|yO7/);
   let j = opened;
   for (const frame of plan.schedule.frames) {
@@ -247,4 +248,11 @@ it('only pauses for an increase that meets the residual threshold', () => {
   expect(pauseBefore(marked(4), 'yN7', settings, marked(2))).toBe(true);
   expect(pauseBefore(marked(4), 'yN7', settings, marked(4))).toBe(false);
   expect(pauseBefore(marked(2), 'yN7', settings, marked(1))).toBe(false);
+});
+
+it('preserves Assault Movement in the referee start action', () => {
+  const route = { ...groups[0]!, doubleTime: false, assault: true, path: ['yL8'] };
+  const frame = planMovement(game, 'am', [route]).schedule.frames[0]!;
+  expect(frame.actions[0]).toMatchObject({ type: 'move.start', assault: true });
+  expect(() => planMovement(game, 'am', [{ ...route, doubleTime: true }])).toThrow();
 });

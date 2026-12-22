@@ -1,6 +1,8 @@
-import { logLabel, pathLabel, pathArrows, plannedBoard, stepLabel } from './paths';
+import { planningSession, type Group } from './planningSession';
+import { GameScreen } from '../GameScreen';
+import { queueOverlay, logLabel, pathLabel, plannedBoard, stepLabel } from './paths';
 import { specialHex, validCommands } from '@asl/content';
-import { previewPaths, previewSpecial, specialLabel } from '@asl/content';
+import { projectMovement, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { moveState, type ScenarioDef } from '@asl/rules';
@@ -36,14 +38,7 @@ function defenseLabel(type: string, details: Record<string, unknown>, board?: Ga
   }
   return parts.join(' · ');
 }
-type Group = {
-  commands?: string[];
-  id: string;
-  units: string[];
-  from: string;
-  path: string[];
-  doubleTime: boolean;
-};
+
 export type Position = {
   exerciseRun?: string;
   handoff?: Handoff;
@@ -99,6 +94,7 @@ function draft(matchId: string, uid: string, v: Position) {
             !g.id ||
             typeof g.from !== 'string' ||
             typeof g.doubleTime !== 'boolean' ||
+            (g.assault !== undefined && typeof g.assault !== 'boolean') ||
             !Array.isArray(g.units) ||
             !g.units.length ||
             g.units.length > 12 ||
@@ -123,6 +119,7 @@ const describe = (g: Group) =>
   ' · ' +
   pathLabel(g);
 interface Props {
+  normalBoard?: boolean;
   matchId: string;
   seat: string;
   scenario: ScenarioDef;
@@ -139,6 +136,7 @@ interface Props {
   clock?: string;
 }
 export default function MovementQueue({
+  normalBoard,
   matchId,
   seat,
   scenario,
@@ -221,7 +219,11 @@ export default function MovementQueue({
       }
       show(v);
     } catch (e) {
-      notify((e as Error).message);
+      if (kind === 'withdraw' || kind === 'requestWithdrawal') {
+        notify(
+          'Could not withdraw the queue. Refresh this seat. Once the defender acts, withdrawal closes.',
+        );
+      } else notify((e as Error).message);
     } finally {
       pending.current = false;
       setBusy(false);
@@ -247,6 +249,7 @@ export default function MovementQueue({
     notify(unsaved.current ? unavailable : '');
     setHandoff(policy);
     setGroups(next);
+    return true;
   }
   const board = view?.snapshot?.state ?? view?.confirmedBoard;
   const mover = board?.attacker === seat;
@@ -312,9 +315,11 @@ export default function MovementQueue({
         : undefined,
     [board, mover, special, groups, idle, view?.stage, editingIndex],
   );
-  const feedback = useMemo(
+  const preview = useMemo(
     () =>
-      idle && mover && board && !groups[0]?.commands ? previewPaths(engine, board, groups) : [],
+      idle && mover && board && !groups[0]?.commands
+        ? projectMovement(engine, board, groups)
+        : undefined,
     [idle, mover, engine, board, groups],
   );
   const orders = useMemo(
@@ -328,53 +333,30 @@ export default function MovementQueue({
         : null,
     [idle, mover, board, engine, special, groups.length],
   );
-  return (
-    <main className="correspondence">
-      <section style={{ position: 'relative' }}>
-        {board && (
-          <BoardView
-            state={idle && special && orders ? orders.state : (projected ?? board)}
-            statics={statics}
-            placements={placements}
-            overlay={
-              mover
-                ? {
-                    ...(idle && selected
-                      ? {
-                          selectedHex: selected.path.at(-1) ?? selected.from,
-                          selectedPieces: new Set(selected.units),
-                        }
-                      : {}),
-                    arrows: special
-                      ? orders?.steps
-                      : pathArrows(idle && selected ? [selected] : groups),
-                  }
-                : view?.prompt
-                  ? { selectedHex: view.prompt }
-                  : {}
-            }
-            animate={false}
-            onHexClick={(hex) => {
-              if (!idle || !mover || busy) return;
-              if (!selected) choose(hex);
-              else edit(groups.map((g) => (g === selected ? { ...g, path: [...g.path, hex] } : g)));
-            }}
-          />
-        )}
-      </section>
+
+  const routes = useMemo(() => queueOverlay(groups, editingIndex), [groups, editingIndex]);
+  const plan = useMemo(
+    () =>
+      normalBoard && idle && mover && board && !special && !needsCurrent
+        ? editingIndex === undefined
+          ? preview?.state
+          : projectMovement(engine, board, groups, editingIndex).state
+        : undefined,
+    [preview, normalBoard, idle, mover, board, special, needsCurrent, engine, groups, editingIndex],
+  );
+  function close() {
+    if (
+      !busy &&
+      (!unsaved.current ||
+        window.confirm('This draft could not be saved. Leave and discard these edits?'))
+    )
+      onClose?.();
+  }
+  function renderPanel() {
+    return (
       <aside>
         {onClose && (
-          <button
-            className="ghost"
-            disabled={busy}
-            onClick={() => {
-              if (
-                !unsaved.current ||
-                window.confirm('This draft could not be saved. Leave and discard these edits?')
-              )
-                onClose();
-            }}
-          >
+          <button className="ghost" disabled={busy} onClick={close}>
             Back to match
           </button>
         )}
@@ -503,10 +485,12 @@ export default function MovementQueue({
                         <>
                           <p>
                             {selected
-                              ? 'Choose a hex below to keep the path up to that point. Click the board to add steps.'
-                              : sampleFor
-                                ? 'Select a starting hex to add infantry or load a sample.'
-                                : 'Select a starting hex to add infantry. Use the match board for individual actions.'}
+                              ? 'Click the board to add steps or a hex below to trim. Send now to end this move here, or finish the path to add another group.'
+                              : plan
+                                ? 'Right-click infantry for Move or Move as… (Assault or Double Time). Left-click first to pick squads in the stack list. Send even a single step for review. Use Back to match to end the phase.'
+                                : sampleFor
+                                  ? 'Select a starting hex to add infantry or load a sample.'
+                                  : 'Select a starting hex to add infantry. Use the match board for individual actions.'}
                           </p>
                           {selected ? (
                             <div ref={editor}>
@@ -522,7 +506,7 @@ export default function MovementQueue({
                                   </button>
                                 ))}
                               </div>
-                              {!(ongoing && selected === groups[0]) && (
+                              {!selected.assault && !(ongoing && selected === groups[0]) && (
                                 <button
                                   onClick={() =>
                                     edit(
@@ -546,7 +530,7 @@ export default function MovementQueue({
                               <button disabled={!selected.path.length} onClick={() => trimPath(0)}>
                                 Clear path
                               </button>
-                              {original?.id === selected.id && (
+                              {original?.id === selected.id ? (
                                 <button
                                   onClick={() => {
                                     edit(groups.map((g) => (g === selected ? original : g)));
@@ -554,6 +538,14 @@ export default function MovementQueue({
                                   }}
                                 >
                                   Cancel edits
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    if (edit(groups.filter((g) => g !== selected))) select('');
+                                  }}
+                                >
+                                  Cancel path
                                 </button>
                               )}
                               <button onClick={() => select('')}>Finish path</button>
@@ -586,6 +578,7 @@ export default function MovementQueue({
                                     units: ongoing.units,
                                     path: [],
                                     doubleTime: ongoing.doubleTime,
+                                    ...(ongoing.assault ? { assault: true } : {}),
                                   },
                                   ...groups.filter(
                                     (g) => !g.units.some((id) => ongoing.units.includes(id)),
@@ -717,8 +710,14 @@ export default function MovementQueue({
                     </article>
                   ) : (
                     <article key={g.id}>
-                      {i + 1}. {describe(g)}
-                      {feedback[i] && <span> · {feedback[i]}</span>}
+                      <span
+                        style={{ color: '#' + routes.palette[i]!.toString(16).padStart(6, '0') }}
+                      >
+                        {i + 1}.
+                      </span>{' '}
+                      {describe(g)}
+                      {g.assault && ' · Assault Move'}
+                      {preview?.labels[i] && <span> · {preview?.labels[i]}</span>}
                       {g.doubleTime && (
                         <span>
                           {' '}
@@ -782,6 +781,69 @@ export default function MovementQueue({
             </p>
           ))}
       </aside>
+    );
+  }
+  if (plan) {
+    const session = planningSession(engine, plan, selected, (group) => {
+      if (pending.current) return 'Updating…';
+      if (group) {
+        const saved = edit(
+          selected ? groups.map((g) => (g === selected ? group : g)) : [...groups, group],
+        );
+        if (!saved) return 'Could not update this draft.';
+      }
+      select(group?.id ?? '');
+      return null;
+    });
+    return (
+      <GameScreen
+        scenario={scenario}
+        session={session}
+        viewKey={matchId}
+        quitLabel="Back to match"
+        onQuit={close}
+        movementQueue={{
+          pending: true,
+          button: <div className="correspondence queue-panel">{renderPanel()}</div>,
+          plan: routes,
+        }}
+      />
+    );
+  }
+  return (
+    <main className="correspondence">
+      <section style={{ position: 'relative' }}>
+        {board && (
+          <BoardView
+            state={idle && special && orders ? orders.state : (projected ?? board)}
+            statics={statics}
+            placements={placements}
+            overlay={
+              mover
+                ? {
+                    ...(idle && selected
+                      ? {
+                          selectedHex: selected.path.at(-1) ?? selected.from,
+                          selectedPieces: new Set(selected.units),
+                        }
+                      : {}),
+                    badges: special ? [] : routes.badges,
+                    arrows: special ? orders?.steps : routes.arrows,
+                  }
+                : view?.prompt
+                  ? { selectedHex: view.prompt }
+                  : {}
+            }
+            animate={false}
+            onHexClick={(hex) => {
+              if (!idle || !mover || busy) return;
+              if (!selected) choose(hex);
+              else edit(groups.map((g) => (g === selected ? { ...g, path: [...g.path, hex] } : g)));
+            }}
+          />
+        )}
+      </section>
+      {renderPanel()}
     </main>
   );
 }

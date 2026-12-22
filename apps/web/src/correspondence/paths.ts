@@ -48,3 +48,25 @@ export function stepLabel(steps: { from: string; to: string }[]) {
   }
   return paths.map(pathLabel).join(' · ');
 }
+
+// Twelve slots, the server limit. Assign by identity, independent of queue order.
+const colors = [
+  0xff8844, 0x52caff, 0xffdc43, 0xbb88ff, 0x50ee99, 0xff759a, 0x48e1de, 0xe89b55, 0xb9ed55,
+  0xf399f4, 0x899cff, 0xff5353,
+];
+
+export function queueOverlay(routes: (Path & { id: string })[], through = routes.length - 1) {
+  const ids = routes.map((g) => g.id).sort();
+  const palette = routes.map((g) => colors[ids.indexOf(g.id)]!);
+  const starts = new Map<string, number[]>();
+  const arrows = routes.slice(0, through + 1).flatMap((g, i) => {
+    starts.set(g.from, [...(starts.get(g.from) ?? []), i + 1]);
+    return pathArrows([g]).map((a) => ({ ...a, color: palette[i]! }));
+  });
+  const badges = Array.from(starts, ([hex, numbers]) => ({
+    hex,
+    centerIfEmpty: true,
+    text: numbers.join(' · '),
+  }));
+  return { arrows, badges, palette };
+}

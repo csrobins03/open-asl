@@ -1,8 +1,7 @@
 # Correspondence integration roadmap
 
-**Next milestone** — In a friendly daily match, plot and revise an infantry queue on the
-normal game board. Send it to the existing server exchange. Keep the current defensive
-review available while the mover's workflow is integrated.
+**Current milestone** — Test infantry planning on the normal board in friendly daily
+matches. Defensive review and results on that board are next.
 
 The pilot covers opt-in, unranked **SK1 through SK4**. Crossroads is the first test case.
 Keep Live play unchanged and preserve individual play for decisions the queue cannot handle.
@@ -11,9 +10,12 @@ Keep Live play unchanged and preserve individual play for decisions the queue ca
 
 Friendly invitations, separate Live seats, defender Rally orders and a server-managed
 movement exchange already exist. [MatchRoute](apps/web/src/match/MatchRoute.tsx) opens
-[MovementQueue](apps/web/src/correspondence/MovementQueue.tsx) as a separate screen.
-It draws the board, lists defensive actions as buttons and reports results in text.
-Opening it from a match still bypasses the usual board interactions and animations.
+[MovementQueue](apps/web/src/correspondence/MovementQueue.tsx) with a private
+[planning session](apps/web/src/correspondence/planningSession.ts) for GameScreen.
+The mover can plot ordinary infantry movement, Assault Movement and whole-group
+Double Time. The server validates the submitted orders. The separate queue screen
+still handles uncertain projections, special orders, defense and result review.
+Use individual movement for splits during a move or mixed Double Time declarations.
 
 Keep the [prototype walkthroughs](CORRESPONDENCE_ROADMAP.md#compare-the-movement-prototypes)
 and [two-player exercise](docs/correspondence-phase-2.md#two-player-browser-exercise)
@@ -57,7 +59,9 @@ Firestore emulator checks passed. The reset exercise also passed a two-seat chec
 through the local server, including rejection of a stale submission. Those runs covered
 successive draft revisions. Repeat the checks below on the same checkpoint revision.
 
-- [ ] Record the commit, rules runtime and fixture seed. Crossroads uses `pbem10`.
+- [x] Draft checkpoint `ccc708d`, Crossroads seed `pbem10`, archived runtime
+  `8c38f341df8e4bcea0f1f2aac11ec1e65e6123c475110d04fb7838e073b32eba`.
+  The branch also contains setup recovery work to separate during PR preparation.
 - [ ] Run `.firebase/local/run typecheck` and `.firebase/local/run test` from the
   repository root in WSL. Record failures and skipped tests separately.
 - [ ] Repeat the [emulator checks](docs/correspondence-phase-2.md#focused-checks)
@@ -89,6 +93,19 @@ Check that both numbers at M9 match the reordered list and each path retains its
 Edit A while B and C remain at L9 and J8. Trim C at M7, cancel,
 then restore the full plan. Verify that the defender receives no draft or future path
 and that an all-pass queue ends in the same position as individual Live moves.
+
+#### First integration checks
+
+- Crossroads in two browser profiles, using the normal match route. Plotted the
+  M9 squads separately to M8 and N9 and reordered them. In a separate run, sent
+  the full stack to M8. Both seats reconnected during review. The defender passed
+  twice, and the mover revealed both responses and accepted without replotting.
+- The automated three-group example checked 15 defensive windows and compared
+  the final state with individual moves. The browser check covered the shorter
+  M9 exchange. A complete browser comparison of the longer example remains open.
+- Workspace type checks, all three emulator checks and the shortened local suite
+  passed (5,095 tests in 567 files). The slow checks were excluded. Before and
+  after screenshots of both seats are local review artifacts.
 
 ### 3. Review defense and results on the normal board
 

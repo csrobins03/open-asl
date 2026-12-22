@@ -98,3 +98,11 @@
 .handoff-settings select {
   padding: 5px;
 }
+.correspondence.queue-panel {
+  display: block;
+  height: auto;
+}
+.queue-panel aside {
+  padding: 8px;
+  border: 0;
+}

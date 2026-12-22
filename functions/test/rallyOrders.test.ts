@@ -47,6 +47,7 @@ it('retains a legal prefix and never jumps past an invalid instruction', () => {
   const f = defender();
   const steps = executeRally(f.engine, f.state, 'ge', {
     ...plan,
+    finish: 'afterOrders',
     orders: [
       ...plan.orders,
       { type: 'rally.recover', ids: [squad, weapon], hex: 'yP5' },
@@ -84,7 +85,7 @@ it('rejects arbitrary actions and drops injected fields', () => {
     parseRally({ ...plan, orders: [{ ...plan.orders[0], side: 'am', decisionId: 'fake' }] }).orders,
   ).toEqual(plan.orders);
 });
-it('finishes only when no optional choice remains', () => {
+it('keeps legacy submissions limited to empty Rally finishes', () => {
   const f = defender();
   const s = structuredClone(f.state);
   for (const p of Object.values(s.pieces))
@@ -136,5 +137,30 @@ it.each(['leader', 'weapon', 'unit', 'repaired', 'rallied', 'displaced'] as cons
         displaced: 'Paused',
       }[kind],
     );
+  },
+);
+
+it.each([false, 'afterOrders'] as const)(
+  'ends Crossroads Rally after both transfers only if authorized (%s)',
+  (finish) => {
+    const f = defender();
+    const dc = 'ge.3.0.ge.447.1.sw2',
+      recipient = 'ge.1.0.ge.467.1';
+    const orders: SavedRally = {
+      ...plan,
+      finish,
+      orders: [...plan.orders, { type: 'rally.transfer', ids: [dc, recipient], hex: 'yP6' }],
+    };
+    const steps = executeRally(f.engine, f.state, 'ge', orders);
+    expect(steps.map((s) => s.action.type)).toEqual([
+      'rally.transfer',
+      'rally.transfer',
+      ...(finish ? ['endPhase'] : []),
+    ]);
+    const state = steps.at(-1)!.transition.state;
+    expect(state.phase).toBe(finish ? 'PFPh' : 'RPh');
+    expect(state.pieces[weapon]!.loc).toMatchObject({ by: leader });
+    expect(state.pieces[dc]!.loc).toMatchObject({ by: recipient });
+    expect(f.engine.currentDecision(state)?.owner).toBe(finish ? 'am' : 'ge');
   },
 );
