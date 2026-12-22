@@ -46,6 +46,8 @@ interface Exchange {
   responses: Response[];
   opened: boolean;
   revealed: number;
+  /** Responses already in the authoritative action stream. */
+  published?: number;
 }
 export interface Position {
   runtime: string;
@@ -164,10 +166,16 @@ export function project(j: Journal, uid: string) {
           }
         : {}),
     };
-  if (side === x.mover)
+  if (side === x.mover) {
+    // Use the route that produced this response, even when it exhausted the path.
+    const active = (x.responses[x.revealed - 2]?.remaining ?? x.groups)[0];
+    const route = x.groups.find((g) => g.id === active?.id);
+    const step = x.responses[x.revealed - 1]?.actions.some((a) => a.type === 'move.step');
+    const completed = route && active ? route.path.length - active.path.length + Number(!!step) : 0;
     return {
       ...base,
       stage: x.prompt === null ? 'review' : 'waiting',
+      ...(route && !route.commands ? { reviewRoute: { ...route, completed } } : {}),
       groups: x.responses[x.revealed - 1]?.remaining ?? x.groups,
       ...(x.schedule?.handoff ? { handoff: x.schedule.handoff } : {}),
       reviewStarted: x.opened,
@@ -176,6 +184,7 @@ export function project(j: Journal, uid: string) {
         : {}),
       responses: x.responses.slice(0, x.revealed).map((r) => r.moverText),
     };
+  }
   return {
     ...base,
     stage: !x.opened ? 'unopened' : x.prompt === null ? 'waiting' : 'defend',
@@ -287,7 +296,12 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         (change.remaining?.length && !x) ||
         !Number.isSafeInteger(change.count) ||
         !change.decisionId ||
-        change.count <= j.count ||
+        change.count < j.count ||
+        (change.count === j.count &&
+          (!x?.published ||
+            x.published !== x.revealed ||
+            change.decisionId !== j.decisionId ||
+            change.actor !== j.actor)) ||
         !Object.hasOwn(j.seats, change.actor)
       )
         break;

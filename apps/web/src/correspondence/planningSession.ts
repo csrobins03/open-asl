@@ -1,5 +1,18 @@
-import type { Engine, GameState, Action } from '@asl/engine';
+import type { Engine, GameState, Action, LoggedEvent } from '@asl/engine';
+import { boardOrder, validCommands } from '@asl/content';
 import type { Session } from '../game/session';
+
+// Live treats the first log as history. Seed it before revealing the first step,
+// dropping any overlap if the match listener has already received the commit.
+export function reviewLog(
+  seq: number,
+  history: LoggedEvent[] = [],
+  steps: { events: LoggedEvent[] }[] = [],
+) {
+  const events = steps.flatMap((step) => step.events);
+  const base = events.length ? events[0]!.seq - 1 : seq;
+  return [...history.filter((event) => event.seq <= base), ...events];
+}
 
 export type Group = {
   commands?: string[];
@@ -11,14 +24,53 @@ export type Group = {
   assault?: boolean;
 };
 
+// Convert plotted infantry into ordered declarations only when a board action
+// cannot be represented by a simple path. A resumed stack has already started.
+export function appendOrder(
+  groups: Group[],
+  editing: Group | undefined,
+  active: boolean,
+  action: Record<string, unknown>,
+) {
+  if (!boardOrder(action) || (editing && editing !== groups.at(-1))) return;
+  const commands =
+    groups[0]?.commands ??
+    groups.flatMap((g, i) => [
+      ...(active && i === 0
+        ? []
+        : [
+            JSON.stringify({
+              type: 'move.start',
+              units: g.units,
+              doubleTime: g.doubleTime,
+              assault: g.assault,
+            }),
+          ]),
+      ...g.path.map((to) => JSON.stringify({ type: 'move.step', to })),
+      ...(g === editing ? [] : [JSON.stringify({ type: 'move.end' })]),
+    ]);
+  const next = [...commands, JSON.stringify(action)];
+  return validCommands(next) ? next : undefined;
+}
+
 // Construct from the private projection only. Never inherit online callbacks (including focus).
 export function planningSession(
   engine: Engine,
   state: GameState,
   selected: Group | undefined,
   change: (group: Group | null) => string | null,
+  order?: { sequence: boolean; append: Session['act'] },
 ): Session {
   const unsupported = 'Use individual movement on the match board for this action.';
+  const useOrder = (a: Parameters<Session['act']>[0]) =>
+    order &&
+    boardOrder(a) &&
+    (order.sequence ||
+      (a.type !== 'move.start' && a.type !== 'move.step' && a.type !== 'move.end') ||
+      (a.type === 'move.step' &&
+        (!selected || Object.keys(a).some((k) => !['type', 'to'].includes(k)))) ||
+      (a.type === 'move.end' && !selected) ||
+      !!a.dtUnits);
   const check: Session['check'] = (a) => {
     const decision = engine.currentDecision(state);
     if (!decision || decision.owner !== state.attacker || decision.kind !== 'phase')
@@ -33,11 +85,13 @@ export function planningSession(
         ? ['units', 'assault', 'doubleTime']
         : null;
     if (
-      !fields ||
-      Object.keys(a).some((k) => !['type', 'decisionId', 'side', ...fields].includes(k))
+      !useOrder(a) &&
+      (!fields ||
+        Object.keys(a).some((k) => !['type', 'decisionId', 'side', ...fields].includes(k)))
     )
       return unsupported;
-    if (a.type === 'move.end' && !selected?.path.length) return 'Plot a step or cancel the path.';
+    if (!useOrder(a) && a.type === 'move.end' && !selected?.path.length)
+      return 'Plot a step or cancel the path.';
     const reason = engine.validate(state, {
       ...a,
       side: decision.owner,
@@ -58,6 +112,7 @@ export function planningSession(
     act(a) {
       const error = check(a);
       if (error) return error;
+      if (useOrder(a)) return order!.append(a);
       if (a.type === 'move.end') return change(null);
       if (selected) return change({ ...selected, path: [...selected.path, a.to as string] });
       const units = a.units as string[];

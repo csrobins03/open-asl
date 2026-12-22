@@ -224,15 +224,31 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 | `approveWithdrawal`, `refuseWithdrawal` | Only the defender may resolve a pending request. Approval restores the whole queue. Refusal closes this submission's undo window. |
 | `cancelWithdrawal` | Only the submitter may cancel. Resume review without changing the prompt. |
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
-| `answer` | Submit the current server option index as `option`. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. An ordinary pass advances the queue. Only include `handBack: true` when the server offers `canHandBack` after a defensive action. The server rechecks each subsequent expenditure against the actual result. |
-| `reveal` | Advance mover review one expenditure while `canReveal` is true. Provisional steps and snapshots are redacted for the caller. |
-| `commit` | Accept the full exchange, or stop early only when `canResume` is true for the current revealed defensive action. Write only that prefix to the recording and viewer histories in the same transaction. Return unused paths privately for editing and resubmission. |
+| `answer` | Send the board declaration as `action` with `normalBoard: true`. The separate exercise uses an option index. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. An ordinary pass advances the queue. Only include `handBack: true` when the server offers `canHandBack` after a defensive action. The server rechecks each subsequent expenditure against the actual result. |
+| `reveal` | In normal matches, save the next expenditure and its defensive results to the recording and viewer histories in the same transaction as the review cursor. Later responses remain private. The exercise still defers publication until acceptance. |
+| `commit` | Close review without rewriting saved actions. Stop early only when `canResume` is true for the current defensive action. Discard later responses and return unused paths privately for editing and resubmission. |
 
 The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
 
-The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex once and a single estimated MF total per group, assuming defensive passes. Declare Double Time while plotting. Mark CX at the starting hex and record its application when the move starts. These estimates use only the private seat snapshot.
+The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex once and a single estimated MF total per group, assuming defensive passes. Declare Double Time at the start of a unit’s move, before plotting its first step. Mark CX at the starting hex and record its application when the move starts. These estimates use only the private seat snapshot.
 
-With an empty queue, open **Vehicle and Banzai orders** when the engine offers these choices. Select up to 24 orders in one sequence. Use **Remove last order** to revise it. The server regenerates legal options at each step, stops at First Fire and checks the remaining sequence against the actual result. Consecutive Banzai firing windows stay with the defender. Use individual play for actions outside the offered choices, including bounding fire and special interrupts outside the supported defensive actions.
+The normal board uses the same movement controls as Live. Adding a split, a
+weapon action, Smoke or a vehicle converts the draft into one ordered sequence
+of up to 24 commands, including starts and ends. Add these actions at the end
+of the draft. Use **Trim here** or **Remove last order** to revise a sequence.
+The server checks each order again after defensive fire.
+
+- To split a moving stack, untick the units waiting behind and choose **Go on
+  with** on the moving stack. **Stop** ends movement for the indicated units.
+  The engine tracks MF already spent by each subgroup.
+- Use the moving unit’s menu for Smoke or recovery of a loose weapon. The
+  preview ends before the attempt. Submit it and review the result before
+  planning more movement.
+- For vehicles, plot start, stop, Delay, VCA and turret changes on the board.
+  Bounding First Fire with the main armament or MGs ends the sequence. Movement
+  returns to the mover at the next decision after any defensive response.
+- Banzai options remain under **Movement orders**. Consecutive defensive
+  windows stay with the defender. Use individual play for unsupported interrupts.
 
 Sending a queue accepts existing residual FP along that route. Compare each destination with the board at submission. Pause before new or increased residual FP that meets the threshold, even on the final step. Resubmitting the remaining path accepts the updated markers without changing the saved return settings. Random movement before the first defensive window can still require individual play.
 The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
@@ -253,8 +269,11 @@ Run `pnpm exec tsx --tsconfig tsconfig.json test/correspondence.emulator.ts` and
 ### Normal match interface
 
 Infantry planning uses the normal board. The draft stays on the mover's device until sent.
-Defensive review still uses the prototype buttons and text results. Normal selection of
-firers and weapons, animations and result playback are scheduled for the next milestone.
+After submission, both seats use the normal board for review. The mover sees the
+confirmed counters and a private route overlay. On ordinary paths, solid gray arrows
+show completed steps and dashed orange arrows show planned steps. Ordered sequences
+show the remaining steps the engine can project. Each reveal advances the counters. Each seat's log and effects use only
+events revealed to that seat. The separate two-player exercise retains its firing buttons.
 
 Start `pnpm dev` at the repository root. In another terminal at the root, create two emulator accounts and a daily match.
 
@@ -269,8 +288,24 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
 Sign in at http://127.0.0.1:5173/login in separate browser profiles with the two emails and password `password`. Open the same printed match URL in both. Substitute `sk2`, `sk3` or `sk4` for another fixture.
 
 1. The mover starts in the queue automatically. On Crossroads, right-click K8, choose **Move**, click L8 and choose **Send queue**. A single step can be sent directly from the editor. **Finish path** lets you add another group before sending. Use **Move as…** for Assault Movement or Double Time.
-2. The defender's private view offers **Review incoming movement** automatically. Open review and pass through the queued movement.
-3. As mover, reveal the response, accept the exchange and return to the match. Check the squad at L8.
+2. As defender, choose **Review incoming movement** to open the first step immediately. Use **Pass** or P at L8. If the unit stops with MF left, pass again at the final **Move over** opportunity in L8.
+3. As mover, use **Reveal next** for each response, then **Finish review**. Check the squad at L8.
+
+For a fire test, start a fresh Crossroads match. Use **Move as…** and **Double Time**
+at K8, then plot L8 → M8 → N7 → O7 and send. As defender, pass the first three
+steps. Right-click P5, choose **Fire** and select the 8-1 leader or **No leader**.
+Click O7. Use the stack list before firing to change which counters take part.
+Resolve any retained ROF and follow-up shots before passing. **Finish defense and
+hand back** voluntarily returns movement after a defensive action. A plain pass
+advances the submitted plan when the handoff settings permit it.
+
+As mover, reveal through O7. Check the log, counters and residual FP against the
+defender's results. Each reveal writes that expenditure to match history. Reload halfway through
+review and check that the same rolls appear once. After a defensive action,
+choose **Edit remaining moves** to revise future orders before revealing the next
+response. A plain pass alone doesn't unlock early editing. **Finish review**
+returns any unplayed orders to the planner. Both seats update automatically.
+**Retry sync** appears if a request fails. Repeat with FX off to check immediate presentation.
 
 Before the defender opens review, **Withdraw queue** restores the entire draft. Once review opens, **Request withdrawal** requires consent and closes on the first defensive decision. For an accidental Rally finish, see [Undo](#undo-an-accidental-rally-finish).
 
@@ -339,7 +374,7 @@ the seat from the match and return only the information that seat has reached.
 2. **Defend.** Resolve against the server's provisional state. Return the newly visible step
    without future paths, group counts, dice or stop reason from later steps. Stop on forced
    interruption. Disable ordinary submissions and timeout shortcuts that bypass a pending exchange.
-3. **Review.** Accept the current prefix before releasing the next response. Resume here keeps
+3. **Review.** Save each response as the mover reveals it. Editing remaining moves keeps
    the revealed shot and its effects. Discard later responses but return remaining intentions
    to the mover for selective reuse. Revalidate retained groups in order with fresh decision IDs.
 4. **Commit.** Reuse the recording and per-viewer projection logic for the accepted prefix.

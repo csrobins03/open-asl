@@ -43,3 +43,47 @@ export function specialHex(action: Action, state: GameState, fallback: string) {
   const loc = state.pieces[String(action.unit ?? action.vehicle ?? action.leader)]?.loc;
   return String(action.to ?? action.hex ?? (loc?.kind === 'hex' ? loc.hex : fallback));
 }
+
+// Board declarations include choices the engine validates but does not enumerate,
+// such as an arbitrary subgroup, a loose weapon or a specific Delay expenditure.
+const boardFields: Record<string, string[]> = {
+  'move.start': ['units', 'doubleTime', 'dtUnits', 'assault'],
+  'move.step': ['to', 'units', 'declared', 'woods'],
+  'move.split': ['units'],
+  'move.stopUnits': ['units'],
+  'move.end': [],
+  'move.drop': ['sw'],
+  'move.recover': ['unit', 'sw'],
+  'move.smoke': ['unit', 'target', 'throws', 'loc'],
+  'vmove.start': ['vehicle'],
+  'vmove.begin': ['vehicle'],
+  'vmove.stop': [],
+  'vmove.turn': ['vca'],
+  'vmove.turret': ['tca'],
+  'vmove.delay': ['mp'],
+  'vmove.ce': ['vehicle', 'ce'],
+  'vmove.smoke': ['target'],
+  'vmove.end': [],
+  'vmove.bff': ['shot'],
+  'vmove.bffMg': ['decl'],
+};
+
+export function boardOrder(fields: Record<string, unknown>) {
+  const type = fields.type;
+  if (typeof type !== 'string' || !Object.hasOwn(boardFields, type)) return false;
+  return Object.keys(fields).every((k) => k === 'type' || boardFields[type]!.includes(k));
+}
+
+export function endsSequence(type: string) {
+  return ['move.smoke', 'move.recover', 'vmove.smoke', 'vmove.bff', 'vmove.bffMg'].includes(type);
+}
+
+export function movementOrder(engine: Engine, state: GameState, key: string) {
+  const d = engine.currentDecision(state);
+  if (state.phase !== 'MPh' || d?.owner !== state.attacker || d.kind !== 'phase') return;
+  const fields = JSON.parse(key);
+  if (!fields || !boardOrder(fields))
+    return specialOptions(engine, state).find((o) => o.key === key);
+  const action: Action = { ...fields, side: d.owner, decisionId: d.id };
+  if (!engine.validate(state, action)) return { action, fields, key };
+}

@@ -13,7 +13,7 @@ import {
   type MatchActionDoc,
 } from '@asl/platform';
 import { deadlineAfter, deadlineFor } from './lib/clock';
-import { REPLAYS, db, now } from './lib/app';
+import { FieldValue, REPLAYS, db, now } from './lib/app';
 import { requireMember, requireString } from './lib/auth';
 import { summaryOf } from './lib/scenarios';
 import { replayStoredMatch } from './lib/recordingRuntime';
@@ -68,6 +68,8 @@ interface Command {
   revision: number;
   id: string;
   groups?: Group[];
+  normalBoard?: boolean;
+  action?: Partial<Action>;
   option?: number;
   handoff?: unknown;
   handBack?: boolean;
@@ -188,17 +190,26 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     : undefined;
   if (match.roomServed) requirePilot(room);
   let committedBoard: GameState | undefined;
-  function commit(prefix: Action[], remaining?: Group[]) {
+  let revealedSteps: ViewStep[] | undefined;
+  function commit(prefix: Action[], remaining?: Group[], review?: Journal) {
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
     const d = engine.currentDecision(accepted.state);
     requirePilot(d && !accepted.state.result);
-    const next = advanceJournal(j, side, {
-      kind: 'commit',
+    const position = {
       actor: d.owner,
       count: accepted.count,
       decisionId: opaqueDecisionId(seed, d.id),
-      remaining,
-    });
+    };
+    // Advance the recording and the review cursor in one transaction. The
+    // defender's remaining responses still replay from this exact position.
+    if (review) requirePilot(review.exchange && d.owner === side && prefix.length);
+    const next: Journal = review
+      ? {
+          ...review,
+          ...position,
+          exchange: { ...review.exchange!, published: review.exchange!.revealed },
+        }
+      : advanceJournal(j, side, { kind: 'commit', ...position, remaining });
     prefix.forEach((a, i) => {
       const seq = j.count + i + 1;
       tx.create(ref.collection(COL.actions).doc(actionDocId(seq)), {
@@ -224,12 +235,22 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     writeSteps(tx, ref, accepted.steps);
     committedBoard = accepted.snapshots.find((v) => v.viewer === side)!.state;
     writeSnapshots(tx, ref, accepted.snapshots);
+    if (review) {
+      revealedSteps = accepted.steps.filter((step) => step.viewer === side);
+      for (const doc of docs) {
+        const movement = movementNotice(next, doc.id);
+        if (movement) tx.update(doc.ref, { movement });
+      }
+    }
     tx.update(ref, {
       actionCount: accepted.count,
       summary: { ...summaryOf(engine, accepted.state), seq: accepted.count },
       updatedAt: now(),
       undo: null,
-      deadline: deadlineAfter(match!, engine, accepted.state, accepted.count),
+      deadline:
+        review && match!.deadline
+          ? { ...match!.deadline, seq: accepted.count }
+          : deadlineAfter(match!, engine, accepted.state, accepted.count),
     });
     return next;
   }
@@ -260,17 +281,47 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         case 'cancelWithdrawal':
         case 'open':
         case 'withdraw':
-        case 'reveal':
           j = advanceJournal(j, side, { kind: cmd.kind });
           break;
+        case 'reveal': {
+          const review = advanceJournal(j, side, { kind: 'reveal' });
+          j =
+            cmd.normalBoard === true || j.exchange?.published
+              ? commit(provisional(review, side), undefined, review)
+              : review;
+          break;
+        }
         case 'answer':
           requirePilot(j.exchange?.undo !== 'pending');
-          j = advanceJournal(j, side, respond(game, j, side, cmd.option!, cmd.handBack === true));
+          if (cmd.normalBoard === true) requirePilot(cmd.action && typeof cmd.action === 'object');
+          j = advanceJournal(
+            j,
+            side,
+            respond(
+              game,
+              j,
+              side,
+              cmd.normalBoard === true ? cmd.action! : cmd.option!,
+              cmd.handBack === true,
+            ),
+          );
           break;
         case 'commit': {
           const x = j.exchange;
           requirePilot(x && side === x.mover && x.revealed > 0 && x.prompt === null);
-          j = commit(provisional(j, side), x.responses[x.revealed - 1]!.remaining);
+          const remaining = x.responses[x.revealed - 1]!.remaining;
+          // Finishing review only releases the unplayed orders. Legacy exercises
+          // can still have an unpublished prefix to record.
+          j =
+            x.published === x.revealed
+              ? advanceJournal(j, side, {
+                  kind: 'commit',
+                  actor: decision.owner,
+                  count: j.count,
+                  decisionId: key,
+                  remaining,
+                })
+              : commit(provisional(j, side), remaining);
           break;
         }
         default:
@@ -279,7 +330,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
       j.receipt = { uid, id: requestId, version: j.version };
       writeJournal(tx, db, id, j);
       // Existing seat listeners receive handoffs without polling the private journal.
-      // A commit already replaces the snapshots and clears the notice.
+      // A recording write already replaced the snapshots and their notices.
       if (!committedBoard) {
         // Opening, answering another shot or revealing another step does not buy more time.
         const x = j.exchange;
@@ -300,7 +351,8 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         for (const doc of docs) {
           if (!Object.hasOwn(j.seats, doc.id)) continue;
           const movement = movementNotice(j, doc.id);
-          if ((doc.get('movement') ?? null) !== movement) tx.update(doc.ref, { movement });
+          if ((doc.get('movement') ?? null) !== movement)
+            tx.update(doc.ref, { movement: movement ?? FieldValue.delete() });
         }
       }
     }
@@ -310,11 +362,24 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   if (!visible.length || j.exchange?.undo === 'pending')
     return {
       ...view,
+      ...(revealedSteps ? { steps: revealedSteps } : {}),
       confirmedBoard:
         committedBoard ??
         snapshotsOf(engine, state, j.count, [{ side, viewer: side }], seed, bases)[0]!.state,
     };
   const current = playback(game, visible, j.count, seed, bases, [{ side, viewer: side }]);
+  if (cmd.normalBoard === true) {
+    const decision = engine.currentDecision(current.state);
+    return {
+      ...view,
+      canHandBack:
+        view.stage === 'defend' &&
+        (decision?.kind === 'firstFire' || decision?.kind === 'rofResidual') &&
+        canHandBack(j.exchange?.schedule?.volley ?? []),
+      snapshot: current.snapshots[0],
+      steps: current.steps,
+    };
+  }
   const options =
     j.exchange?.defender === side && j.exchange.prompt
       ? fireOptions({ engine, state: current.state }, side).map((a, index) => ({

@@ -1,5 +1,12 @@
 import { it, expect } from 'vitest';
-import { defaultHandoff, pauseBefore, DEMO_SCENARIO, FixtureBuilder, newGame } from '@asl/content';
+import {
+  previewSpecial,
+  defaultHandoff,
+  pauseBefore,
+  DEMO_SCENARIO,
+  FixtureBuilder,
+  newGame,
+} from '@asl/content';
 import type { MatchDoc } from '@asl/platform';
 import { advanceJournal, initialJournal, project, type Journal } from '../src/lib/correspondence';
 import { fireOptions, planMovement, provisional, respond } from '../src/lib/movementQueue';
@@ -88,6 +95,45 @@ it('keeps every unrevealed frame private and reproduces individual all-pass move
     independent.settle('am');
   }
   expect(at(j)).toEqual(independent.state);
+});
+it('binds board declarations to the defender and the current window', () => {
+  const j = answer(answer(answer(opened)));
+  const state = at(j);
+  const shots = fireOptions({ engine, state }, 'ge');
+  const shot = shots.find((a) => a.type === 'defFire')!;
+  const board = { type: shot.type, decl: shot.decl, side: 'am', decisionId: 'fake' };
+  expect(respond(game, j, 'ge', board)).toEqual(respond(game, j, 'ge', shots.indexOf(shot)));
+  expect(() => respond(game, j, 'ge', { type: 'move.end' })).toThrow();
+  expect(() => respond(game, j, 'ge', { type: 'defPass', __recording: {} })).toThrow();
+  expect(() => respond(game, j, 'ge', { type: 'defPass' }, true)).toThrow();
+  expect(() => respond(game, j, 'am', board)).toThrow();
+});
+it.each([false, true])('matches P5 fire at O7 with leadership set to %s', (directed) => {
+  const j = answer(answer(answer(opened)));
+  const state = at(j);
+  const p5 = Object.values(state.pieces).filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yP5');
+  const unit = p5.find((p) => p.defId === 'ge.467')!.id;
+  const leader = p5.find((p) => p.defId === 'ge.L81')!.id;
+  const sw = Object.values(state.pieces)
+    .filter((p) => p.loc.kind === 'held' && p.loc.by === unit)
+    .map((p) => p.id);
+  expect(sw).toHaveLength(1);
+  const decl = { units: [unit], sw, target: 'yO7', ...(directed ? { directors: [leader] } : {}) };
+  const action = { type: 'defFire', decl };
+  const live = engine.submit(state, {
+    ...action,
+    side: 'ge',
+    decisionId: engine.currentDecision(state)!.id,
+  });
+  const fired = advanceJournal(j, 'ge', respond(game, j, 'ge', action));
+  expect(at(fired)).toEqual(live.state);
+  expect(provisional(fired, 'am')).toEqual([]);
+  const returned = advanceJournal(
+    fired,
+    'ge',
+    respond(game, fired, 'ge', { type: 'defPass' }, true),
+  );
+  expect(returned.exchange?.prompt).toBeNull();
 });
 it('keeps multiple shots together and hands back before the next step', () => {
   let j = answer(answer(answer(opened)));
@@ -256,3 +302,75 @@ it('preserves Assault Movement in the referee start action', () => {
   expect(frame.actions[0]).toMatchObject({ type: 'move.start', assault: true });
   expect(() => planMovement(game, 'am', [{ ...route, doubleTime: true }])).toThrow();
 });
+
+it('shows only the mover the complete active path through a reveal', () => {
+  const passed = advanceJournal(answer(opened), 'ge', {
+    kind: 'answer',
+    response: { actions: [], moverText: 'Pass', defenderText: 'Pass' },
+    nextPrompt: null,
+  });
+  const revealed = advanceJournal(passed, 'am', { kind: 'reveal' });
+  expect(project(revealed, 'a')).toMatchObject({ reviewRoute: { ...groups[0], completed: 1 } });
+  expect(project(revealed, 'b')).not.toHaveProperty('reviewRoute');
+});
+
+it('splits the M9 stack after moving together and preserves the waiting squad', () => {
+  const units = Object.values(game.state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9')
+    .map((p) => p.id);
+  expect(units).toHaveLength(2);
+  const commands = [
+    { type: 'move.start', units },
+    { type: 'move.step', to: 'yM8' },
+    { type: 'move.split', units: [units[1]] },
+    { type: 'move.step', to: 'yN7' },
+  ].map((a) => JSON.stringify(a));
+  const g = { id: 'split', units, from: 'yM9', path: [], commands, doubleTime: false };
+  const preview = previewSpecial(engine, game.state, commands);
+  expect(preview.invalid).toBeFalsy();
+  const plan = planMovement(game, 'am', [g]);
+  const sent = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let j = advanceJournal(sent, 'ge', { kind: 'open' });
+  for (let i = 0; i < 5 && j.exchange?.prompt; i++) j = answer(j);
+  expect(at(j)).toEqual(preview.state);
+  expect(at(j).pieces[units[0]!]!.loc).toMatchObject({ hex: 'yN7' });
+  expect(at(j).pieces[units[1]!]!.loc).toMatchObject({ hex: 'yM8' });
+});
+
+it.each(['move.smoke', 'move.recover'])(
+  'submits %s without previewing the roll or continuing past it',
+  (type) => {
+    const g = groups[0]!;
+    const unit = g.units[0]!;
+    const sw = Object.values(game.state.pieces).find(
+      (p) => p.loc.kind === 'held' && p.loc.by === unit,
+    )!.id;
+    const commands = [
+      { type: 'move.start', units: g.units },
+      ...(type === 'move.recover'
+        ? [
+            { type: 'move.drop', sw },
+            { type, unit, sw },
+          ]
+        : [{ type, unit, target: g.from }]),
+    ].map((a) => JSON.stringify(a));
+    const prior = previewSpecial(engine, game.state, commands.slice(0, -1));
+    const preview = previewSpecial(engine, game.state, commands);
+    expect(preview.labels).not.toContain(
+      'Review required. Remove the last order or use individual movement.',
+    );
+    expect(preview.terminal).toBe(true);
+    expect(preview.state).toEqual(prior.state);
+    const order = { ...g, path: [], doubleTime: false, commands };
+    const { schedule } = planMovement(game, 'am', [order]);
+    const actions = schedule.frames[0]?.actions ?? schedule.tail;
+    expect(actions.at(-1)?.type).toBe(type);
+    expect(() =>
+      planMovement(game, 'am', [{ ...order, commands: [...commands, '{"type":"move.end"}'] }]),
+    ).toThrow();
+  },
+);

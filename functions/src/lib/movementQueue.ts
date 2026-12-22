@@ -1,7 +1,8 @@
 import type { Action, Engine, GameState, LoggedEvent } from '@asl/engine';
 import { moveState, secretsInPlay } from '@asl/rules';
 import {
-  specialOptions,
+  movementOrder,
+  endsSequence,
   specialHex,
   validCommands,
   immediateHandoff,
@@ -53,9 +54,10 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
   const actions: Action[] = [];
   let hex = g.from;
   for (const key of g.commands!) {
-    const option = specialOptions(engine, state).find((o) => o.key === key);
+    const option = movementOrder(engine, state, key);
     check(option && state.phase === 'MPh');
     const { action } = option;
+    if (endsSequence(action.type)) check(actions.length + 1 === g.commands!.length);
     hex = specialHex(action, state, hex);
     if (action.to) check(!pauseBefore(state, hex, handoff, submitted));
     const next = engine.submit(state, action);
@@ -76,6 +78,7 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
       };
       return { frame, actions };
     }
+    if (endsSequence(action.type)) return { actions };
     check(!next.events.some((e) => e.type === 'dice.rolled'));
     check(!movementOutcome(state, g.units, next.events, false, handoff).reason);
   }
@@ -193,13 +196,14 @@ export function planMovement(
 export function provisional(j: Journal, side: string) {
   const x = j.exchange;
   if (!x?.opened) return [];
-  if (side === x.mover) return x.responses.slice(0, x.revealed).flatMap((r) => r.actions);
+  if (side === x.mover)
+    return x.responses.slice(x.published ?? 0, x.revealed).flatMap((r) => r.actions);
   check(side === x.defender && x.schedule);
   const frame = x.prompt
     ? (x.schedule.current ?? x.schedule.frames[x.responses.length])
     : undefined;
   return [
-    ...x.responses.flatMap((r) => r.actions),
+    ...x.responses.slice(x.published ?? 0).flatMap((r) => r.actions),
     ...(frame?.actions ?? []),
     ...x.schedule.volley,
   ];
@@ -285,7 +289,9 @@ function continuation(
           frame.offset += groups[0]!.commands!.length - g.commands.length;
           return { unopposed, nextFrame: frame, nextPrompt: frame.hex };
         }
-        const text = 'Completed movement orders';
+        const text = endsSequence(actions.at(-1)!.type)
+          ? 'Order resolved · Review result'
+          : 'Completed movement orders';
         unopposed.push({ actions, remaining: [], moverText: text, defenderText: text });
         return { unopposed, nextPrompt: null };
       } catch {
@@ -367,11 +373,11 @@ export function respond(
   game: Game,
   j: Journal,
   side: string,
-  index: number,
+  choice: number | Partial<Action>,
   handBack = false,
 ): Transition {
   const x = j.exchange;
-  check(x?.opened && x.prompt && x.schedule && side === x.defender && Number.isSafeInteger(index));
+  check(x?.opened && x.prompt && x.schedule && side === x.defender);
   const { frames, volley, handoff = immediateHandoff } = x.schedule;
   const frame = x.schedule.current ?? frames[x.responses.length]!;
   const { engine } = game;
@@ -386,7 +392,27 @@ export function respond(
     state = t.state;
   }
   actions.forEach(apply);
-  const action = fireOptions({ engine, state }, side)[index];
+  let action: Action | undefined;
+  if (typeof choice === 'number') {
+    check(Number.isSafeInteger(choice));
+    action = fireOptions({ engine, state }, side)[choice];
+  } else {
+    // The board can compose a fire group outside the exercise's enumerated examples.
+    // Like Live, bind the declaration to the authoritative decision before submit.
+    const decision = engine.currentDecision(state);
+    check(
+      decision?.owner === side &&
+        ['firstFire', 'rofResidual', 'motionFacing'].includes(decision.kind),
+    );
+    check(
+      choice &&
+        typeof choice.type === 'string' &&
+        !('__recording' in choice) &&
+        JSON.stringify(choice).length <= 8192,
+    );
+    action = { ...choice, type: choice.type, side, decisionId: decision.id };
+    check(isDefense(action));
+  }
   check(action && (!handBack || (action.type === 'defPass' && canHandBack(volley))));
   apply(action);
   actions.push(action);
@@ -420,6 +446,8 @@ export function respond(
     .filter(Boolean);
   const text =
     movementLabel(frame.hex, frame.actions, x.groups[frame.group]!) +
+    (frame.actions.some((a) => endsSequence(a.type)) ? ' · Review result' : '') +
+    (frame.actions.some((a) => a.type === 'move.end') ? ' · Move over' : '') +
     ' · ' +
     (description.join(' · ') || 'Pass');
   const response: Response = { actions, remaining, moverText: text, defenderText: text };

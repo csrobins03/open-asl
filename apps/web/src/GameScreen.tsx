@@ -336,7 +336,7 @@ interface Props {
   aside?: ReactNode;
   rallyOrders?: ReactNode;
   rallyPlanner?: ReactNode;
-  movementQueue?: { pending: boolean; button: ReactNode; plan?: Pick<BoardOverlay, 'arrows' | 'badges'> };
+  movementQueue?: { readOnly?: boolean; pending: boolean; button: ReactNode; plan?: Pick<BoardOverlay, 'arrows' | 'badges'> };
   /** The after action report's place on the victory screen (see GameOver). */
   aar?: AarCue | null;
   /** What the match did for this player's decorations, once the server has scored it. */
@@ -853,7 +853,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
   const decision = engine.currentDecision(state);
   /** The side whose decision this browser may answer; undefined when it is someone else's move (or we are watching). */
   // While results are still being revealed nobody gives orders: the decision shown may be gone already.
-  const owner = !resolving && decision && (session.mySide === undefined || decision.owner === session.mySide) ? decision.owner : undefined;
+  const owner = !movementQueue?.readOnly && !resolving && decision && (session.mySide === undefined || decision.owner === session.mySide) ? decision.owner : undefined;
   // Full ASL Sniper placement (ASLRB A14.2): the lit hexes and the reach of the one pointed at, for the placer.
   const sniperUi = useMemo(() => sniperPlaceUi(env, decision, owner ?? null, sniperSel && sniperSel.id === decision?.id ? sniperSel.hex : null, hoverHex, hexLabel), [env, decision, owner, sniperSel, hoverHex, hexLabel]);
   // Full ASL Sniper target choices (ASLRB A14.2, A14.21): the tied hexes lit, or handles at the target hex.
@@ -8133,7 +8133,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
           <span className="side-expand-label">{t('screen.side.orders')}</span>
         </button>
         <div className="side-head">
-          <button className="ghost" onClick={onQuit}>{rallyPlanner || movementQueue?.plan ? quitLabel : t('screen.side.lobby')}</button>
+          <button className="ghost" onClick={onQuit}>{(rallyPlanner || movementQueue) && quitLabel ? quitLabel : t('screen.side.lobby')}</button>
           <span className="spacer" />
           {session.mySide === undefined && (
             <button disabled={!session.canUndo} onClick={() => { session.undo(); reset(); }}>{t('screen.side.undo')}</button>

@@ -530,7 +530,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
 
   if (entry && mySide && (movementView ? movementView === 'queue' : entry.autoOpen && !session.sending)) {
     return <Suspense fallback={<Splash text="Loading movement queue…" />}>
-      <MovementQueue normalBoard matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
+      <MovementQueue normalBoard committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
         connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
         clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
         signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setMovementView('board')} />

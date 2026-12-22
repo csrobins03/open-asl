@@ -38,6 +38,18 @@ export function pathArrows(routes: Path[]) {
   );
 }
 
+// Count expenditures instead of searching for the current hex. A route may
+// double back through the same hex or end with a second fire window there.
+export function reviewOverlay(route: Path & { completed: number }) {
+  return {
+    arrows: pathArrows([route]).map((a, i) => ({
+      ...a,
+      dashed: i >= route.completed,
+      color: i < route.completed ? 0x9caab3 : 0xff8844,
+    })),
+  };
+}
+
 // Separate disconnected moves so a new unit never appears to start at the previous destination.
 export function stepLabel(steps: { from: string; to: string }[]) {
   const paths: Path[] = [];

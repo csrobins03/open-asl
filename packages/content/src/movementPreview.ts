@@ -1,4 +1,4 @@
-import { specialOptions } from './specialMovement';
+import { specialOptions, movementOrder, endsSequence } from './specialMovement';
 import type { Engine, GameState } from '@asl/engine';
 import { moveState } from '@asl/rules';
 
@@ -95,14 +95,18 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
   const steps: { from: string; to: string }[] = [];
   try {
     for (const key of commands) {
-      const option = specialOptions(engine, state).find((o) => o.key === key);
+      const option = movementOrder(engine, state, key);
       if (!option) throw Error();
       const action = option.action;
       const unit = action.unit ?? moveState(engine.env(state))?.units[0];
       const loc = typeof unit === 'string' ? state.pieces[unit]?.loc : undefined;
       if (typeof action.to === 'string' && loc?.kind === 'hex')
         steps.push({ from: loc.hex, to: action.to });
-      labels.push(specialLabel(option.fields));
+      labels.push(specialLabel(option.fields, state));
+      if (endsSequence(action.type)) {
+        if (labels.length !== commands.length) throw Error();
+        return { labels, steps, options: [], state, terminal: true };
+      }
       const next = engine.submit(state, option.action);
       if (next.events.some((e) => e.type === 'dice.rolled')) throw Error();
       state = next.state;
@@ -115,14 +119,49 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
     return { labels, steps, options: specialOptions(engine, state), state };
   } catch {
     labels.push('Review required. Remove the last order or use individual movement.');
-    return { labels, steps, options: [], state };
+    return { labels, steps, options: [], state, invalid: true };
   }
 }
 
-export function specialLabel(fields: Record<string, unknown>) {
+export function specialLabel(fields: Record<string, unknown>, state?: GameState) {
   const { type, ...args } = fields;
+  const names: Record<string, string> = {
+    'vmove.turn': 'Change VCA',
+    'vmove.turret': 'Change TCA',
+    'vmove.delay': 'Delay',
+    'vmove.bff': 'Bounding First Fire',
+    'vmove.bffMg': 'Bounding First Fire (MG)',
+    'move.split': 'Wait here',
+    'move.stopUnits': 'Stop here',
+    'move.smoke': 'Smoke',
+    'move.recover': 'Recover',
+    'move.drop': 'Drop',
+    'move.end': 'End move',
+    'move.start': 'Move',
+    'move.step': 'Enter',
+  };
+  const label =
+    names[String(type)] ?? String(type).replace('vmove.', 'Vehicle ').replace('banzai.', 'Banzai ');
+  const format = (v: unknown): string =>
+    Array.isArray(v)
+      ? v.map(format).join(', ')
+      : v && typeof v === 'object'
+        ? Object.values(v).map(format).join(' ')
+        : typeof v === 'string' && state?.pieces[v]
+          ? state.pieces[v].defId.split('.').at(-1)!
+          : String(v).replace(/^[a-z]([A-Z]{1,2}\d+)$/, '$1');
   return [
-    String(type).replace('vmove.', 'Vehicle ').replace('banzai.', 'Banzai '),
-    ...Object.entries(args).map(([k, v]) => k + ' ' + String(v)),
+    label,
+    ...Object.entries(args)
+      .filter(([, v]) => v !== false)
+      .map(([k, v]) =>
+        k === 'doubleTime'
+          ? 'CX'
+          : k === 'mp'
+            ? format(v) + ' MP'
+            : k === 'assault'
+              ? 'Assault'
+              : format(v),
+      ),
   ].join(' · ');
 }

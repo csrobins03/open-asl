@@ -104,6 +104,23 @@ it('allows a partial commit at a revealed defensive action even after a closing 
   });
   const revealed = advanceJournal(review, 'am', { kind: 'reveal' });
   expect(project(revealed, 'a')).toMatchObject({ canReveal: true, canResume: true });
+  const recorded = {
+    ...revealed,
+    count: 7,
+    decisionId: 'd7',
+    exchange: { ...revealed.exchange!, published: 1 },
+  };
+  const finish = {
+    kind: 'commit',
+    count: 7,
+    decisionId: 'd7',
+    actor: 'am',
+    remaining: groups,
+  } as const;
+  const editing = advanceJournal(recorded, 'am', finish);
+  expect(editing).toMatchObject({ count: 7, exchange: null, returned: { groups } });
+  expect(project(editing, 'b')).not.toHaveProperty('groups');
+  expect(() => advanceJournal(recorded, 'am', { ...finish, decisionId: 'stale' })).toThrow();
   expect(
     advanceJournal(revealed, 'am', { kind: 'commit', count: 7, decisionId: 'd7', actor: 'am' })
       .exchange,

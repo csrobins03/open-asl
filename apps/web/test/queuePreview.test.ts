@@ -1,5 +1,10 @@
-import { planningSession, type Group } from '../src/correspondence/planningSession';
-import { queueOverlay } from '../src/correspondence/paths';
+import {
+  appendOrder,
+  reviewLog,
+  planningSession,
+  type Group,
+} from '../src/correspondence/planningSession';
+import { queueOverlay, reviewOverlay } from '../src/correspondence/paths';
 import { crossroads } from '../src/correspondence/exchange';
 import {
   logLabel,
@@ -11,6 +16,16 @@ import {
 import { expect, it } from 'vitest';
 import { FixtureBuilder, newGame, queueExercise } from '@asl/content';
 import { previewPaths, projectMovement } from '@asl/content';
+
+it('keeps one copy of each revealed event across refresh and acceptance', () => {
+  const events = [1, 2, 3, 4].map((seq) => ({ seq, type: 'dice.rolled', payload: {} }));
+  const history = events.slice(0, 2);
+  const steps = [{ events: events.slice(2, 3) }];
+  expect(reviewLog(2, events)).toEqual(history);
+  expect(reviewLog(3, history, steps)).toEqual(events.slice(0, 3));
+  expect(reviewLog(3, events, steps)).toEqual(events.slice(0, 3));
+  expect(reviewLog(4, events, [...steps, { events: events.slice(3) }])).toEqual(events);
+});
 
 it.each(['sk1', 'sk2', 'sk3', 'sk4'])(
   'estimates %s MF and flags impossible steps without moving counters',
@@ -162,4 +177,26 @@ it('replays only through the edited path and restores the plan on cancel', () =>
   expect(projectMovement(engine, state, groups).state!.pieces[c.units[0]!]!.loc).toMatchObject({
     hex: 'yN7',
   });
+});
+
+it('extends a private CX path with a split and never declares CX on a resumed move', () => {
+  const { routes } = crossroads();
+  const stack = { ...routes[2]!, id: 'stack', path: ['yK8'], doubleTime: true };
+  const split = { type: 'move.split', units: [stack.units[1]] };
+  const orders = (ongoing: boolean) =>
+    appendOrder([stack], stack, ongoing, split)!.map((k) => JSON.parse(k));
+  expect(orders(false)).toEqual([
+    { type: 'move.start', units: stack.units, doubleTime: true },
+    { type: 'move.step', to: 'yK8' },
+    split,
+  ]);
+  expect(orders(true)).toEqual([{ type: 'move.step', to: 'yK8' }, split]);
+  expect(appendOrder([stack], stack, false, { type: 'move.doubleTime' })).toBeUndefined();
+  expect(appendOrder([stack], stack, false, { type: 'endPhase' })).toBeUndefined();
+});
+
+it('marks only the revealed portion of a looping route as travelled', () => {
+  const { arrows } = reviewOverlay({ from: 'yK8', path: ['yL8', 'yK8', 'yL8'], completed: 1 });
+  expect(arrows.map((a) => a.dashed)).toEqual([false, true, true]);
+  expect(arrows[0]?.color).not.toBe(arrows[2]?.color);
 });

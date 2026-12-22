@@ -1,7 +1,6 @@
 # Correspondence integration roadmap
 
-**Current milestone** — Test infantry planning on the normal board in friendly daily
-matches. Defensive review and results on that board are next.
+**Current milestone** — Verify defensive review and result playback across SK1–SK4 in friendly daily matches.
 
 The pilot covers opt-in, unranked **SK1 through SK4**. Crossroads is the first test case.
 Keep Live play unchanged and preserve individual play for decisions the queue cannot handle.
@@ -14,8 +13,12 @@ movement exchange already exist. [MatchRoute](apps/web/src/match/MatchRoute.tsx)
 [planning session](apps/web/src/correspondence/planningSession.ts) for GameScreen.
 The mover can plot ordinary infantry movement, Assault Movement and whole-group
 Double Time. The server validates the submitted orders. The separate queue screen
-still handles uncertain projections, special orders, defense and result review.
-Use individual movement for splits during a move or mixed Double Time declarations.
+still handles uncertain infantry projections. Defense and result review use
+the normal board and each seat's own history.
+The mover sees the active path during review. Mid-move splits, Smoke, weapon
+recovery and vehicle orders use a single ordered sequence. Declare Double Time
+only at the start. Smoke, recovery and Bounding First Fire end the sequence for
+result review. See the [movement controls](docs/correspondence-phase-2.md#normal-match-interface).
 
 Keep the [prototype walkthroughs](CORRESPONDENCE_ROADMAP.md#compare-the-movement-prototypes)
 and [two-player exercise](docs/correspondence-phase-2.md#two-player-browser-exercise)
@@ -31,7 +34,7 @@ covers the server protocol, private drafts and recovery.
 | Repeating MF at every hex crowded the queue. Clearing an active route looked like keeping it. | List each route in board notation with one MF summary. Show when CX starts. Allow trimming, replacing and cancelling edits. Distinguish removing a group from ending a move in its current hex. |
 | After P6 fired, the 9-1 stack appeared to skip M7. A residual attack could also clear the movement counter and produce a negative final cost. | Show every entered hex, including steps with no fire decision. Read step cost before resolving effects. Never manufacture a Pass click to explain movement. |
 | V2 protected future paths but interrupted play after ineffective fire. V3 let the defender continue, sometimes learning a route the mover later changed. | Let friendly players set return conditions. Preserve the unused queue privately. Keep ranked play out of the pilot while the information gained from discarded play remains unresolved. |
-| A plain pass could send an unchanged plan back. The mover could also resume before the defender did anything. | Pass advances the queue. Allow voluntary handback and **Resume here** only at a defensive action at the current expenditure. Always allow acceptance after full review. |
+| A plain pass could send an unchanged plan back. The mover could also resume before the defender did anything. | Pass advances the queue. Allow voluntary handback and **Edit remaining moves** only at a defensive action at the current expenditure. Always allow acceptance after full review. |
 | A submitted path into known residual fire stopped again on the last step. | Submission accepts existing residual FP. Pause privately before new or increased FP meeting the selected threshold. Resolve the actual attack on entry. |
 | The same Crossroads rolls repeated. Adding the 8-1 at P5 changed a passed MC into a pin at O7. | Keep the fixed seed for reproduction. Record firers, weapons, leadership, dice, checks and outcomes. Never reroll accepted results on reconnect. |
 
@@ -125,7 +128,20 @@ with and without leadership. Check a second shot, a split stack and a handback.
 Run J8 → N7 with known residual FP, then repeat with new fire. Check both views,
 the committed replay and a spectator for premature disclosure or repeated rolls.
 
-### 4. Verify the full Starter Kit range
+#### Integration checks
+
+- Two authenticated Crossroads browsers used the normal board through O7. The
+  defender selected P5 with the 8-1 leader, saw a 2MC, pin and 2 residual FP,
+  then handed back. The mover revealed four responses and chose acceptance.
+  See the [walkthrough](docs/correspondence-phase-2.md#normal-match-interface).
+- Automated checks compare directed and undirected fire with Live, exercise
+  split stacks, ROF and residual thresholds, and check overlapping event histories.
+  The emulator checks private fire and publication of each revealed expenditure,
+  including retries. Closing review releases remaining orders without duplicating history.
+- Still check the spectator UI, FX off, repeated reconnects and a second shot in
+  the browser. Compare the accepted replay with both seats.
+
+### 4. Verify correspondence across Starter Kit mechanics
 
 | Fixture | Required coverage |
 | --- | --- |
@@ -137,6 +153,17 @@ the committed replay and a spectator for premature disclosure or repeated rolls.
 **Exit check** — Exercise each kit in both seats. Compare legal options and outcomes
 with Live. Unsupported orders must stop safely at an individual decision with the
 confirmed position intact. Record coverage gaps by kit.
+
+#### Coverage gaps
+
+- SK1 browser planning split the M9 stack at M8 and continued one squad to N7.
+  Test recovery with both seats and repeat the longer residual FP route.
+- SK2 ordnance matches an individual engine submission. S30 has a separate private
+  setup regression. Check hidden gun and crew revelation through review in both browsers.
+- SK3 tests cover Motion, Delay, start, VCA, stop and a Bounding First Fire handback.
+  Verify these controls, turret changes and reaction fire from both seats on the board.
+- SK4 concealment loss and the sample Banzai sequence have engine comparisons.
+  Check successive impulse decisions and playback in both browsers.
 
 ### 5. Finish complete games across sessions
 

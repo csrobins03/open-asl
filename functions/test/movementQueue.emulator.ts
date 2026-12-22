@@ -187,11 +187,26 @@ async function check() {
     const shot = view.options.find((o: { decl?: { units: string[] } }) =>
       o.decl?.units.some((id) => view.snapshot.state.pieces[id].loc.hex === 'yP5'),
     );
-    view = await call('b', 'answer', { revision: view.revision, option: shot.index });
+    const board = { normalBoard: true, revision: view.revision };
+    const beforeFire = await call('b', 'read', board);
+    assert(!('options' in beforeFire));
+    assert.equal(beforeFire.canHandBack, false);
+    await assert.rejects(call('b', 'answer', { ...board, action: { type: 'move.end' } }));
+    await assert.rejects(
+      call('b', 'answer', { ...board, action: { type: 'defPass', __recording: {} } }),
+    );
+    const fired = await call('b', 'answer', {
+      ...board,
+      action: { type: 'defFire', decl: shot.decl },
+    });
+    assert.equal(fired.canHandBack, true);
+    assert(!('options' in fired));
+    view = await call('b', 'read');
+    assert.deepEqual(fired.steps, view.steps);
     assert.equal(view.options[pass()].canHandBack, true);
     assert.equal(view.prompt, 'yO7');
     assert.deepEqual(await call('a', 'read'), waiting);
-    await call('b', 'answer', { revision: view.revision, option: pass() });
+    const finished = await call('b', 'answer', { revision: view.revision, option: pass() });
     let review = await call('a', 'read');
     assert.equal(review.stage, 'review');
     const reviewClock = (await ref.get()).get('deadline');
@@ -202,14 +217,34 @@ async function check() {
     assert(!review.snapshot);
     await assert.rejects(call('a', 'commit', { revision: review.revision }));
     for (let i = 1; i <= 4; i++) {
-      review = await call('a', 'reveal', { revision: review.revision });
+      const prior = review.count;
+      const request = {
+        normalBoard: true,
+        revision: review.revision,
+        count: prior,
+        id: randomUUID(),
+      };
+      review = await call('a', 'reveal', request);
+      assert.equal(review.count, prior + review.steps.length);
+      assert(review.count > prior);
+      assert.equal((await ref.collection(COL.actions).get()).size, review.count);
+      assert.equal((await room.collection(COL.steps).get()).size, review.count - count);
+      assert.equal(await notice('am'), 'review');
+      assert.equal(await notice('ge'), 'waiting');
+      assert.equal(await notice('public'), undefined);
+      assert.equal((await call('a', 'reveal', request)).count, review.count);
+      assert.equal((await call('a', 'read')).count, review.count);
+      const defender = await call('b', 'read');
+      assert.deepEqual(
+        defender.snapshot?.state ?? defender.confirmedBoard,
+        finished.snapshot.state,
+      );
+      await assert.rejects(call('a', 'reveal', { ...request, id: randomUUID() }));
       assert.equal(review.responses.length, i);
       assert.equal(JSON.stringify(review.steps).includes('dice.rolled'), i === 4);
     }
-    assert.equal((await ref.collection(COL.actions).get()).size, count);
-    assert.equal((await room.collection(COL.steps).get()).size, 0);
-    assert.deepEqual((await ref.get()).get('deadline'), reviewClock);
-    const commit = { revision: review.revision, id: randomUUID() };
+    assert.deepEqual((await ref.get()).get('deadline'), { ...reviewClock, seq: review.count });
+    const commit = { count: review.count, revision: review.revision, id: randomUUID() };
     const result = await call('a', 'commit', commit);
     assert.equal((await ref.get()).get('deadline.seq'), result.count);
     assert.equal((await room.collection(COL.steps).get()).size, result.count - count);

@@ -51,7 +51,13 @@ it.each(['sk2', 'sk3', 'sk4'])('rejects %s handback on a plain pass', (kit) => {
   const special = kit === 'sk2' ? 'defFire.ordnance' : kit === 'sk3' ? 'defMotion' : 'conceal.drop';
   const selected = options.findIndex((a) => a.type === special);
   expect(selected).toBeGreaterThanOrEqual(0);
-  let after = advanceJournal(opened, defender, respond(game, opened, defender, selected));
+  const declaration = options[selected]!;
+  const composed = respond(game, opened, defender, declaration);
+  expect(composed).toEqual(respond(game, opened, defender, selected));
+  let after = advanceJournal(opened, defender, composed);
+  expect(provisional(after, 'am')).toEqual([]);
+  const actual = provisional(after, defender).reduce((s, a) => engine.submit(s, a).state, f.state);
+  expect(actual).toEqual(engine.submit(position, declaration).state);
   expect(provisional(after, defender).some((a) => a.type === special)).toBe(true);
   if (kit === 'sk4') {
     const next = provisional(after, defender).reduce((s, a) => engine.submit(s, a).state, f.state);
@@ -142,12 +148,85 @@ it.each(['sk3', 'sk4'])('validates an engine-generated %s special sequence', (ki
       (s, a) => engine.submit(s, a).state,
       game.state,
     );
-    const pass = fireOptions({ engine, state: position }, defender).findIndex(
+    const pass = fireOptions({ engine, state: position }, defender).find(
       (a) => a.type === 'defPass',
-    );
-    expect(pass).toBeGreaterThanOrEqual(0);
-    review = advanceJournal(review, defender, respond(game, review, defender, pass));
+    )!;
+    expect(pass).toBeDefined();
+    review = advanceJournal(review, defender, respond(game, review, defender, { type: 'defPass' }));
+    expect(provisional(review, side)).toEqual([]);
   }
   expect(review.exchange?.prompt).toBeNull();
   expect(review.exchange?.responses.length).toBe(1);
+  const revealed = advanceJournal(review, side, { kind: 'reveal' });
+  expect(provisional(revealed, side)).toEqual(provisional(review, defender));
+  const replayed = provisional(revealed, side).reduce(
+    (s, a) => engine.submit(s, a).state,
+    game.state,
+  );
+  while (engine.currentDecision(s)?.kind === 'firstFire') {
+    const pass = engine.legalActions(s, defender).find((a) => a.type === 'defPass')!;
+    s = engine.submit(s, pass).state;
+  }
+  expect(replayed).toEqual(s);
+});
+
+it('plans vehicle Delay, start, VCA change and stop, then returns after Bounding First Fire', () => {
+  const { scenario } = queueExercise('sk3');
+  const { engine, state } = newGame(scenario, 'pbem10');
+  const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
+  f.until('MPh');
+  const orders: string[] = [];
+  const preview = () => previewSpecial(engine, f.state, orders);
+  const append = (type: string) => {
+    const action = engine.legalActions(preview().state, 'am', [type]).find((a) => a.type === type)!;
+    expect(action, type).toBeDefined();
+    const { side, decisionId, ...fields } = action;
+    orders.push(JSON.stringify(type === 'vmove.delay' ? { ...fields, mp: 2 } : fields));
+    expect(preview().invalid, type).toBeFalsy();
+    return action;
+  };
+  const vehicle = String(append('vmove.begin').vehicle);
+  append('vmove.delay');
+  append('vmove.start');
+  append('vmove.turn');
+  append('vmove.stop');
+  const before = preview().state;
+  append('vmove.bff');
+  expect(preview().terminal).toBe(true);
+  expect(preview().state).toEqual(before);
+  const game = { engine, state: f.state };
+  const group = {
+    id: 'tank',
+    units: [vehicle],
+    path: [],
+    doubleTime: false,
+    from: 'start',
+    commands: orders,
+  };
+  const plan = planMovement(game, 'am', [group]);
+  const match = {
+    mode: 'online',
+    model: 'views',
+    competition: 'friendly',
+    status: 'active',
+    seats: { am: { uid: 'a' }, ge: { uid: 'b' } },
+    actionCount: 0,
+  } as unknown as MatchDoc;
+  const j = initialJournal(
+    match,
+    { count: 0, runtime: 'test', actor: 'am', decisionId: 'initial' },
+    engine.ruleset.id,
+  );
+  const sent = advanceJournal(j, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let review = advanceJournal(sent, 'ge', { kind: 'open' });
+  for (let i = 0; i < 12 && review.exchange?.prompt; i++)
+    review = advanceJournal(review, 'ge', respond(game, review, 'ge', { type: 'defPass' }));
+  expect(review.exchange?.prompt).toBeNull();
+  expect(provisional(review, 'ge').at(-1)?.type).toBe('vmove.bff');
+  expect(review.actor).toBe('am');
 });
