@@ -2,7 +2,7 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { DEMO_SCENARIO, FixtureBuilder } from '@asl/content';
+import { DEMO_SCENARIO, FixtureBuilder, newGame, SK_S30 } from '@asl/content';
 import { crossroads } from '../src/correspondence/exchange';
 import MovementQueue, { type Position } from '../src/correspondence/MovementQueue';
 import { planningSession } from '../src/correspondence/planningSession';
@@ -311,6 +311,72 @@ it('stops continuous replay at the first private response', async () => {
     expect(call).toHaveBeenCalledTimes(3);
     expect(node.textContent).toContain('Reveal next');
   } finally {
+    act(() => root.unmount());
+    localStorage.clear();
+  }
+});
+
+it('plots S30 infantry and a CE Sherman from the American entry row', async () => {
+  const { engine, state } = newGame(SK_S30, 'pbem10');
+  const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
+  f.until('MPh');
+  const units = engine.legalActions(f.state, 'am', ['move.start'])[0]!.units as string[];
+  const vehicle = String(engine.legalActions(f.state, 'am', ['vmove.ce'])[0]!.vehicle);
+  const data: Position = {
+    stage: 'idle',
+    side: 'am',
+    turn: true,
+    count: 1,
+    revision: 0,
+    runtime: 'test',
+    decisionId: 'start',
+    confirmedBoard: f.state,
+  };
+  const call = vi.fn(async () => ({ data }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const issue = (action: { type: string; [key: string]: unknown }) =>
+    act(() => {
+      expect(screen.props.session.act(action)).toBeNull();
+    });
+  const previous = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const steps = () =>
+    engine.legalActions(screen.props.session.state, 'am', ['move.step']).map((a) => a.to);
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="s30"
+          seat="am"
+          engine={engine}
+          scenario={SK_S30}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+    issue({ type: 'move.start', units });
+    expect(steps()).toContain('vI6');
+    issue({ type: 'move.step', to: 'vI6' });
+    issue({ type: 'move.end' });
+    issue({ type: 'vmove.ce', vehicle, ce: true });
+    expect(screen.props.session.state.pieces[vehicle]!.tags.ce).toBe(true);
+    issue({ type: 'vmove.start', vehicle });
+    expect(steps()).toContain('vI6');
+    issue({ type: 'move.step', to: 'vI6' });
+    expect(screen.props.session.state.pieces[vehicle]!.loc).toMatchObject({
+      kind: 'hex',
+      hex: 'vI6',
+    });
+    const routes = node.querySelectorAll('.queue-route');
+    expect(routes).toHaveLength(2);
+    expect(routes[1]?.textContent).toContain('CE');
+    expect(routes[1]?.textContent).toContain('I6');
+    expect(call).toHaveBeenCalledOnce();
+  } finally {
+    Element.prototype.scrollIntoView = previous;
     act(() => root.unmount());
     localStorage.clear();
   }

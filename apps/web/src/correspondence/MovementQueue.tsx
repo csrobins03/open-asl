@@ -9,7 +9,7 @@ import {
 } from './planningSession';
 import { GameScreen } from '../GameScreen';
 import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard } from './paths';
-import { MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
+import { movementHex, MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
 import { projectMovement, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
 import {
@@ -413,7 +413,7 @@ export default function MovementQueue({
     sample.every((g) =>
       g.units.every((id) => {
         const loc = board?.pieces[id]?.loc;
-        return loc?.kind === 'hex' && loc.hex === g.from;
+        return movementHex(loc) === g.from;
       }),
     );
   const [source, choose] = useState('');
@@ -433,7 +433,7 @@ export default function MovementQueue({
     edit(groups.map((g) => (g === selected ? { ...g, path: g.path.slice(0, length) } : g)));
   }
   const active = board && mover && view?.stage === 'idle' ? moveState(engine.env(board)) : null;
-  const ongoing = active?.hex && active.units.length ? active : null;
+  const ongoing = active?.units.length && (active.hex || active.off) ? active : null;
   const special = useMemo(
     () =>
       groups[0]?.commands
@@ -460,8 +460,7 @@ export default function MovementQueue({
   const candidates = Object.values(board?.pieces ?? {}).filter(
     (p) =>
       p.side === seat &&
-      p.loc.kind === 'hex' &&
-      p.loc.hex === source &&
+      movementHex(p.loc) === source &&
       ['squad', 'hs', 'crew', 'leader'].includes(statics.counters[p.defId]?.kind ?? '') &&
       !p.tags['broken'] &&
       !p.tags['pinned'] &&
@@ -806,7 +805,7 @@ export default function MovementQueue({
                                 edit([
                                   {
                                     id,
-                                    from: ongoing.hex!,
+                                    from: (ongoing.hex ?? ongoing.off)!,
                                     units: ongoing.units,
                                     path: [],
                                     doubleTime: ongoing.doubleTime,
@@ -819,7 +818,7 @@ export default function MovementQueue({
                                 select(id);
                               }}
                             >
-                              Continue current stack at {ongoing.hex?.slice(1)}
+                              Continue current stack at {(ongoing.hex ?? ongoing.off)?.slice(1)}
                             </button>
                           )}
                           {atStart && !selected && (
@@ -1193,13 +1192,24 @@ export default function MovementQueue({
           if (pending.current || !board || orders?.terminal || orders?.invalid)
             return 'Review the last order.';
           const moving = moveState(engine.env(plan));
+          // A CE/BU change can precede the vehicle's first MP. Keep it
+          // with that vehicle even when another stack was plotted first.
+          const target = selected ?? groups.at(-1);
+          const sameVehicle = !!action.vehicle && target?.units[0] === action.vehicle;
+          const followsCrewChange =
+            sameVehicle &&
+            target?.commands?.length === 1 &&
+            target.commands[0]!.includes('"vmove.ce"');
           const starts =
-            !moving && ['vmove.begin', 'vmove.start', 'move.start'].includes(String(action.type));
+            !moving &&
+            (action.type === 'move.start' ||
+              (action.type === 'vmove.ce' && !sameVehicle) ||
+              (['vmove.begin', 'vmove.start'].includes(String(action.type)) && !followsCrewChange));
           if (starts && selected) return 'Finish editing before starting another group.';
           const units = moving?.units ??
             (action.units as string[] | undefined) ?? [String(action.vehicle)];
           const loc = plan.pieces[units[0]!]?.loc;
-          const from = loc?.kind === 'hex' ? loc.hex : moving?.hex;
+          const from = movementHex(loc) ?? moving?.hex ?? moving?.off;
           const newGroup = starts || !groups.length;
           if (newGroup && !from) return 'Start movement on the board.';
           const next = appendOrder(

@@ -1,6 +1,7 @@
 import type { Action, Engine, GameState, LoggedEvent } from '@asl/engine';
 import { isWreck, moveState, secretsInPlay } from '@asl/rules';
 import {
+  movementHex,
   movementOrder,
   endsSequence,
   specialHex,
@@ -71,7 +72,7 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
         check(
           g.units.every((id, i) => {
             const loc = state.pieces[id]?.loc;
-            return units[i] === id && loc?.kind === 'hex' && loc.hex === g.from;
+            return units[i] === id && movementHex(loc) === g.from;
           }),
         );
       }
@@ -165,7 +166,7 @@ export function planMovement(
   for (const [group, g] of groups.entries()) {
     for (const id of g.units) {
       const loc = state.pieces[id]?.loc;
-      check(loc?.kind === 'hex' && loc.hex === g.from);
+      check(movementHex(loc) === g.from);
     }
     const active = moveState(engine.env(state));
     if (active)
@@ -351,7 +352,7 @@ function continuation(
     if (
       !g.units.every((id) => {
         const loc = state.pieces[id]?.loc;
-        return loc?.kind === 'hex' && loc.hex === g.from;
+        return movementHex(loc) === g.from;
       })
     )
       return stop('Revise movement');

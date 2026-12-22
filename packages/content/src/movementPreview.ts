@@ -1,4 +1,4 @@
-import { specialOptions, movementOrder, endsSequence } from './specialMovement';
+import { movementHex, specialOptions, movementOrder, endsSequence } from './specialMovement';
 import type { Engine, GameState } from '@asl/engine';
 import { moveState } from '@asl/rules';
 
@@ -100,8 +100,8 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
       const action = option.action;
       const unit = action.unit ?? moveState(engine.env(state))?.units[0];
       const loc = typeof unit === 'string' ? state.pieces[unit]?.loc : undefined;
-      if (typeof action.to === 'string' && loc?.kind === 'hex')
-        steps.push({ from: loc.hex, to: action.to });
+      const from = movementHex(loc);
+      if (typeof action.to === 'string' && from) steps.push({ from, to: action.to });
       labels.push(specialLabel(option.fields, state));
       if (endsSequence(action.type)) {
         if (labels.length !== commands.length) throw Error();
@@ -126,6 +126,7 @@ export function previewSpecial(engine: Engine, state: GameState, commands: strin
 export function specialLabel(fields: Record<string, unknown>, state?: GameState) {
   const { type, ...args } = fields;
   const names: Record<string, string> = {
+    'vmove.ce': args.ce ? 'Crew Exposed' : 'Button Up',
     'vmove.turn': 'Change VCA',
     'vmove.turret': 'Change TCA',
     'vmove.delay': 'Delay',
@@ -153,7 +154,7 @@ export function specialLabel(fields: Record<string, unknown>, state?: GameState)
   return [
     label,
     ...Object.entries(args)
-      .filter(([, v]) => v !== false)
+      .filter(([key, v]) => key !== 'ce' && v !== false)
       .map(([k, v]) =>
         k === 'doubleTime'
           ? 'CX'

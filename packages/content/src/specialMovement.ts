@@ -41,9 +41,15 @@ export function validCommands(value: unknown): value is string[] {
   );
 }
 
+// Entry hexes have coordinates before a unit crosses the board edge.
+// Unplaced reinforcements and held equipment have no movement origin.
+export function movementHex(loc?: GameState['pieces'][string]['loc']) {
+  return loc?.kind === 'hex' || loc?.kind === 'offboard' ? loc.hex : undefined;
+}
+
 export function specialHex(action: Action, state: GameState, fallback: string) {
   const loc = state.pieces[String(action.unit ?? action.vehicle ?? action.leader)]?.loc;
-  return String(action.to ?? action.hex ?? (loc?.kind === 'hex' ? loc.hex : fallback));
+  return String(action.to ?? action.hex ?? movementHex(loc) ?? fallback);
 }
 
 // Board declarations include choices the engine validates but does not enumerate,

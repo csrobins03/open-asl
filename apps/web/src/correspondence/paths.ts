@@ -1,3 +1,4 @@
+import { movementHex } from '@asl/content';
 import type { GameState } from '@asl/engine';
 
 type Path = { from: string; path: string[] };
@@ -14,13 +15,11 @@ export function plannedBoard(
     if (!hex) continue;
     for (const id of route.units) {
       const piece = board.pieces[id];
-      if (
-        piece?.side !== board.attacker ||
-        piece.loc.kind !== 'hex' ||
-        piece.loc.hex !== route.from
-      )
-        continue;
-      pieces[id] = { ...piece, loc: { ...piece.loc, hex } };
+      if (piece?.side !== board.attacker || movementHex(piece.loc) !== route.from) continue;
+      pieces[id] = {
+        ...piece,
+        loc: piece.loc.kind === 'hex' ? { ...piece.loc, hex } : { kind: 'hex', hex },
+      };
     }
   }
   return { ...board, pieces };

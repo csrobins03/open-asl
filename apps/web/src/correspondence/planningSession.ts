@@ -1,6 +1,12 @@
 import type { Engine, GameState, Action, LoggedEvent } from '@asl/engine';
 import { moveState } from '@asl/rules';
-import { boardOrder, validCommands, projectMovement, previewSpecial } from '@asl/content';
+import {
+  movementHex,
+  boardOrder,
+  validCommands,
+  projectMovement,
+  previewSpecial,
+} from '@asl/content';
 import type { Session } from '../game/session';
 
 // Live treats the first log as history. Seed it before revealing the first step,
@@ -127,10 +133,11 @@ export function planningSession(
       if (selected) return change({ ...selected, path: [...selected.path, a.to as string] });
       const units = a.units as string[];
       const loc = state.pieces[units[0]!]!.loc;
-      if (loc.kind !== 'hex') return unsupported;
+      const from = movementHex(loc);
+      if (!from) return unsupported;
       return change({
         id: crypto.randomUUID(),
-        from: loc.hex,
+        from,
         units,
         path: [],
         doubleTime: !!a.doubleTime,
@@ -156,8 +163,8 @@ export function replaceBoardMove(
     (action.units as string[] | undefined) ??
     (typeof action.vehicle === 'string' ? [action.vehicle] : []);
   const loc = board.pieces[units[0]!]?.loc;
-  if (!boardOrder(action) || loc?.kind !== 'hex') return 'Choose a unit to start movement.';
-  const from = loc.hex;
+  const from = movementHex(loc);
+  if (!boardOrder(action) || !from) return 'Choose a unit to start movement.';
   // A new stack can combine units that were previously queued separately.
   // Keep their earliest slot, and leave other members on their own routes.
   const matches = groups.filter((g) => g.units.some((id) => units.includes(id)));

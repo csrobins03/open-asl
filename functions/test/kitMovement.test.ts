@@ -1,6 +1,7 @@
 import { it, expect } from 'vitest';
 import {
   specialOptions,
+  SK_S30,
   previewSpecial,
   queueExercise,
   newGame,
@@ -339,3 +340,31 @@ it('advances multiple vehicle groups across the action write limit', () => {
   expect(provisional(review, 'ge').length).toBeGreaterThan(80);
   expect(review.exchange?.responses.at(-1)?.remaining).toEqual([]);
 }, 30000);
+
+it('validates S30 offboard origins and plays the crew change before entry', () => {
+  const { engine, state } = newGame(SK_S30, 'pbem10');
+  const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
+  f.until('MPh');
+  const game = { engine, state: f.state };
+  const units = engine.legalActions(f.state, 'am', ['move.start'])[0]!.units as string[];
+  const vehicle = String(engine.legalActions(f.state, 'am', ['vmove.ce'])[0]!.vehicle);
+  const squad = { id: 'squad', from: 'vI7', units, path: ['vI6'], doubleTime: false };
+  expect(() => planMovement(game, 'am', [{ ...squad, from: 'vI6' }])).toThrow();
+  const infantry = planMovement(game, 'am', [squad]);
+  expect(infantry.schedule.tail).toContainEqual(
+    expect.objectContaining({ type: 'move.step', to: 'vI6' }),
+  );
+  const commands = [
+    { type: 'vmove.ce', vehicle, ce: true },
+    { type: 'vmove.start', vehicle },
+    { type: 'move.step', to: 'vI6' },
+  ].map((a) => JSON.stringify(a));
+  const tank = { ...squad, id: 'tank', units: [vehicle], commands, path: [] };
+  const plan = planMovement(game, 'am', [tank]);
+  const entry = plan.schedule.tail;
+  expect(entry.map((a) => a.type)).toEqual(['vmove.ce', 'vmove.start', 'move.step']);
+  const after = entry.reduce((s, a) => engine.submit(s, a).state, f.state);
+  expect(after.pieces[vehicle]!.tags.ce).toBe(true);
+  expect(after.pieces[vehicle]!.loc).toMatchObject({ kind: 'hex', hex: 'vI6' });
+});
