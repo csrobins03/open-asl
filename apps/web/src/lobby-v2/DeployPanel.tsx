@@ -97,12 +97,12 @@ export function DeployPanel({ scenario, challengeUid, initialSide, vsComputer = 
             <button className={pace === 'live' ? 'on' : ''} onClick={() => setPace('live')}>Live</button>
             <button className={pace === 'daily' ? 'on' : ''} onClick={() => setPace('daily')}>Correspondence</button>
           </div>
-          {pace === 'daily' && <p className="deploy-note">3 days per move, 1 day for defensive review. Friendly reminders only. You can still play Live games.</p>}
         </div>}
         <div><span className="option-label">{t('lobby.deployPanel.gameType')}</span><div className="seg"><button className={competition === 'ranked' ? 'on' : ''} disabled={training} title={training ? t('lobby.deployPanel.trainingNote') : undefined} onClick={() => { setCompetition('ranked'); setVisibility('public'); }}>{t('lobby.deployPanel.ranked')}</button><button className={competition === 'friendly' ? 'on' : ''} onClick={() => setCompetition('friendly')}>{t('lobby.deployPanel.friendly')}</button></div></div>
         <div><span className="option-label">{t('lobby.deployPanel.visibility')}</span><div className="seg"><button className={effectiveVisibility === 'public' ? 'on' : ''} onClick={() => setVisibility('public')}>{t('lobby.deployPanel.public')}</button><button disabled={competition === 'ranked'} className={effectiveVisibility === 'private' ? 'on' : ''} onClick={() => setVisibility('private')}>{t('lobby.deployPanel.private')}</button></div></div>
         {sidePicker}
         <p className="deploy-note">
+          {pace === 'daily' && '3 days per move, 1 day for defensive review. Friendly reminders only. You can still play Live games. '}
           {training ? t('lobby.deployPanel.trainingNote') : competition === 'ranked' ? t('lobby.deployPanel.rankedNote') : effectiveVisibility === 'private' ? t('lobby.deployPanel.privateNote') : t('lobby.deployPanel.publicNote')}{' '}
           {side === RANDOM_SIDE ? t('lobby.deployPanel.randomNote') : tx('lobby.deployPanel.opponentTakes', { side: badge(otherSide(side)) })}
         </p>
