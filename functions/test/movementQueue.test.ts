@@ -374,3 +374,32 @@ it.each(['move.smoke', 'move.recover'])(
     ).toThrow();
   },
 );
+
+it('retains the mobile part of a command group and leaves the next squad intact', () => {
+  const orders = [groups[2]!, groups[1]!].map((g) => ({
+    ...g,
+    doubleTime: false,
+    path: [],
+    commands: [
+      JSON.stringify({ type: 'move.start', units: g.units, doubleTime: true }),
+      ...g.path.map((to) => JSON.stringify({ type: 'move.step', to })),
+      '{"type":"move.end"}',
+    ],
+  }));
+  const plan = planMovement(game, 'am', orders);
+  const submission = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let review = advanceJournal(submission, 'ge', { kind: 'open' });
+  review = answer(review);
+  expect(review.exchange?.prompt).toBe('yL7');
+  review = answer(answer(review, 'yP6'));
+  const remaining = review.exchange!.responses.at(-1)!.remaining!;
+  expect(remaining[0]?.units).toHaveLength(1);
+  expect(remaining[1]).toEqual(orders[1]);
+  expect(planMovement({ engine, state: at(review) }, 'am', remaining).schedule.frames[0]?.hex).toBe(
+    'yM7',
+  );
+});

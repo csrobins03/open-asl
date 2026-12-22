@@ -1,10 +1,11 @@
 import type { Action, Engine, GameState, LoggedEvent } from '@asl/engine';
-import { moveState, secretsInPlay } from '@asl/rules';
+import { isWreck, moveState, secretsInPlay } from '@asl/rules';
 import {
   movementOrder,
   endsSequence,
   specialHex,
   validCommands,
+  MOVEMENT_QUEUE_BYTES,
   immediateHandoff,
   parseHandoff,
   pauseBefore,
@@ -25,7 +26,7 @@ const token = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 function parseGroups(raw: unknown): Group[] {
   check(Array.isArray(raw) && raw.length > 0 && raw.length <= 12);
   const seen = new Set<string>();
-  let steps = 0;
+  check(Buffer.byteLength(JSON.stringify(raw)) <= MOVEMENT_QUEUE_BYTES);
   return raw.map(({ id, units, path, from, doubleTime, assault, commands }: Group) => {
     check(token(id) && !seen.has(id) && token(from) && typeof doubleTime === 'boolean');
     check(assault === undefined || (typeof assault === 'boolean' && !commands));
@@ -37,11 +38,9 @@ function parseGroups(raw: unknown): Group[] {
         units.every(token) &&
         new Set(units).size === units.length,
     );
-    check(Array.isArray(path) && path.length <= 24 && path.every(token));
-    steps += path.length;
-    check(steps <= 24);
+    check(Array.isArray(path) && path.every(token));
     if (commands !== undefined) {
-      check(raw.length === 1 && !path.length && !doubleTime && validCommands(commands));
+      check(!path.length && !doubleTime && validCommands(commands));
       return { id, units, path, from, doubleTime, commands };
     }
     return { id, units, path, from, doubleTime, ...(assault ? { assault } : {}) };
@@ -57,6 +56,11 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
     const option = movementOrder(engine, state, key);
     check(option && state.phase === 'MPh');
     const { action } = option;
+    const moving = moveState(engine.env(state));
+    if (action.type.startsWith('vmove.') || (action.type === 'move.step' && moving?.vehicle)) {
+      const vehicle = action.vehicle ?? moving?.units[0];
+      check(g.units.length === 1 && g.units[0] === vehicle);
+    }
     if (endsSequence(action.type)) check(actions.length + 1 === g.commands!.length);
     hex = specialHex(action, state, hex);
     if (action.to) check(!pauseBefore(state, hex, handoff, submitted));
@@ -78,11 +82,11 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
       };
       return { frame, actions };
     }
-    if (endsSequence(action.type)) return { actions };
+    if (endsSequence(action.type)) return { actions, state };
     check(!next.events.some((e) => e.type === 'dice.rolled'));
     check(!movementOutcome(state, g.units, next.events, false, handoff).reason);
   }
-  return { actions };
+  return { actions, state };
 }
 
 // Cut the simulated all-pass line immediately before each First Fire decision.
@@ -102,18 +106,28 @@ export function planMovement(
       ['asl-sk1', 'asl-sk2', 'asl-sk3', 'asl-sk4'].includes(engine.ruleset.id),
   );
   const frames: Frame[] = [];
-  if (groups[0]?.commands) {
-    const { frame, actions } = segment({ engine, state }, groups[0], handoff, submitted);
-    const schedule: Schedule = {
-      handoff,
-      frames: frame ? [frame] : [],
-      tail: frame ? [] : actions,
-      volley: [],
-    };
+  if (groups.some((g) => g.commands)) {
+    check(groups.every((g) => g.commands));
+    const tail: Action[] = [];
+    for (const [group, g] of groups.entries()) {
+      const result = segment({ engine, state }, g, handoff, submitted);
+      tail.push(...result.actions);
+      if (result.frame) {
+        frames.push({ ...result.frame, group, actions: tail.splice(0) });
+        break;
+      }
+      state = result.state!;
+      if (endsSequence(result.actions.at(-1)!.type)) {
+        check(group === groups.length - 1);
+        break;
+      }
+    }
+    const schedule: Schedule = { handoff, frames, tail, volley: [] };
     return { groups, schedule };
   }
   // Never validate the unseen suffix against hidden units or future dice.
   const incremental =
+    groups.reduce((n, g) => n + 2 * g.path.length + 3, 0) > MAX_ACTIONS - 12 ||
     !!secretsInPlay(state) ||
     groups.some((g) => g.path.some((h) => state.hexMarkers[h]?.['residualFp']));
   const events: LoggedEvent[] = [];
@@ -187,8 +201,8 @@ export function planMovement(
   }
   const last = engine.currentDecision(state);
   check(last?.owner === mover && last.kind === 'phase' && !moveState(engine.env(state)));
-  // Leave room for the final defensive sequence in the bounded transaction.
-  check(frames.reduce((n, f) => n + f.actions.length + 1, actions.length) <= MAX_ACTIONS - 12);
+  // Only the unopposed tail can be written directly on submission.
+  check(actions.length <= MAX_ACTIONS);
   const schedule: Schedule = { handoff, frames, tail: actions, volley: [] };
   return { groups, schedule };
 }
@@ -238,8 +252,24 @@ function remainder(engine: Engine, state: GameState, groups: Group[], frame: Fra
   const remaining = groups.slice(frame.group + 1);
   const active = moveState(engine.env(state));
   const g = groups[frame.group]!;
-  if (g.commands)
-    return frame.ended ? [] : [{ ...g, from: frame.hex, commands: g.commands.slice(frame.offset) }];
+  if (g.commands) {
+    // Never carry a destroyed vehicle's unqualified turn, stop or step onto
+    // another vehicle. A split stack continues with the engine's survivors.
+    const mobile = active?.units.some((id) => {
+      const p = state.pieces[id];
+      return p && p.loc.kind !== 'eliminated' && !isWreck(p) && !p.tags.broken && !p.tags.pinned;
+    });
+    const impulse = frame.actions.some((a) => a.type.startsWith('banzai.'));
+    if (!frame.ended && (mobile || impulse)) {
+      remaining.unshift({
+        ...g,
+        units: active?.units.length ? active.units : g.units,
+        from: frame.hex,
+        commands: g.commands.slice(frame.offset),
+      });
+    }
+    return remaining;
+  }
   if (!frame.ended && active?.units.length)
     remaining.unshift({
       ...g,
@@ -271,7 +301,6 @@ function continuation(
   groups: Group[],
   first: Response,
   settings: Handoff,
-  budget: number,
 ) {
   const unopposed: Response[] = [];
   let last = first;
@@ -283,17 +312,21 @@ function continuation(
     const g = last.remaining[0]!;
     if (g.commands) {
       try {
-        if (budget < g.commands.length + 12) return stop('Continue with a new queue');
-        const { frame, actions } = segment({ engine, state }, g, settings, submitted);
+        const group = groups.findIndex((r) => r.id === g.id);
+        const { frame, actions, state: after } = segment({ engine, state }, g, settings, submitted);
         if (frame) {
-          frame.offset += groups[0]!.commands!.length - g.commands.length;
+          frame.group = group;
+          frame.offset += groups[group]!.commands!.length - g.commands.length;
           return { unopposed, nextFrame: frame, nextPrompt: frame.hex };
         }
         const text = endsSequence(actions.at(-1)!.type)
           ? 'Order resolved · Review result'
           : 'Completed movement orders';
-        unopposed.push({ actions, remaining: [], moverText: text, defenderText: text });
-        return { unopposed, nextPrompt: null };
+        state = after!;
+        last = { actions, remaining: last.remaining.slice(1), moverText: text, defenderText: text };
+        unopposed.push(last);
+        if (endsSequence(actions.at(-1)!.type)) return { unopposed, nextPrompt: null };
+        continue;
       } catch {
         return stop('Review remaining movement orders');
       }
@@ -309,7 +342,7 @@ function continuation(
       return stop('Revise movement');
     if (to && pauseBefore(state, to, settings, submitted))
       return stop('Paused before residual fire at ' + to.slice(1) + ' · return threshold met');
-    if (budget < 14) return stop('Continue with a new queue');
+
     const actions: Action[] = [];
     const events: LoggedEvent[] = [];
     const act = (type: string, fields: Record<string, unknown> = {}) => {
@@ -321,7 +354,7 @@ function continuation(
       actions.push(a);
       events.push(...t.events);
       state = t.state;
-      budget--;
+
       return true;
     };
     if (
@@ -384,14 +417,16 @@ export function respond(
   const prefix = x.responses.flatMap((r) => r.actions);
   let state = prefix.reduce((s, a) => engine.submit(s, a).state, game.state);
   const events: LoggedEvent[] = [];
-  const units = moveState(engine.env(state))?.units ?? x.groups[frame.group]!.units;
+  const group = x.groups[frame.group]!;
   const actions = [...frame.actions, ...volley];
   function apply(a: Action) {
     const t = engine.submit(state, a);
     events.push(...t.events);
     state = t.state;
   }
-  actions.forEach(apply);
+  frame.actions.forEach(apply);
+  const units = moveState(engine.env(state))?.units ?? group.units;
+  volley.forEach(apply);
   let action: Action | undefined;
   if (typeof choice === 'number') {
     check(Number.isSafeInteger(choice));
@@ -433,7 +468,11 @@ export function respond(
   const fired = [...volley, action].some(
     (a) => a.type.startsWith('defFire') || a.type === 'reactionFire',
   );
-  const { reason } = movementOutcome(state, units, events, fired, handoff);
+  const destroyed = units.some((id) => state.pieces[id] && isWreck(state.pieces[id]!));
+  const reason =
+    destroyed && handoff.elimination
+      ? 'Vehicle destroyed'
+      : movementOutcome(state, units, events, fired, handoff).reason;
   const remaining = remainder(engine, state, x.groups, frame);
   const description = [...volley, action]
     .map((a) => {
@@ -460,14 +499,6 @@ export function respond(
   return {
     kind: 'answer',
     response,
-    ...continuation(
-      engine,
-      state,
-      game.state,
-      x.groups,
-      response,
-      handoff,
-      MAX_ACTIONS - prefix.length - actions.length,
-    ),
+    ...continuation(engine, state, game.state, x.groups, response, handoff),
   };
 }

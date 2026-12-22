@@ -8,7 +8,13 @@ import {
   defaultHandoff,
 } from '@asl/content';
 import { planMovement, fireOptions, respond, provisional } from '../src/lib/movementQueue';
-import { advanceJournal, initialJournal, project } from '../src/lib/correspondence';
+import {
+  advanceJournal,
+  initialJournal,
+  project,
+  journalJson,
+  parseJournal,
+} from '../src/lib/correspondence';
 import type { MatchDoc } from '@asl/platform';
 it.each(['sk2', 'sk3', 'sk4'])('rejects %s handback on a plain pass', (kit) => {
   const { scenario, sample } = queueExercise(kit);
@@ -230,3 +236,87 @@ it('plans vehicle Delay, start, VCA change and stop, then returns after Bounding
   expect(provisional(review, 'ge').at(-1)?.type).toBe('vmove.bff');
   expect(review.actor).toBe('am');
 });
+
+function armorReview(seed = 'pbem10') {
+  const { scenario } = queueExercise('sk3');
+  const { engine, state } = newGame(scenario, seed);
+  const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
+  f.until('MPh');
+  const game = { engine, state: f.state };
+  const groups = engine
+    .legalActions(f.state, 'am', ['vmove.begin'])
+    .filter((a) => a.type === 'vmove.begin')
+    .map((a) => {
+      const vehicle = String(a.vehicle);
+      const loc = f.state.pieces[vehicle]!.loc;
+      return {
+        id: vehicle,
+        units: [vehicle],
+        from: loc.kind === 'hex' ? loc.hex : '',
+        path: [],
+        doubleTime: false,
+        commands: [
+          JSON.stringify({ type: 'vmove.begin', vehicle }),
+          ...(Array(10).fill('{"type":"vmove.delay","mp":1}') as string[]),
+          '{"type":"vmove.end"}',
+        ],
+      };
+    });
+  const plan = planMovement(game, 'am', groups, defaultHandoff);
+  const match = {
+    mode: 'online',
+    model: 'views',
+    competition: 'friendly',
+    status: 'active',
+    seats: { am: { uid: 'a' }, ge: { uid: 'b' } },
+    actionCount: 0,
+  } as unknown as MatchDoc;
+  const j = initialJournal(
+    match,
+    { count: 0, runtime: 'test', actor: 'am', decisionId: 'initial' },
+    engine.ruleset.id,
+  );
+  const sent = advanceJournal(j, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  return { groups, game, opened: advanceJournal(sent, 'ge', { kind: 'open' }) };
+}
+
+it('drops only the destroyed Sherman and returns four reusable vehicle groups', () => {
+  const { game, groups, opened } = armorReview('destruction6');
+  const shot = {
+    type: 'defFire.ordnance',
+    shot: { weapon: 'ge.2.0.ge.stgiiig.1', target: 'yL1', targetType: 'VTT' },
+  };
+  let review = advanceJournal(opened, 'ge', respond(game, opened, 'ge', shot));
+  if (review.exchange?.prompt)
+    review = advanceJournal(review, 'ge', respond(game, review, 'ge', { type: 'defPass' }));
+  const recorded = provisional(review, 'ge').reduce(
+    (s, a) => game.engine.submit(s, a).state,
+    game.state,
+  );
+  const target = recorded.pieces[groups[0]!.id]!;
+  expect(target.tags.wreck || target.loc.kind === 'eliminated').toBe(true);
+  const remaining = review.exchange?.responses.at(-1)?.remaining;
+  expect(remaining).toEqual(groups.slice(1));
+  expect(review.actor).toBe('am');
+  const revealed = advanceJournal(review, 'am', { kind: 'reveal' });
+  expect(project(revealed, 'a')).toMatchObject({ groups: remaining });
+  expect(project(revealed, 'b')).not.toHaveProperty('groups');
+  const resumed = planMovement({ ...game, state: recorded }, 'am', remaining);
+  expect(resumed.schedule.frames[0]?.hex).toBe(groups[1]!.from);
+});
+it('advances multiple vehicle groups across the action write limit', () => {
+  const { game, groups, opened } = armorReview();
+  let review = opened;
+  for (let i = 0; i < 100 && review.exchange?.prompt; i++)
+    review = advanceJournal(review, 'ge', respond(game, review, 'ge', { type: 'defPass' }));
+  expect(review.exchange?.responses).toHaveLength(55);
+  expect(parseJournal(journalJson(review))).toEqual(review);
+  expect(journalJson(review).length).toBeLessThan(JSON.stringify(review).length);
+  expect(provisional(review, 'ge').length).toBeGreaterThan(80);
+  expect(review.exchange?.responses.at(-1)?.remaining).toEqual([]);
+}, 30000);

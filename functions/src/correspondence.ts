@@ -36,6 +36,7 @@ import {
   journalRef,
   project,
   writeJournal,
+  parseJournal,
   type Group,
   type Journal,
 } from './lib/correspondence';
@@ -95,7 +96,7 @@ function playback(
   let state = game.state;
   let snapshots: ViewSnapshot[] = [];
   const steps: ViewStep[] = [];
-  requirePilot(actions.length <= MAX_ACTIONS);
+  // A read can span many expenditures. Only published writes use the batch limit.
   for (const action of actions) {
     const t = engine.submit(state, action);
     const view = stepsOf(engine, state, t, ++count, action.side, viewers, seed, bases);
@@ -173,7 +174,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     { count: match.actionCount, actor: decision.owner, runtime: runtimeId, decisionId: key },
     engine.ruleset.id,
   );
-  let j: Journal = stored!.exists ? JSON.parse(stored!.get('json') as string) : initial;
+  let j: Journal = stored!.exists ? parseJournal(stored!.get('json') as string) : initial;
   // A regular single action between queues starts a fresh base.
   if (!j.exchange && j.count < match.actionCount) j = initial;
   const side = checkedJournal(match, j, uid, runtimeId);
@@ -192,6 +193,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   let committedBoard: GameState | undefined;
   let revealedSteps: ViewStep[] | undefined;
   function commit(prefix: Action[], remaining?: Group[], review?: Journal) {
+    requirePilot(prefix.length <= MAX_ACTIONS);
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
     const d = engine.currentDecision(accepted.state);
     requirePilot(d && !accepted.state.result);
@@ -286,7 +288,9 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         case 'reveal': {
           const review = advanceJournal(j, side, { kind: 'reveal' });
           j =
-            cmd.normalBoard === true || j.exchange?.published
+            cmd.normalBoard === true ||
+            j.exchange?.published ||
+            review.exchange!.responses.reduce((n, r) => n + r.actions.length, 0) > MAX_ACTIONS
               ? commit(provisional(review, side), undefined, review)
               : review;
           break;

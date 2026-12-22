@@ -184,7 +184,7 @@ it('extends a private CX path with a split and never declares CX on a resumed mo
   const stack = { ...routes[2]!, id: 'stack', path: ['yK8'], doubleTime: true };
   const split = { type: 'move.split', units: [stack.units[1]] };
   const orders = (ongoing: boolean) =>
-    appendOrder([stack], stack, ongoing, split)!.map((k) => JSON.parse(k));
+    appendOrder([stack], stack, ongoing, split)![0]!.commands!.map((k) => JSON.parse(k));
   expect(orders(false)).toEqual([
     { type: 'move.start', units: stack.units, doubleTime: true },
     { type: 'move.step', to: 'yK8' },
@@ -199,4 +199,27 @@ it('marks only the revealed portion of a looping route as travelled', () => {
   const { arrows } = reviewOverlay({ from: 'yK8', path: ['yL8', 'yK8', 'yL8'], completed: 1 });
   expect(arrows.map((a) => a.dashed)).toEqual([false, true, true]);
   expect(arrows[0]?.color).not.toBe(arrows[2]?.color);
+});
+
+it('keeps a restart in its group and edits a longer sequence without changing the next tank', () => {
+  const tank = (id: string): Group => ({
+    id,
+    units: [id],
+    from: 'yL1',
+    path: [],
+    doubleTime: false,
+  });
+  let groups = appendOrder([], undefined, false, { type: 'vmove.begin', vehicle: 'A' }, tank('A'))!;
+  for (let i = 0; i < 25; i++)
+    groups = appendOrder(groups, undefined, false, { type: 'vmove.delay', mp: 1 })!;
+  groups = appendOrder(groups, undefined, false, { type: 'vmove.start', vehicle: 'A' })!;
+  expect(groups).toHaveLength(1);
+  expect(groups[0]!.commands).toHaveLength(27);
+  groups = appendOrder(groups, undefined, false, { type: 'vmove.end' })!;
+  groups = appendOrder(groups, undefined, false, { type: 'vmove.begin', vehicle: 'B' }, tank('B'))!;
+  const second = groups[1]!;
+  const trimmed = { ...groups[0]!, commands: groups[0]!.commands!.slice(0, 2) };
+  const revised = appendOrder([trimmed, second], trimmed, false, { type: 'vmove.end' })!;
+  expect(revised[0]!.commands).toHaveLength(3);
+  expect(revised[1]).toEqual(second);
 });

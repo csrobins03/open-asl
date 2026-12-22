@@ -232,11 +232,18 @@ The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` an
 
 The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex once and a single estimated MF total per group, assuming defensive passes. Declare Double Time at the start of a unit’s move, before plotting its first step. Mark CX at the starting hex and record its application when the move starts. These estimates use only the private seat snapshot.
 
-The normal board uses the same movement controls as Live. Adding a split, a
-weapon action, Smoke or a vehicle converts the draft into one ordered sequence
-of up to 24 commands, including starts and ends. Add these actions at the end
-of the draft. Use **Trim here** or **Remove last order** to revise a sequence.
-The server checks each order again after defensive fire.
+The normal board uses the same movement controls as Live. Each vehicle or
+infantry stack keeps its own orders. End one move before starting the next.
+Stopping and restarting a vehicle during its move keeps both orders in its group.
+Use **Edit orders** to return to an earlier group. **Trim here** and **Remove
+last order** affect only that group. Choose **Finish editing** to project the
+later groups again. **Remove group** leaves the other groups intact.
+
+If defensive fire destroys a vehicle, the server drops its remaining commands.
+A stack continues with the units the engine still allows to move. At handoff,
+review the results, revise the saved groups if needed, and send them again.
+When the handoff settings allow continued play, the server checks the next
+group against the changed board before advancing.
 
 - To split a moving stack, untick the units waiting behind and choose **Go on
   with** on the moving stack. **Stop** ends movement for the indicated units.
@@ -251,8 +258,11 @@ The server checks each order again after defensive fire.
   windows stay with the defender. Use individual play for unsupported interrupts.
 
 Sending a queue accepts existing residual FP along that route. Compare each destination with the board at submission. Pause before new or increased residual FP that meets the threshold, even on the final step. Resubmitting the remaining path accepts the updated markers without changing the saved return settings. Random movement before the first defensive window can still require individual play.
-The queue accepts at most 12 groups, 24 plotted steps and 68 simulated actions, reserving space
-for fire within an 80-action transaction. Terminal results and special decisions beyond this pilot
+The queue accepts up to 12 groups and 64 KiB of serialized intentions. The
+server records each revealed expenditure with its defensive results. The
+80-action write limit applies to a single transaction. Longer exchanges span
+multiple reveals. The journal stores each group's orders once and tracks the
+remaining orders by position. Terminal results and special decisions beyond this pilot
 need integration before rollout. Ordinary action submission is blocked during an exchange.
 Live timeout and undo shortcuts are disabled for daily tables. The lobby lists active correspondence games independently of the Live seat. Advisory clocks allow three days per move and one day for defensive review. Opening a queue, firing again or revealing another response keeps the existing deadline. Expiry never forces a pass or awards a win. Server journal cleanup at match end and consent-based undo after a response remain open. Measure replay cost before
 expanding the pilot. Each request currently reads the whole recording.

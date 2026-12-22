@@ -334,8 +334,42 @@ export function checkedJournal(match: MatchDoc, j: Journal, uid: string, runtime
 
 export const journalRef = (db: Firestore, matchId: string) =>
   db.collection('matches').doc(matchId).collection('correspondence').doc('active');
+// Each response points into the original queue. Repeating every later vehicle's
+// entire command list at every expenditure would grow the document quadratically.
+type Cursor = { group: number; offset: number; units: string[]; from: string };
+export function journalJson(j: Journal) {
+  const x = j.exchange;
+  if (!x) return JSON.stringify(j);
+  const responses = x.responses.map((r) => {
+    const first = r.remaining?.[0];
+    if (!first?.commands) return r;
+    const group = x.groups.findIndex((g) => g.id === first.id);
+    const offset = x.groups[group]!.commands!.length - first.commands.length;
+    const cursor: Cursor = { group, offset, units: first.units, from: first.from };
+    return { ...r, remaining: undefined, cursor };
+  });
+  return JSON.stringify({ ...j, exchange: { ...x, responses } });
+}
+
+export function parseJournal(json: string): Journal {
+  const j = JSON.parse(json) as Journal;
+  const x = j.exchange;
+  if (x)
+    for (const response of x.responses as (Response & { cursor?: Cursor })[]) {
+      if (!response.cursor) continue; // Existing journals store the full remainder.
+      const { group, offset, units, from } = response.cursor;
+      const original = x.groups[group]!;
+      response.remaining = [
+        { ...original, units, from, commands: original.commands!.slice(offset) },
+        ...x.groups.slice(group + 1),
+      ];
+      delete response.cursor;
+    }
+  return j;
+}
+
 export function writeJournal(tx: Transaction, db: Firestore, matchId: string, j: Journal) {
-  const json = JSON.stringify(j);
+  const json = journalJson(j);
   if (Buffer.byteLength(json) > 800_000) throw Error('Exchange too large');
   tx.set(journalRef(db, matchId), { json });
 }
@@ -350,7 +384,7 @@ async function load(db: Firestore, tx: Transaction, { uid, matchId, runtime }: R
   const ref = journalRef(db, matchId);
   const [parent, record] = await tx.getAll(ref.parent.parent!, ref);
   if (!parent?.exists || !record?.exists) throw Error('No active correspondence exchange');
-  const j = JSON.parse(record.get('json') as string) as Journal;
+  const j = parseJournal(record.get('json') as string);
   const side = checkedJournal(parent.data() as MatchDoc, j, uid, runtime);
 
   return { j, side };

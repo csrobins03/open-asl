@@ -30,11 +30,13 @@ export function specialOptions(engine: Engine, state: GameState) {
     });
 }
 
+// Leave room in the exchange journal for the recorded actions and results.
+export const MOVEMENT_QUEUE_BYTES = 64 * 1024;
+
 export function validCommands(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.length <= 24 &&
     value.every((k) => typeof k === 'string' && k.length > 0 && k.length <= 1024)
   );
 }

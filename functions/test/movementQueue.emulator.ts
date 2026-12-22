@@ -6,6 +6,7 @@ import { deleteApp, getApp } from 'firebase-admin/app';
 import type { CallableRequest } from 'firebase-functions/v2/https';
 import { DEMO_SCENARIO, immediateHandoff, FixtureBuilder } from '@asl/content';
 import { COL, ROOM_VIEWER, actionDocId } from '@asl/platform';
+import { createExercise } from '../src/lib/createExercise';
 import { db } from '../src/lib/app';
 import { runtimes, runtimeManifest } from '../src/lib/recordingRuntime';
 import { correspondenceMovement } from '../src/correspondence';
@@ -54,6 +55,81 @@ async function challenge() {
   }
 }
 
+// More than 80 actions across multiple vehicles, published one reveal at a time.
+async function armorBatches() {
+  const matchId = 'armor-' + randomUUID();
+  const ref = journalRef(db, matchId).parent.parent!;
+  const call = (uid: string, kind: string, params: Record<string, unknown> = {}) =>
+    correspondenceMovement.run({
+      auth: { uid, token: { member: true } },
+      data: { matchId, kind, id: randomUUID(), normalBoard: true, ...params },
+    } as unknown as CallableRequest);
+  const batch = db.batch();
+  await createExercise(batch, matchId, 'sk3', {
+    am: { uid: 'a', displayName: 'Mover' },
+    ge: { uid: 'b', displayName: 'Defender' },
+  });
+  await batch.commit();
+  try {
+    const initial = await call('a', 'read');
+    const groups = ['yL1', 'yM2', 'yM8', 'yL6', 'yL4'].map((from) => {
+      const vehicle = Object.keys(initial.confirmedBoard.pieces).find(
+        (k) => initial.confirmedBoard.pieces[k].loc.hex === from,
+      )!;
+      assert(vehicle);
+      return {
+        id: vehicle,
+        from,
+        path: [],
+        units: [vehicle],
+        doubleTime: false,
+        commands: [
+          JSON.stringify({ type: 'vmove.begin', vehicle }),
+          ...Array(8).fill('{"type":"vmove.delay","mp":1}'),
+          '{"type":"vmove.end"}',
+        ],
+      };
+    });
+    const base = initial.count;
+    await call('a', 'submit', { count: base, revision: initial.revision, groups });
+    const inbox = await call('b', 'read');
+    let view = await call('b', 'open', { count: base, revision: inbox.revision });
+    for (const group of groups) {
+      for (let i = 0; i < 9; i++) {
+        assert.equal(view.prompt, group.from);
+        view = await call('b', 'answer', {
+          count: base,
+          revision: view.revision,
+          action: { type: 'defPass' },
+        });
+      }
+    }
+    assert.equal(view.stage, 'waiting');
+    assert.equal((await ref.get()).get('actionCount'), base);
+    let review = await call('a', 'read');
+    for (let i = 0; i < 45; i++) {
+      const prior = review.count;
+      review = await call('a', 'reveal', { count: prior, revision: review.revision });
+      assert.equal(review.count, prior + review.steps.length);
+      assert.equal((await ref.get()).get('actionCount'), review.count);
+    }
+    assert.equal(review.canReveal, false);
+    assert.equal(review.count, base + 95);
+    const done = await call('a', 'commit', { count: review.count, revision: review.revision });
+    assert.equal(done.count, review.count);
+    assert.equal((await ref.collection(COL.actions).get()).size, done.count);
+    for (const seat of ['am', 'ge']) {
+      assert.equal(
+        (await ref.collection(COL.views).doc(seat).collection(COL.steps).get()).size,
+        95,
+      );
+    }
+    console.log('Verified five independent vehicle groups and 95 recorded actions.');
+  } finally {
+    await db.recursiveDelete(ref);
+  }
+}
+
 async function check() {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
@@ -82,6 +158,7 @@ async function check() {
     } as unknown as CallableRequest);
   try {
     await challenge();
+    await armorBatches();
     const batch = db.batch();
     batch.create(ref, {
       mode: 'online',

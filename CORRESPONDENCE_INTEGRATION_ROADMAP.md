@@ -16,7 +16,7 @@ Double Time. The server validates the submitted orders. The separate queue scree
 still handles uncertain infantry projections. Defense and result review use
 the normal board and each seat's own history.
 The mover sees the active path during review. Mid-move splits, Smoke, weapon
-recovery and vehicle orders use a single ordered sequence. Declare Double Time
+recovery and vehicle orders keep separate sequences for each moving group. Declare Double Time
 only at the start. Smoke, recovery and Bounding First Fire end the sequence for
 result review. See the [movement controls](docs/correspondence-phase-2.md#normal-match-interface).
 
@@ -160,8 +160,11 @@ confirmed position intact. Record coverage gaps by kit.
   Test recovery with both seats and repeat the longer residual FP route.
 - SK2 ordnance matches an individual engine submission. S30 has a separate private
   setup regression. Check hidden gun and crew revelation through review in both browsers.
-- SK3 tests cover Motion, Delay, start, VCA, stop and a Bounding First Fire handback.
-  Verify these controls, turret changes and reaction fire from both seats on the board.
+- SK3 browser planning covered two Shermans at L1 and M2. An engine test destroys
+  the L1 Sherman and resubmits the four remaining vehicle groups. The emulator
+  recorded 95 actions across five groups, with one copy per seat. Engine tests
+  also cover Motion, Delay, VCA and a Bounding First Fire handback. Verify
+  turret changes, reaction fire and destruction from both seats on the board.
 - SK4 concealment loss and the sample Banzai sequence have engine comparisons.
   Check successive impulse decisions and playback in both browsers.
 

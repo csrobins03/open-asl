@@ -24,18 +24,19 @@ export type Group = {
   assault?: boolean;
 };
 
-// Convert plotted infantry into ordered declarations only when a board action
-// cannot be represented by a simple path. A resumed stack has already started.
+// Preserve group identities when upgrading simple infantry paths to declarations.
+// A restart after stopping belongs to the same vehicle until its MPh ends.
 export function appendOrder(
   groups: Group[],
   editing: Group | undefined,
   active: boolean,
   action: Record<string, unknown>,
+  start?: Group,
 ) {
-  if (!boardOrder(action) || (editing && editing !== groups.at(-1))) return;
-  const commands =
-    groups[0]?.commands ??
-    groups.flatMap((g, i) => [
+  if (!boardOrder(action)) return;
+  const next: Group[] = groups.map((g, i) => {
+    if (g.commands) return g;
+    const commands = [
       ...(active && i === 0
         ? []
         : [
@@ -48,9 +49,17 @@ export function appendOrder(
           ]),
       ...g.path.map((to) => JSON.stringify({ type: 'move.step', to })),
       ...(g === editing ? [] : [JSON.stringify({ type: 'move.end' })]),
-    ]);
-  const next = [...commands, JSON.stringify(action)];
-  return validCommands(next) ? next : undefined;
+    ];
+    return { id: g.id, from: g.from, units: g.units, doubleTime: false, path: [], commands };
+  });
+  if (start) next.push({ ...start, commands: [] });
+  const index = !start && editing ? groups.indexOf(editing) : next.length - 1;
+  const target = next[index];
+  if (!target?.commands) return;
+  const commands = [...target.commands, JSON.stringify(action)];
+  if (!validCommands(commands)) return;
+  next[index] = { ...target, commands };
+  return next;
 }
 
 // Construct from the private projection only. Never inherit online callbacks (including focus).

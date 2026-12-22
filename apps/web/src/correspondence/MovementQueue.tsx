@@ -1,7 +1,7 @@
 import { appendOrder, reviewLog, planningSession, type Group } from './planningSession';
 import { GameScreen } from '../GameScreen';
 import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard, stepLabel } from './paths';
-import { specialHex, validCommands } from '@asl/content';
+import { MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
 import { projectMovement, previewSpecial, specialLabel } from '@asl/content';
 import { HandoffPanel, preferences } from './HandoffPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -99,9 +99,8 @@ function draft(matchId: string, uid: string, v: Position) {
             !Array.isArray(g.units) ||
             !g.units.length ||
             g.units.length > 12 ||
-            (g.commands !== undefined && (!validCommands(g.commands) || raw.length !== 1)) ||
+            (g.commands !== undefined && !validCommands(g.commands)) ||
             !Array.isArray(g.path) ||
-            g.path.length > 24 ||
             ![...g.units, ...g.path].every(
               (id) => typeof id === 'string' && id.length > 0 && id.length <= 100,
             ),
@@ -114,6 +113,13 @@ function draft(matchId: string, uid: string, v: Position) {
       };
     },
   );
+}
+function orderLabel(key: string, board?: GameState) {
+  try {
+    return specialLabel(JSON.parse(key), board);
+  } catch {
+    return 'Invalid order';
+  }
 }
 const describe = (g: Group) =>
   (g.id.length === 36 ? g.units.map((u) => u.split('.').slice(-2, -1)[0]).join(' + ') : g.id) +
@@ -264,8 +270,11 @@ export default function MovementQueue({
     return () => window.removeEventListener('focus', refresh);
   }, [signal]);
   function edit(next: Group[], policy = handoff) {
-    if (next.length > 12 || next.reduce((n, g) => n + g.path.length, 0) > 24) {
-      notify('One queue can contain up to 12 groups and 24 steps.');
+    if (
+      next.length > 12 ||
+      new TextEncoder().encode(JSON.stringify(next)).byteLength > MOVEMENT_QUEUE_BYTES
+    ) {
+      notify('A queue can contain up to 12 groups and 64 KiB of orders.');
       return;
     }
     const status = slot.current?.save({ groups: next, handoff: policy });
@@ -306,7 +315,26 @@ export default function MovementQueue({
   }
   const active = board && mover && view?.stage === 'idle' ? moveState(engine.env(board)) : null;
   const ongoing = active?.hex && active.units.length ? active : null;
-  const special = groups[0]?.commands;
+  const special = useMemo(
+    () =>
+      groups[0]?.commands
+        ? groups
+            .slice(0, selected ? groups.indexOf(selected) + 1 : undefined)
+            .flatMap((g) => g.commands ?? [])
+        : undefined,
+    [groups, selected],
+  );
+  function trimOrders(group: Group, length: number) {
+    const commands = group.commands!.slice(0, length);
+    if (
+      edit(
+        commands.length
+          ? groups.map((g) => (g === group ? { ...g, commands } : g))
+          : groups.filter((g) => g !== group),
+      )
+    )
+      select(commands.length && group !== groups.at(-1) ? group.id : '');
+  }
   const needsCurrent =
     !special && ongoing && (!groups.length || groups[0]?.units.join() !== ongoing.units.join());
   const incomplete = !special && groups.some((g, i) => !g.path.length && !(i === 0 && ongoing));
@@ -360,9 +388,13 @@ export default function MovementQueue({
       mover &&
       board &&
       (special || (!groups.length && ['asl-sk3', 'asl-sk4'].includes(board.rulesetId)))
-        ? previewSpecial(engine, board, special ?? [])
+        ? previewSpecial(
+            engine,
+            board,
+            !idle && normalBoard ? (groups[0]?.commands ?? []) : (special ?? []),
+          )
         : null,
-    [idle, mover, board, engine, special, groups.length],
+    [idle, mover, board, engine, special, groups, normalBoard],
   );
 
   const routes = useMemo(() => queueOverlay(groups, editingIndex), [groups, editingIndex]);
@@ -484,7 +516,11 @@ export default function MovementQueue({
                           )) && (
                           <details open={!!special}>
                             <summary>Movement orders</summary>
-                            <p>Plot one sequence. The preview assumes defensive passes.</p>
+                            <p>
+                              End each unit’s move before starting another. The preview assumes
+                              defensive passes.
+                            </p>
+                            {orders.steps.length > 0 && <p>{stepLabel(orders.steps)}</p>}
                             {orders.terminal && (
                               <p>
                                 Send to resolve this order. Movement returns to you after any
@@ -496,7 +532,6 @@ export default function MovementQueue({
                               .map(({ key, fields, action }) => (
                                 <button
                                   key={key}
-                                  disabled={(special?.length ?? 0) >= 24}
                                   onClick={() => {
                                     const active = moveState(engine.env(orders.state));
                                     const unit = String(
@@ -511,33 +546,38 @@ export default function MovementQueue({
                                       orders.state,
                                       active?.hex ?? source,
                                     );
-                                    edit([
-                                      {
-                                        ...(groups[0] ?? {
-                                          id: crypto.randomUUID(),
-                                          from,
-                                          units: [unit || from],
-                                          path: [],
-                                          doubleTime: false,
-                                        }),
-                                        commands: [...(special ?? []), key],
-                                      },
-                                    ]);
+                                    const starts =
+                                      !active &&
+                                      ['vmove.begin', 'vmove.start', 'banzai.declare'].includes(
+                                        action.type,
+                                      );
+                                    const target = starts ? undefined : (selected ?? groups.at(-1));
+                                    edit(
+                                      target
+                                        ? groups.map((g) =>
+                                            g === target
+                                              ? { ...g, commands: [...g.commands!, key] }
+                                              : g,
+                                          )
+                                        : [
+                                            ...groups,
+                                            {
+                                              id: crypto.randomUUID(),
+                                              from,
+                                              units: [unit || from],
+                                              path: [],
+                                              doubleTime: false,
+                                              commands: [key],
+                                            },
+                                          ],
+                                    );
                                   }}
                                 >
                                   {specialLabel(fields)}
                                 </button>
                               ))}
                             {special && (
-                              <button
-                                onClick={() =>
-                                  edit(
-                                    special.length === 1
-                                      ? []
-                                      : [{ ...groups[0]!, commands: special.slice(0, -1) }],
-                                  )
-                                }
-                              >
+                              <button onClick={() => trimOrders(selected ?? groups.at(-1)!, -1)}>
                                 Remove last order
                               </button>
                             )}
@@ -676,7 +716,11 @@ export default function MovementQueue({
                       <button
                         className="primary"
                         disabled={
-                          !groups.length || incomplete || !!needsCurrent || !!orders?.invalid
+                          !groups.length ||
+                          incomplete ||
+                          !!needsCurrent ||
+                          !!orders?.invalid ||
+                          (!!special && !!selected)
                         }
                         onClick={() => run('submit', { groups, handoff })}
                       >
@@ -781,26 +825,52 @@ export default function MovementQueue({
                 groups.map((g, i) =>
                   g.commands ? (
                     <article key={g.id}>
-                      {orders?.steps.length ? <p>{stepLabel(orders.steps)}</p> : null}
-                      <details open={g.commands.length <= 5}>
-                        <summary>{g.commands.length} movement orders</summary>
-                        {orders?.labels.map((line, j) => (
-                          <p key={j}>
-                            {line}{' '}
-                            {idle && j < g.commands!.length - 1 && (
-                              <button
-                                className="mini"
-                                onClick={() =>
-                                  edit([{ ...g, commands: g.commands!.slice(0, j + 1) }])
-                                }
-                              >
-                                Trim here
-                              </button>
-                            )}
-                          </p>
-                        ))}
+                      <details open={g.commands.length <= 5 || selected === g}>
+                        <summary>
+                          {i + 1}.{' '}
+                          {g.units
+                            .map((id) => board?.pieces[id]?.defId.split('.').at(-1) ?? id)
+                            .join(' + ')}{' '}
+                          · {g.from.slice(1)} · {g.commands.length}{' '}
+                          {g.commands.length === 1 ? 'order' : 'orders'}
+                        </summary>
+                        {g.commands.map((key, j) => {
+                          const index =
+                            groups
+                              .slice(0, i)
+                              .reduce((n, group) => n + (group.commands?.length ?? 0), 0) + j;
+                          const label = orders?.labels[index] ?? orderLabel(key, board);
+                          return (
+                            <p key={j}>
+                              {label}{' '}
+                              {idle && j < g.commands!.length - 1 && (
+                                <button className="mini" onClick={() => trimOrders(g, j + 1)}>
+                                  Trim here
+                                </button>
+                              )}
+                            </p>
+                          );
+                        })}
                       </details>
-                      {idle && <button onClick={() => edit([])}>Remove sequence</button>}
+                      {idle && (
+                        <>
+                          {selected === g ? (
+                            <button onClick={() => select('')}>Finish editing</button>
+                          ) : (
+                            i + 1 < groups.length && (
+                              <button onClick={() => select(g.id)}>Edit orders</button>
+                            )
+                          )}
+                          {!selected && i > (ongoing ? 1 : 0) && (
+                            <button className="mini" onClick={() => reorder(i, -1)}>
+                              Earlier
+                            </button>
+                          )}
+                          <button className="mini" onClick={() => trimOrders(g, 0)}>
+                            Remove group
+                          </button>
+                        </>
+                      )}
                     </article>
                   ) : (
                     <article key={g.id}>
@@ -958,30 +1028,35 @@ export default function MovementQueue({
         append(action) {
           if (pending.current || !board || orders?.terminal || orders?.invalid)
             return 'Review the last order.';
-          const commands = appendOrder(groups, selected, !!active, action);
-          if (!commands) return 'Add this action at the end of a queue of up to 24 orders.';
-          const units = groups[0]?.units ??
-            active?.units ??
+          const moving = moveState(engine.env(plan));
+          const starts =
+            !moving && ['vmove.begin', 'vmove.start', 'move.start'].includes(String(action.type));
+          if (starts && selected) return 'Finish editing before starting another group.';
+          const units = moving?.units ??
             (action.units as string[] | undefined) ?? [String(action.vehicle)];
-          const loc = board.pieces[units[0]!]?.loc;
-          const from = groups[0]?.from ?? (loc?.kind === 'hex' ? loc.hex : active?.hex);
-          if (!from) return 'Start movement on the board.';
-          const preview = previewSpecial(engine, board, commands);
+          const loc = plan.pieces[units[0]!]?.loc;
+          const from = loc?.kind === 'hex' ? loc.hex : moving?.hex;
+          const newGroup = starts || !groups.length;
+          if (newGroup && !from) return 'Start movement on the board.';
+          const next = appendOrder(
+            groups,
+            selected,
+            !!active,
+            action,
+            newGroup
+              ? { id: crypto.randomUUID(), from: from!, units, path: [], doubleTime: false }
+              : undefined,
+          );
+          if (!next) return 'Cannot add this order.';
+          const through = selected ? groups.indexOf(selected) + 1 : next.length;
+          const preview = previewSpecial(
+            engine,
+            board,
+            next.slice(0, through).flatMap((g) => g.commands!),
+          );
           if (preview.invalid) return 'Resolve the previous orders first.';
-          if (
-            !edit([
-              {
-                id: groups[0]?.id ?? crypto.randomUUID(),
-                units,
-                from,
-                commands,
-                path: [],
-                doubleTime: false,
-              },
-            ])
-          )
-            return 'Could not update this draft.';
-          select('');
+          if (!edit(next)) return 'Could not update this draft.';
+          if (!special) select('');
           setOriginal(undefined);
           return null;
         },
