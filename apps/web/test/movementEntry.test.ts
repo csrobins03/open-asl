@@ -19,6 +19,7 @@ it('offers planning only at the mover’s ordinary movement decision', () => {
   expect(movementEntry(match, 'ge', f.state, f.decision)).toBeUndefined();
   expect(movementEntry(match, 'am', f.state, { ...f.decision, kind: 'firstFire' })).toBeUndefined();
   expect(movementEntry(match, 'ge', f.state, f.decision, 'unopened')?.pending).toBe(true);
+  expect(movementEntry(match, 'ge', f.state, f.decision, 'waiting')?.label).toBe('Waiting for mover');
   expect(movementEntry(match, 'am', f.state, f.decision, 'review')?.label).toContain('responses');
 });
 it('keeps the queue out of live play, spectators and unsupported games', () => {

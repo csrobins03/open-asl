@@ -235,7 +235,7 @@ export function provisional(j: Journal, side: string) {
     ...x.responses.slice(x.published ?? 0).flatMap((r) => r.actions),
     ...(frame?.actions ?? []),
     ...x.schedule.volley,
-  ];
+  ].slice(x.recordedInFrame ?? 0);
 }
 
 const isDefense = (a: Action) =>

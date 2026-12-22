@@ -273,10 +273,12 @@ a different stack or starting hex must be revised before they can execute.
 
 Sending a queue accepts existing residual FP along that route. Compare each destination with the board at submission. Pause before new or increased residual FP that meets the threshold, even on the final step. Resubmitting the remaining path accepts the updated markers without changing the saved return settings. Random movement before the first defensive window can still require individual play.
 On the normal board, each completed pass enters history as the defender advances.
-The first defensive action and all follow-up shots enter history together when
-the expenditure closes. Even if standing orders allow play to continue, the
+The first defensive shot enters history immediately with its movement step.
+Each follow-up shot at that expenditure is recorded as it is made. Even if standing orders allow play to continue, the
 server holds later results privately for the mover. Review replays from the
-submitted position while the live board stays current. Each resubmission starts
+submitted position while the live board stays current. The review board waits
+for the counters to load and plays each movement step in turn. When no orders
+remain, the mover can end the phase directly from review. Each resubmission starts
 this process again.
 
 The queue accepts up to 12 groups and 64 KiB of serialized intentions. Each
@@ -317,8 +319,8 @@ GCLOUD_PROJECT=demo-asl-web FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
 Sign in at http://127.0.0.1:5173/login in separate browser profiles with the two emails and password `password`. Open the same printed match URL in both. Substitute `sk2`, `sk3` or `sk4` for another fixture.
 
 1. The mover starts in the queue automatically. On Crossroads, right-click K8, choose **Move**, click L8 and choose **Send queue**. A single step can be sent directly from the editor. **Finish path** lets you add another group before sending. Use **Move as…** for Assault Movement or Double Time.
-2. As defender, choose **Review incoming movement** to open the first step immediately. Use **Pass** or P at L8. If the unit stops with MF left, pass again at the final **Move over** opportunity in L8.
-3. As mover, use **Reveal next** for each response, then **Finish review**. Check the squad at L8.
+2. As defender, choose **Review incoming movement** and watch the first step play after the board loads. Use **Pass** or P at L8. If the unit stops with MF left, pass again at the final **Move over** opportunity in L8.
+3. As mover, choose **Play recorded movement** or use **Replay next** for each response. Check the squad at L8. Choose **Finish review** to plan more moves or **End Phase** if finished.
 
 For a fire test, start a fresh Crossroads match. Use **Move as…** and **Double Time**
 at K8, then plot L8 → M8 → N7 → O7 and send. As defender, pass the first three
@@ -328,7 +330,7 @@ Resolve any retained ROF and follow-up shots before passing. **Finish defense an
 hand back** voluntarily returns movement after a defensive action. A plain pass
 advances the submitted plan when the handoff settings permit it.
 
-As mover, reveal through O7. Check the log, counters and residual FP against the
+As mover, replay through O7. Continuous playback stops before any unconfirmed orders. Use **Reveal next** to confirm each additional response. Check the log, counters and residual FP against the
 defender's results. Only steps beyond the first defended expenditure add to history. Reload halfway through
 review and check that the same rolls appear once. After a defensive action,
 choose **Edit remaining moves** to revise future orders before revealing the next

@@ -77,6 +77,7 @@ export type Position = {
   responses?: string[];
   snapshot?: { state: GameState };
   confirmedBoard?: GameState;
+  playbackBase?: GameState;
   options?: {
     index: number;
     type: string;
@@ -137,6 +138,7 @@ const describe = (g: Group) =>
   pathLabel(g);
 interface Props {
   normalBoard?: boolean;
+  endMovement?(): string | null;
   boardMove?: { current: BoardMove | undefined };
   matchScreen?: ReactElement<ComponentProps<typeof GameScreen>>;
   mode?: 'closed' | 'saving' | 'open';
@@ -158,6 +160,7 @@ interface Props {
 }
 export default function MovementQueue({
   normalBoard,
+  endMovement,
   matchScreen,
   boardMove,
   mode = 'open',
@@ -185,6 +188,32 @@ export default function MovementQueue({
   );
 
   const [view, show] = useState<Position>();
+  const [playback, setPlayback] = useState<{
+    state: GameState;
+    steps: LoggedEvent[][];
+    log: LoggedEvent[];
+  }>();
+  const [playRecorded, setPlayRecorded] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  // Give the board a paint before the first action. Live counter slides
+  // take 320 ms. Dice and other resolving effects can take longer.
+  useEffect(() => {
+    if (!ready || resolving || !playback) return;
+    const timer = window.setTimeout(() => {
+      const [events, ...steps] = playback.steps;
+      setPlayback(
+        events
+          ? {
+              state: engine.applyEvents(playback.state, events),
+              log: [...playback.log, ...events],
+              steps,
+            }
+          : undefined,
+      );
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [ready, resolving, playback, engine]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [owner, setOwner] = useState('');
   const [handoff, setHandoff] = useState(() => preferences('demo'));
@@ -193,6 +222,15 @@ export default function MovementQueue({
   const generation = useRef(0);
   const pending = useRef(false);
   const [failed, setFailed] = useState(false);
+  // Only recorded responses can play without per-step confirmation.
+  useEffect(() => {
+    if (!playRecorded) return;
+    if (!enabled || failed || !view?.replaying || !view.canReveal) {
+      setPlayRecorded(false);
+      return;
+    }
+    if (ready && !busy && !playback && !resolving) void run('reveal');
+  }, [playRecorded, enabled, failed, view, ready, busy, playback, resolving]);
   const refreshDue = useRef(false);
   const unsaved = useRef<string | undefined>(undefined);
   const unavailable = 'Browser storage unavailable. Keep this tab open until you send the queue.';
@@ -283,7 +321,26 @@ export default function MovementQueue({
           }
         }
       }
+      if (normalBoard && (v.stage === 'defend' || v.stage === 'review')) {
+        const base = view ? board : v.playbackBase;
+        const target = v.snapshot?.state ?? v.confirmedBoard;
+        if (base && target && target.seq > base.seq && (kind !== 'read' || !view)) {
+          const steps = (v.steps ?? [])
+            .map((step) => step.events.filter((e) => e.seq > base.seq))
+            .filter((events) => events.length);
+          if (steps[0]?.[0]?.seq === base.seq + 1 && steps.at(-1)?.at(-1)?.seq === target.seq)
+            setPlayback({
+              state: base,
+              steps,
+              log: view ? log : reviewLog(base.seq, committedLog),
+            });
+        }
+      } else {
+        setPlayback(undefined);
+        setReady(false);
+      }
       show(v);
+      return v;
     } catch (e) {
       if (request !== generation.current) return;
       setFailed(true);
@@ -311,6 +368,8 @@ export default function MovementQueue({
       slot.current = undefined;
       unsaved.current = undefined;
       show(undefined);
+      setPlayback(undefined);
+      setReady(false);
       setGroups([]);
       select('');
       choose('');
@@ -878,6 +937,11 @@ export default function MovementQueue({
                             : 'Each step you reveal is saved to match history.'}
                         </p>
                       )}
+                      {normalBoard && view.replaying && view.canReveal && (
+                        <button onClick={() => setPlayRecorded(true)}>
+                          Play recorded movement
+                        </button>
+                      )}
                       {view.canReveal && (
                         <button onClick={() => run('reveal')}>
                           {view.replaying ? 'Replay next' : 'Reveal next'}
@@ -1019,8 +1083,21 @@ export default function MovementQueue({
     });
   }
   if (normalBoard && board && view && !idle) {
-    const defend = view.stage === 'defend' && view.turn && !paused;
+    const defend = view.stage === 'defend' && view.turn && !paused && !playback;
+    const canEndPhase =
+      !!endMovement &&
+      !busy &&
+      !playback &&
+      !resolving &&
+      view.stage === 'review' &&
+      view.turn &&
+      !view.canReveal &&
+      !groups.length &&
+      !!view.responses?.length &&
+      view.count === matchScreen?.props.session.actionCount &&
+      engine.currentDecision(board)?.kind === 'phase';
     const check: Session['check'] = (action) => {
+      if (canEndPhase && action.type === 'endPhase') return null;
       const decision = engine.currentDecision(board);
       if (!defend || decision?.owner !== seat) return 'Waiting for review.';
       const reason = engine.validate(board, {
@@ -1032,9 +1109,9 @@ export default function MovementQueue({
     };
     // Stay mounted across reveals. Only the seat's redacted prefix drives Live effects.
     const session: Session = {
-      state: board,
+      state: playback?.state ?? board,
       engine,
-      log,
+      log: playback?.log ?? log,
       mySide: seat,
       actionCount: 0,
       replayError: null,
@@ -1044,19 +1121,31 @@ export default function MovementQueue({
       act(action) {
         if (pending.current) return 'Updating…';
         const error = check(action);
+        if (canEndPhase && action.type === 'endPhase') {
+          void run('commit').then((done) => {
+            if (done?.stage === 'idle' && done.count === view.count && !done.groups?.length) {
+              const reason = endMovement?.();
+              if (reason) notify(reason);
+            }
+          });
+          return null;
+        }
         if (!error) void run('answer', { action });
         return error;
       },
     };
     return (
       <GameScreen
-        key={paused ? 'paused' : 'exchange'}
+        onResolvingChange={setResolving}
+        key={paused ? 'paused' : view.stage === 'waiting' ? 'waiting' : 'exchange'}
         scenario={scenario}
         session={session}
         viewKey={matchId}
         quitLabel="Back to match"
         onQuit={close}
         movementQueue={{
+          onBoardReady: () => setReady(true),
+          canEndPhase,
           pending: !defend,
           readOnly: !defend,
           plan:
@@ -1067,7 +1156,17 @@ export default function MovementQueue({
                 : mover && orders
                   ? { arrows: orders.steps }
                   : undefined,
-          button: <div className="correspondence queue-panel">{renderPanel()}</div>,
+          button:
+            playback || playRecorded ? (
+              <div role="status">
+                Playing movement…
+                {playRecorded && (
+                  <button onClick={() => setPlayRecorded(false)}>Pause after step</button>
+                )}
+              </div>
+            ) : (
+              <div className="correspondence queue-panel">{renderPanel()}</div>
+            ),
         }}
       />
     );
@@ -1128,6 +1227,17 @@ export default function MovementQueue({
         },
       },
     );
+    const canEndPhase =
+      !!endMovement &&
+      !busy &&
+      !groups.length &&
+      !selected &&
+      view?.count === matchScreen?.props.session.actionCount &&
+      engine.currentDecision(plan)?.kind === 'phase';
+    if (canEndPhase) {
+      const planAction = session.act;
+      session.act = (action) => (action.type === 'endPhase' ? endMovement!() : planAction(action));
+    }
     if (committedLog) session.log = committedLog.filter((e) => e.seq <= (board?.seq ?? 0));
     return (
       <GameScreen
@@ -1138,6 +1248,7 @@ export default function MovementQueue({
         onQuit={close}
         movementQueue={{
           pending: true,
+          canEndPhase,
           button: <div className="correspondence queue-panel">{renderPanel()}</div>,
           readOnly: !!orders?.terminal || !!orders?.invalid,
           plan: routes,

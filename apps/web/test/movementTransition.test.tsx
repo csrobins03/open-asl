@@ -2,19 +2,24 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { DEMO_SCENARIO } from '@asl/content';
+import { DEMO_SCENARIO, FixtureBuilder } from '@asl/content';
 import { crossroads } from '../src/correspondence/exchange';
 import MovementQueue, { type Position } from '../src/correspondence/MovementQueue';
 import { planningSession } from '../src/correspondence/planningSession';
 import { GameScreen } from '../src/GameScreen';
 
+const screen = vi.hoisted(() => ({}) as { props: ComponentProps<typeof GameScreen> });
 vi.mock('../src/board/BoardView', () => ({ BoardView: () => null }));
 vi.mock('../src/GameScreen', () => ({
-  GameScreen: ({ session, movementQueue }: ComponentProps<typeof GameScreen>) => (
-    <section data-phase={session.state.phase} data-locked={!!movementQueue?.readOnly}>
-      {movementQueue?.button}
-    </section>
-  ),
+  GameScreen: (props: ComponentProps<typeof GameScreen>) => {
+    screen.props = props;
+    const { session, movementQueue } = props;
+    return (
+      <section data-phase={session.state.phase} data-locked={!!movementQueue?.readOnly}>
+        {movementQueue?.button}
+      </section>
+    );
+  },
 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -138,5 +143,175 @@ it('consumes a match board start once and restores the revised draft after a ref
     act(() => root.unmount());
     localStorage.clear();
     Element.prototype.scrollIntoView = previous;
+  }
+});
+
+it('waits for board art and Live effects before advancing each location', async () => {
+  const { engine, state, routes } = crossroads();
+  const units = routes[0]!.units;
+  const f = new FixtureBuilder(engine, state);
+  f.act({ type: 'move.start', units, doubleTime: true });
+  for (const to of ['yL8', 'yM8']) {
+    f.act({ type: 'move.step', to });
+    f.settle('am');
+  }
+  let current = state;
+  const steps = f.actions.map((action) => {
+    const t = engine.submit(current, action);
+    current = t.state;
+    return { events: t.events };
+  });
+  const data: Position = {
+    stage: 'defend',
+    side: 'ge',
+    revision: 1,
+    count: 1,
+    runtime: 'test',
+    turn: true,
+    decisionId: 'defense',
+    playbackBase: state,
+    snapshot: { state: current },
+    steps,
+  };
+  const call = vi.fn(async () => ({ data }));
+  const root = createRoot(document.createElement('div'));
+  const location = () => screen.props.session.state.pieces[units[0]!]!.loc;
+  const tick = (ms = 400) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="steps"
+          seat="ge"
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'defender', call })}
+        />,
+      ),
+    );
+    tick(5000);
+    expect(location()).toMatchObject({ hex: 'yK8' });
+    act(() => screen.props.movementQueue!.onBoardReady!());
+    tick();
+    tick();
+    expect(location()).toMatchObject({ hex: 'yL8' });
+    act(() => screen.props.onResolvingChange!(true));
+    tick(5000);
+    expect(location()).toMatchObject({ hex: 'yL8' });
+    expect(screen.props.movementQueue?.readOnly).toBe(true);
+    act(() => screen.props.onResolvingChange!(false));
+    for (const _ of steps) tick();
+    expect(location()).toMatchObject({ hex: 'yM8' });
+    expect(screen.props.movementQueue?.readOnly).toBe(false);
+    expect(call).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+it('finishes an empty review before sending End Phase', async () => {
+  const { engine, state } = crossroads();
+  const session = planningSession(engine, state, undefined, () => null);
+  const data: Position = {
+    stage: 'review',
+    side: state.attacker,
+    revision: 1,
+    count: 0,
+    runtime: 'test',
+    turn: true,
+    decisionId: 'move',
+    confirmedBoard: state,
+    groups: [],
+    responses: ['Pass'],
+    canReveal: false,
+  };
+  const call = vi.fn(async ({ kind }: Record<string, unknown>) => ({
+    data: kind === 'commit' ? { ...data, stage: 'idle' as const } : data,
+  }));
+  const end = vi.fn(() => null);
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          endMovement={end}
+          matchScreen={<GameScreen session={session} scenario={DEMO_SCENARIO} onQuit={() => {}} />}
+          matchId="end"
+          seat={state.attacker}
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+    expect(screen.props.movementQueue?.canEndPhase).toBe(true);
+    await act(async () => {
+      screen.props.session.act({ type: 'endPhase' });
+    });
+    expect(call).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'commit' }));
+    expect(end).toHaveBeenCalledOnce();
+    expect(screen.props.movementQueue?.canEndPhase).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    localStorage.clear();
+  }
+});
+
+it('stops continuous replay at the first private response', async () => {
+  const { engine, state } = crossroads();
+  const data: Position = {
+    stage: 'review',
+    side: state.attacker,
+    turn: true,
+    count: 2,
+    revision: 0,
+    runtime: 'test',
+    decisionId: 'review',
+    confirmedBoard: state,
+    canReveal: true,
+    replaying: true,
+    responses: [],
+  };
+  const call = vi.fn(async ({ kind }: Record<string, unknown>) => {
+    if (kind === 'reveal') {
+      if (!data.replaying) throw Error('Unexpected private confirmation');
+      data.revision++;
+      data.replaying = data.revision < 2;
+    }
+    return { data: { ...data } };
+  });
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="stop"
+          seat={state.attacker}
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+    const play = [...node.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Play recorded movement',
+    );
+    await act(async () => play!.click());
+    expect(call).toHaveBeenCalledOnce();
+    await act(async () => screen.props.movementQueue!.onBoardReady!());
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(node.textContent).toContain('Reveal next');
+  } finally {
+    act(() => root.unmount());
+    localStorage.clear();
   }
 });

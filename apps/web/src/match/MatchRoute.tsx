@@ -461,7 +461,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const boardMove = useRef<BoardMove | undefined>(undefined);
   const [movementView, setMovementView] = useState<MovementView>();
   useEffect(() => {
-    if (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide)) setMovementView(undefined);
+    if (session.state.phase !== 'MPh' || session.movement === 'waiting' || (!session.movement && session.state.attacker !== mySide)) setMovementView(undefined);
   }, [session.state.phase, session.state.attacker, session.movement, mySide]);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
@@ -528,7 +528,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     }
   };
 
-  const queueOpen = !!entry && (movementView ? movementView === 'queue' : entry.autoOpen);
+  const queueOpen = !!entry && session.movement !== 'waiting' && (movementView ? movementView === 'queue' : entry.autoOpen);
   const target = mySide && match.status === 'active' && match.pace === 'daily' &&
     match.mode === 'online' && match.model === 'views' && match.competition === 'friendly' &&
     match.rulesetId === 'starter-kit' && match.recording && !session.state.result &&
@@ -546,7 +546,8 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const movementQueue = entry && !session.sending ? {
     pending: entry.pending,
     button: <>
-      <button className="primary" onClick={() => setMovementView('queue')}>{entry.label}</button>
+      {session.movement === 'waiting' ? <span role="status">{entry.label}</span> :
+        <button className="primary" onClick={() => setMovementView('queue')}>{entry.label}</button>}
       {!entry.pending && (confirmedOnly ? (
         <details>
           <summary>Actions outside the queue</summary>
@@ -565,7 +566,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   // Keep the same GameScreen instance across Prep Fire and private planning.
   // The wheel reads the previous phase from the mounted board.
   const screen = match.pace === 'daily' && mySide ? (
-    <MovementQueue normalBoard matchScreen={board} boardMove={boardMove} mode={!queueOpen ? 'closed' : session.sending ? 'saving' : 'open'} committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
+    <MovementQueue normalBoard endMovement={() => session.act({ type: 'endPhase' })} matchScreen={board} boardMove={boardMove} mode={!queueOpen ? 'closed' : session.sending ? 'saving' : 'open'} committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
         connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
         clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
         signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setMovementView('board')} />

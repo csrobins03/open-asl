@@ -8,7 +8,7 @@ const labels: Record<MovementNotice, string> = {
   opened: 'Defender reviewing · View queue',
   unopened: 'Review incoming movement',
   defend: 'Continue defensive review',
-  waiting: 'Waiting for mover · View responses',
+  waiting: 'Waiting for mover',
   review: 'Review movement responses',
   requested: 'Withdrawal requested · View queue',
   consent: 'Respond to withdrawal request',

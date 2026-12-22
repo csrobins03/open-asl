@@ -28,8 +28,8 @@ and [two-player exercise](docs/correspondence-phase-2.md#two-player-browser-exer
 as repeatable checks. The [Phase 2 investigation](docs/correspondence-phase-2.md)
 covers the server protocol, private drafts and recovery.
 
-On the normal board, record passes as the defender advances. Record the first
-defended expenditure with all its shots when that window closes. Later orders
+On the normal board, record passes as the defender advances. Record the movement
+and first shot immediately, then each follow-up shot as it is made. Later orders
 stay private until the mover confirms each step, regardless of handoff settings.
 Review starts at submission and replays recorded steps without changing the live
 position. Each resubmission starts a new review.

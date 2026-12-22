@@ -132,7 +132,7 @@ async function armorBatches() {
   }
 }
 
-async function check(normalBoard: boolean, revise = false) {
+async function check(normalBoard: boolean, revise = false, followUp = false) {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   const matchId = 'movement-' + randomUUID();
@@ -241,7 +241,12 @@ async function check(normalBoard: boolean, revise = false) {
     await assert.rejects(claimTimeout.run(bypass), /Unavailable in correspondence/);
     const unopened = await call('b', 'read');
     assert(!unopened.prompt && !unopened.snapshot);
-    let view = await call('b', 'open', { revision: unopened.revision });
+    let view = await call('b', 'open', { revision: unopened.revision, normalBoard });
+    if (normalBoard) {
+      assert.deepEqual(view.playbackBase, unopened.confirmedBoard);
+      assert.equal(view.steps[0].eventSeqBefore, view.playbackBase.seq);
+      view = await call('b', 'read');
+    }
     assert.equal(view.prompt, 'yL8');
     assert.deepEqual((await ref.get()).get('deadline'), defenseClock);
     assert.equal(await notice('am'), 'opened');
@@ -297,12 +302,47 @@ async function check(normalBoard: boolean, revise = false) {
     assert.equal(fired.canHandBack, true);
     assert(!('options' in fired));
     view = await call('b', 'read');
-    assert.deepEqual(fired.steps, view.steps);
+    if (normalBoard) {
+      assert.equal(fired.count, board.count + 2);
+      assert.equal((await ref.collection(COL.actions).get()).size, fired.count);
+      assert.deepEqual(view.snapshot, fired.snapshot);
+      assert.equal(view.count, fired.count);
+      assert.equal(view.steps.length, 0);
+    } else assert.deepEqual(fired.steps, view.steps);
     assert.equal(view.options[pass()].canHandBack, true);
     assert.equal(view.prompt, 'yO7');
     if (normalBoard) {
       assert(board.count > count);
-      assert.equal(fired.count, board.count);
+      if (followUp) {
+        const second = view.options.find((o: { decl?: { units: string[] } }) =>
+          o.decl?.units.some((id) => view.snapshot.state.pieces[id].loc.hex === 'yP1'),
+        );
+        const request = {
+          normalBoard,
+          id: randomUUID(),
+          count: view.count,
+          revision: view.revision,
+          action: { type: 'defFire', decl: second.decl },
+        };
+        const again = await call('b', 'answer', request);
+        assert.equal(again.count, fired.count + 1);
+        assert.equal((await call('b', 'answer', request)).count, again.count);
+        const resumed = await call('b', 'read');
+        assert.deepEqual(resumed.snapshot, again.snapshot);
+        assert.equal(resumed.prompt, 'yO7');
+        assert.equal((await ref.collection(COL.actions).get()).size, again.count);
+        const closed = await call('b', 'answer', {
+          normalBoard,
+          count: again.count,
+          revision: resumed.revision,
+          handBack: true,
+          action: { type: 'defPass' },
+        });
+        assert.equal(closed.count, again.count + 1);
+        assert.equal(closed.stage, 'waiting');
+        console.log('Verified two immediate shots, retry, reconnect and handback.');
+        return;
+      }
       view = await call('b', 'answer', {
         count: view.count,
         revision: view.revision,
@@ -489,4 +529,5 @@ async function check(normalBoard: boolean, revise = false) {
 void check(false)
   .then(() => check(true))
   .then(() => check(true, true))
+  .then(() => check(true, false, true))
   .finally(() => deleteApp(getApp()));

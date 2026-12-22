@@ -234,6 +234,7 @@ export interface HexControl {
 }
 
 interface Props {
+  onBoardReady?(): void;
   state: GameState;
   statics: Statics;
   placements: Placement[];
@@ -1308,6 +1309,7 @@ function unitBadges(p: Piece, captured: boolean): string[] {
 }
 
 export function BoardView({
+  onBoardReady,
   state,
   statics,
   placements,
@@ -4269,6 +4271,7 @@ export function BoardView({
       L.pieces.addChild(counter);
     }
     drawControls();
+    if (ready.current) onBoardReady?.();
   }
 
   return (

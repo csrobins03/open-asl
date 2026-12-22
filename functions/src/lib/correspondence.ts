@@ -49,6 +49,8 @@ interface Exchange {
   revealed: number;
   /** Responses already in the authoritative action stream. */
   published?: number;
+  /** Actions recorded within the still-open defensive window. */
+  recordedInFrame?: number;
 }
 export interface Position {
   runtime: string;

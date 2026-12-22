@@ -336,7 +336,7 @@ interface Props {
   aside?: ReactNode;
   rallyOrders?: ReactNode;
   rallyPlanner?: ReactNode;
-  movementQueue?: { readOnly?: boolean; pending: boolean; button: ReactNode; plan?: Pick<BoardOverlay, 'arrows' | 'badges'> };
+  movementQueue?: { onBoardReady?(): void; canEndPhase?: boolean; readOnly?: boolean; pending: boolean; button: ReactNode; plan?: Pick<BoardOverlay, 'arrows' | 'badges'> };
   /** The after action report's place on the victory screen (see GameOver). */
   aar?: AarCue | null;
   /** What the match did for this player's decorations, once the server has scored it. */
@@ -7633,6 +7633,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
         }}
       >
         <BoardView
+          onBoardReady={movementQueue?.onBoardReady}
           state={shown}
           statics={statics}
           placements={placements}
@@ -7738,7 +7739,7 @@ function GameScreenView({ scenario, session, matchId, viewKey, onQuit, onResolvi
               />
             }
             endPhase={
-              !owner || rallyPlanner || movementQueue?.plan
+              rallyPlanner || ((!owner || movementQueue?.plan) && !movementQueue?.canEndPhase)
                 ? null
                 : decision?.kind === 'phase'
                 ? { label: endLabel, blocked: endBlocked, onClick: endPhase, attention: !!yourCall }

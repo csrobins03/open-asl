@@ -167,7 +167,10 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   const saved = stored!.exists ? parseJournal(stored!.get('json') as string) : undefined;
   const start = saved?.exchange?.schedule?.start;
   let submitted: GameState | undefined;
+  let beforeFrame: GameState | undefined;
+  const recorded = saved?.exchange?.recordedInFrame ?? 0;
   const game = await replayStoredMatch(match, seed, actions, (step) => {
+    if (recorded && step.actionIndex === match.actionCount - recorded) beforeFrame = step.before;
     if (step.actionIndex === start?.count) submitted = step.before;
   });
   const { engine, state, runtimeId } = game;
@@ -210,7 +213,13 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     };
     // Advance the recording and the review cursor in one transaction. The
     // defender's remaining responses still replay from this exact position.
-    if (review) requirePilot(review.exchange && d.owner === review.exchange.mover && prefix.length);
+    if (review)
+      requirePilot(
+        review.exchange &&
+          d.owner ===
+            (review.exchange.recordedInFrame ? review.exchange.defender : review.exchange.mover) &&
+          prefix.length,
+      );
     const owner = review?.actor ?? d.owner;
     const next: Journal = review
       ? {
@@ -317,7 +326,8 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
             j,
             side,
             respond(
-              game,
+              // Reconstruct the whole expenditure for casualty and handoff rules.
+              beforeFrame ? { engine, state: beforeFrame } : game,
               j,
               side,
               cmd.normalBoard === true ? cmd.action! : cmd.option!,
@@ -326,15 +336,25 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
             ),
           );
           const x = j.exchange!;
-          // Close a whole expenditure together, including repeated shots. After the
-          // first non-pass response only the mover may publish further movement.
-          if (start && previous && x.responses.length > previous.responses.length) {
+          // Group shots for replay only. Record the open window one action
+          // at a time, stopping before any later private movement.
+          if (start && previous) {
             const firstDefense = x.responses.findIndex((r) =>
               r.actions.some((a) => a.side === x.defender && a.type !== 'defPass'),
             );
-            const through = firstDefense < 0 ? x.responses.length : firstDefense + 1;
-            const prefix = x.responses.slice(x.published ?? 0, through).flatMap((r) => r.actions);
-            if (prefix.length) j = commit(prefix, j, through);
+            if (x.responses.length > previous.responses.length) {
+              const through = firstDefense < 0 ? x.responses.length : firstDefense + 1;
+              const prefix = x.responses
+                .slice(x.published ?? 0, through)
+                .flatMap((r) => r.actions)
+                .slice(recorded);
+              delete x.recordedInFrame;
+              if (prefix.length) j = commit(prefix, j, through);
+            } else if (firstDefense < 0) {
+              const prefix = provisional(j, side);
+              x.recordedInFrame = recorded + prefix.length;
+              j = commit(prefix, j, x.published ?? 0);
+            }
           }
           break;
         }
@@ -411,7 +431,10 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     return { ...view, snapshot: replay.snapshots[0], steps: replay.steps };
   }
   const visible = provisional(j, side);
-  if (!visible.length || j.exchange?.undo === 'pending')
+  if (
+    (!visible.length && !(x?.recordedInFrame && side === x.defender)) ||
+    j.exchange?.undo === 'pending'
+  )
     return {
       ...view,
       ...(revealedSteps ? { steps: revealedSteps } : {}),
@@ -419,7 +442,14 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         committedBoard ??
         snapshotsOf(engine, state, j.count, [{ side, viewer: side }], seed, bases)[0]!.state,
     };
-  const current = playback(live, visible, j.count, seed, bases, [{ side, viewer: side }]);
+  const seat = [{ side, viewer: side }];
+  const current = visible.length
+    ? playback(live, visible, j.count, seed, bases, seat)
+    : {
+        state: live.state,
+        snapshots: snapshotsOf(engine, live.state, j.count, seat, seed, bases),
+        steps: [],
+      };
   if (cmd.normalBoard === true) {
     const decision = engine.currentDecision(current.state);
     return {
@@ -429,7 +459,10 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
         (decision?.kind === 'firstFire' || decision?.kind === 'rofResidual') &&
         canHandBack(j.exchange?.schedule?.volley ?? []),
       snapshot: current.snapshots[0],
-      steps: current.steps,
+      ...(cmd.kind === 'open' && visible.length
+        ? { playbackBase: snapshotsOf(engine, live.state, j.count, seat, seed, bases)[0]!.state }
+        : {}),
+      steps: [...(revealedSteps ?? []), ...current.steps],
     };
   }
   const options =
