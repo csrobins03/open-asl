@@ -1,5 +1,12 @@
 import { routeDisplays } from './routeDisplay';
-import { appendOrder, reviewLog, planningSession, type Group } from './planningSession';
+import {
+  type BoardMove,
+  replaceBoardMove,
+  appendOrder,
+  reviewLog,
+  planningSession,
+  type Group,
+} from './planningSession';
 import { GameScreen } from '../GameScreen';
 import { reviewOverlay, queueOverlay, logLabel, pathLabel, plannedBoard } from './paths';
 import { MOVEMENT_QUEUE_BYTES, specialHex, validCommands } from '@asl/content';
@@ -130,6 +137,7 @@ const describe = (g: Group) =>
   pathLabel(g);
 interface Props {
   normalBoard?: boolean;
+  boardMove?: { current: BoardMove | undefined };
   matchScreen?: ReactElement<ComponentProps<typeof GameScreen>>;
   mode?: 'closed' | 'saving' | 'open';
   committedLog?: LoggedEvent[];
@@ -151,6 +159,7 @@ interface Props {
 export default function MovementQueue({
   normalBoard,
   matchScreen,
+  boardMove,
   mode = 'open',
   committedLog,
   matchId,
@@ -234,6 +243,8 @@ export default function MovementQueue({
         return;
       }
       if (v.side !== seat) throw Error('Seat mismatch');
+      const input = boardMove?.current;
+      if (boardMove) boardMove.current = undefined;
       if (v.stage !== 'idle' || (view && positionKey(view) !== positionKey(v))) {
         select('');
         choose('');
@@ -255,8 +266,22 @@ export default function MovementQueue({
           if (kind === 'read') notify('The server position changed. The previous draft expired.');
         }
         setOwner(uid);
-        setHandoff(local.value?.handoff ?? v.handoff ?? preferences(uid));
-        setGroups(v.stage === 'idle' ? (local.value?.groups ?? v.groups ?? []) : (v.groups ?? []));
+        const policy = local.value?.handoff ?? v.handoff ?? preferences(uid);
+        const restored =
+          v.stage === 'idle' ? (local.value?.groups ?? v.groups ?? []) : (v.groups ?? []);
+        setHandoff(policy);
+        setGroups(restored);
+        if (input && v.stage === 'idle' && v.turn && v.confirmedBoard) {
+          if (input.count !== v.count) notify('The board changed. Choose the move again.');
+          else {
+            const result = replaceBoardMove(engine, v.confirmedBoard, restored, input.action);
+            if (typeof result === 'string') notify(result);
+            else if (edit(result.groups, policy, v)) {
+              select(result.editing);
+              setOriginal(result.original);
+            }
+          }
+        }
       }
       show(v);
     } catch (e) {
@@ -281,6 +306,7 @@ export default function MovementQueue({
   useEffect(() => {
     if (!enabled) {
       generation.current++;
+      if (mode === 'closed' && boardMove) boardMove.current = undefined;
       pending.current = refreshDue.current = false;
       slot.current = undefined;
       unsaved.current = undefined;
@@ -298,7 +324,7 @@ export default function MovementQueue({
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   }, [enabled, enabled ? signal : undefined]);
-  function edit(next: Group[], policy = handoff) {
+  function edit(next: Group[], policy = handoff, position = view) {
     if (
       next.length > 12 ||
       new TextEncoder().encode(JSON.stringify(next)).byteLength > MOVEMENT_QUEUE_BYTES
@@ -311,7 +337,7 @@ export default function MovementQueue({
       notify('Draft changed or unavailable. Refresh this seat.');
       return;
     }
-    unsaved.current = status === 'unavailable' && view ? positionKey(view) : undefined;
+    unsaved.current = status === 'unavailable' && position ? positionKey(position) : undefined;
     notify(unsaved.current ? unavailable : '');
     setHandoff(policy);
     setGroups(next);
@@ -1095,7 +1121,8 @@ export default function MovementQueue({
           );
           if (preview.invalid) return 'Resolve the previous orders first.';
           if (!edit(next)) return 'Could not update this draft.';
-          if (!special) select('');
+          if (action.type === 'move.end' || action.type === 'vmove.end' || through === next.length)
+            select('');
           setOriginal(undefined);
           return null;
         },

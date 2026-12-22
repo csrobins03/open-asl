@@ -235,6 +235,10 @@ The pilot queues ordinary infantry steps across SK1 through SK4. Show each hex o
 The normal board uses the same movement controls as Live. Each vehicle or
 infantry stack keeps its own orders. End one move before starting the next.
 Stopping and restarting a vehicle during its move keeps both orders in its group.
+From **Back to match**, start a move on the confirmed board to replace the
+unit’s draft path and continue plotting. The earliest affected queue position
+is retained when combining groups. For a partial stack with unit-specific
+orders, edit the stack in the queue first.
 Select the path panel to show just that route on the board. Select it again
 to restore the previous overlay. Boxed actions stay in order at their hex,
 including target and facing arrows. A group resuming a split is indented

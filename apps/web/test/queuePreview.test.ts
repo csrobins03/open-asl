@@ -1,4 +1,5 @@
 import {
+  replaceBoardMove,
   appendOrder,
   reviewLog,
   planningSession,
@@ -222,4 +223,129 @@ it('keeps a restart in its group and edits a longer sequence without changing th
   const revised = appendOrder([trimmed, second], trimmed, false, { type: 'vmove.end' })!;
   expect(revised[0]!.commands).toHaveLength(3);
   expect(revised[1]).toEqual(second);
+});
+
+it('replaces the chosen route in place and keeps the following unit available for planning', () => {
+  const { engine, state, routes } = crossroads();
+  const [first, second] = routes.map((g) => ({ ...g, id: g.name, doubleTime: true })) as [
+    Group,
+    Group,
+  ];
+  const result = replaceBoardMove(engine, state, [first, second], {
+    type: 'move.start',
+    units: first.units,
+    assault: true,
+  });
+  if (typeof result === 'string') throw Error(result);
+  expect(result.original).toEqual(first);
+  expect(result.editing).toBe(first.id);
+  expect(result.groups).toEqual([
+    {
+      id: first.id,
+      units: first.units,
+      from: first.from,
+      path: [],
+      assault: true,
+      doubleTime: false,
+    },
+    second,
+  ]);
+  const projected = projectMovement(engine, state, result.groups, 0).state!;
+  let changed: Group | null = null;
+  const session = planningSession(engine, projected, result.groups[0], (g) => {
+    changed = g;
+    return null;
+  });
+  expect(session.act({ type: 'move.step', to: 'yL8' })).toBeNull();
+  expect(changed).toMatchObject({ id: first.id, path: ['yL8'] });
+  expect(first.path.length).toBeGreaterThan(1);
+  const added = replaceBoardMove(engine, state, [first], {
+    type: 'move.start',
+    units: second.units,
+  });
+  if (typeof added === 'string') throw Error(added);
+  expect(added.groups[0]).toBe(first);
+  expect(added.groups[1]).toMatchObject({ units: second.units, id: added.editing, path: [] });
+});
+
+it('restarts an earlier Sherman order without attaching later commands to that tank', () => {
+  const { scenario } = queueExercise('sk3');
+  const { engine, state } = newGame(scenario, 'pbem10');
+  const f = new FixtureBuilder(engine, state);
+  while (f.decision.kind === 'setup') f.act(engine.legalActions(f.state, f.decision.owner)[0]!);
+  f.until('MPh');
+  const groups = engine
+    .legalActions(f.state, 'am', ['vmove.begin'])
+    .filter((a) => a.type === 'vmove.begin')
+    .slice(0, 2)
+    .map((a) => {
+      const vehicle = String(a.vehicle);
+      const loc = f.state.pieces[vehicle]!.loc;
+      return {
+        id: vehicle,
+        from: loc.kind === 'hex' ? loc.hex : '',
+        units: [vehicle],
+        path: [],
+        doubleTime: false,
+        commands: [
+          JSON.stringify({ type: 'vmove.begin', vehicle }),
+          '{"type":"vmove.delay","mp":2}',
+          '{"type":"vmove.end"}',
+        ],
+      };
+    });
+  const start = { type: 'vmove.start', vehicle: groups[0]!.id };
+  const result = replaceBoardMove(engine, f.state, groups, start);
+  if (typeof result === 'string') throw Error(result);
+  expect(result.groups[0]!.commands).toEqual([JSON.stringify(start)]);
+  expect(result.editing).toBe(groups[0]!.id);
+  const next = appendOrder(result.groups, result.groups[0], false, { type: 'vmove.stop' })!;
+  expect(next[0]!.commands).toHaveLength(2);
+  expect(next[1]).toEqual(groups[1]);
+});
+
+it('combines two previously separate M9 squads once and preserves unrelated routes', () => {
+  const { engine, state, routes } = crossroads();
+  const units = Object.values(state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9')
+    .map((p) => p.id);
+  const squads = units.map((id) => ({
+    id,
+    units: [id],
+    from: 'yM9',
+    path: ['yM8'],
+    doubleTime: false,
+  }));
+  const other = { ...routes[0]!, id: 'other', doubleTime: true };
+  const result = replaceBoardMove(engine, state, [squads[0]!, other, squads[1]!], {
+    type: 'move.start',
+    units,
+  });
+  if (typeof result === 'string') throw Error(result);
+  expect(result.groups).toEqual([{ ...squads[0]!, path: [], units }, other]);
+  const split = replaceBoardMove(engine, state, [{ ...squads[0]!, units }, other], {
+    type: 'move.start',
+    units: [units[0]],
+  });
+  if (typeof split === 'string') throw Error(split);
+  expect(split.groups).toMatchObject([
+    { units: [units[0]], path: [] },
+    { units: [units[1]], path: ['yM8'] },
+    other,
+  ]);
+});
+
+it('uses a step from the confirmed moving stack without replaying the start or spent path', () => {
+  const { engine, state, routes } = crossroads();
+  const first = { ...routes[0]!, id: 'first', doubleTime: true };
+  const other = { ...routes[1]!, id: 'second', doubleTime: true };
+  const board = projectMovement(engine, state, [{ ...first, path: ['yL8'] }], 0).state!;
+  const old = { ...first, from: 'yL8', path: first.path.slice(1) };
+  const step = { type: 'move.step', to: 'yM8' };
+  const result = replaceBoardMove(engine, board, [old, other], step);
+  if (typeof result === 'string') throw Error(result);
+  expect(result.groups[0]!.commands).toEqual([JSON.stringify(step)]);
+  expect(result.editing).toBe('first');
+  expect(result.groups[1]).toMatchObject({ id: 'second', from: other.from, units: other.units });
+  expect(board.pieces[first.units[0]!]!.loc).toMatchObject({ hex: 'yL8' });
 });

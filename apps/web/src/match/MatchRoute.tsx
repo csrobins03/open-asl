@@ -1,3 +1,4 @@
+import type { BoardMove } from '../correspondence/planningSession';
 import { RallyOrders } from '../correspondence/RallyOrders';
 import { rallyTarget } from '@asl/content';
 import { httpsCallable } from 'firebase/functions';
@@ -457,6 +458,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   const [rallyNotice, setRallyNotice] = useState<{ key: string; message: string }>();
   // A closed planner shows the confirmed board. Direct play is an explicit fallback
   // for actions the queue cannot represent, never the default for a short move.
+  const boardMove = useRef<BoardMove | undefined>(undefined);
   const [movementView, setMovementView] = useState<MovementView>();
   useEffect(() => {
     if (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide)) setMovementView(undefined);
@@ -554,13 +556,16 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
       ) : <p className="warn">Individual actions are sent immediately and cannot be withdrawn.</p>)}
     </>,
   } : undefined;
-  const controls = matchControls(match, entry, movementView, session.act, undo, () => setMovementView('queue'));
+  const controls = matchControls(match, entry, movementView, session.act, undo, (action) => {
+    boardMove.current = { count: session.actionCount, action };
+    setMovementView('queue');
+  });
 
   const board = <GameScreen rallyOrders={rallyOrders} movementQueue={movementQueue} scenario={scenario} players={seatNames(match)} session={mySide && match.status === 'active' ? { ...session, ...(storageKey ? { setupStorageKey: storageKey, setupRevision } : {}), ...controls, czWindow: win, windowDueAt: win.dueAt } : { ...session, windowDueAt: win.dueAt }} onShown={onShown} matchId={matchId} onQuit={() => navigate('/app')} aside={mySide ? <ChatDock variant="rail" channelId={matchId} title={t('match.matchRoute.tableChat')} storageKey="asl.matchChat" /> : undefined} aar={aarCue(matchId, match, match.status === 'complete' && !!match.result)} awards={myAwards(match, user.uid)} settingsExtra={mySide ? undefined : <SsSettings matchId={matchId} match={match} on={false} />} />;
   // Keep the same GameScreen instance across Prep Fire and private planning.
   // The wheel reads the previous phase from the mounted board.
   const screen = match.pace === 'daily' && mySide ? (
-    <MovementQueue normalBoard matchScreen={board} mode={!queueOpen ? 'closed' : session.sending ? 'saving' : 'open'} committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
+    <MovementQueue normalBoard matchScreen={board} boardMove={boardMove} mode={!queueOpen ? 'closed' : session.sending ? 'saving' : 'open'} committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
         connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
         clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
         signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setMovementView('board')} />

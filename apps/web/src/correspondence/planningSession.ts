@@ -1,5 +1,6 @@
 import type { Engine, GameState, Action, LoggedEvent } from '@asl/engine';
-import { boardOrder, validCommands } from '@asl/content';
+import { moveState } from '@asl/rules';
+import { boardOrder, validCommands, projectMovement, previewSpecial } from '@asl/content';
 import type { Session } from '../game/session';
 
 // Live treats the first log as history. Seed it before revealing the first step,
@@ -137,4 +138,87 @@ export function planningSession(
       });
     },
   };
+}
+
+export type BoardMove = { count: number; action: Parameters<Session['act']>[0] };
+
+// The match board shows the confirmed position. Replace the mover's private
+// intentions at that point, never append a second start after its old route.
+export function replaceBoardMove(
+  engine: Engine,
+  board: GameState,
+  groups: Group[],
+  action: BoardMove['action'],
+): { groups: Group[]; editing: string; original?: Group } | string {
+  const moving = moveState(engine.env(board));
+  const units =
+    moving?.units ??
+    (action.units as string[] | undefined) ??
+    (typeof action.vehicle === 'string' ? [action.vehicle] : []);
+  const loc = board.pieces[units[0]!]?.loc;
+  if (!boardOrder(action) || loc?.kind !== 'hex') return 'Choose a unit to start movement.';
+  const from = loc.hex;
+  // A new stack can combine units that were previously queued separately.
+  // Keep their earliest slot, and leave other members on their own routes.
+  const matches = groups.filter((g) => g.units.some((id) => units.includes(id)));
+  const previous = matches[0];
+  const index = previous ? groups.indexOf(previous) : moving ? 0 : groups.length;
+  const earlier = groups.slice(0, index);
+  const later: Group[] = [];
+  let original = matches.length === 1 ? previous : undefined;
+  for (const group of groups.slice(index)) {
+    if (!matches.includes(group)) {
+      later.push(group);
+      continue;
+    }
+    const left = group.units.filter((id) => !units.includes(id));
+    if (!left.length) continue;
+    original = undefined;
+    const retained = {
+      ...group,
+      id: group === previous ? crypto.randomUUID() : group.id,
+      units: left,
+    };
+    if (group.commands) {
+      // A path converted for a mixed queue can be split exactly like a plain
+      // path. Don't silently reassign a weapon, split or Smoke attempt.
+      const [start, ...tail] = group.commands;
+      const first = JSON.parse(start!);
+      if (
+        first.type !== 'move.start' ||
+        first.dtUnits ||
+        tail.some((key) => {
+          const order = JSON.parse(key);
+          return !(order.type === 'move.end' || (order.type === 'move.step' && !order.units));
+        })
+      )
+        return 'Edit the split stack in the queue before changing its units.';
+      retained.commands = [JSON.stringify({ ...first, units: left }), ...tail];
+    }
+    later.push(retained);
+  }
+  const id = previous?.id ?? crypto.randomUUID();
+  const fresh: Group = { id, from, units, path: [], doubleTime: false };
+  if (!groups[0]?.commands && action.type === 'move.start' && !action.dtUnits) {
+    const replacement = {
+      ...fresh,
+      doubleTime: !!action.doubleTime,
+      ...(action.assault ? { assault: true } : {}),
+    };
+    const prefix = [...earlier, replacement];
+    const preview = projectMovement(engine, board, prefix, index);
+    if (!preview.state) return preview.labels[index] || 'Review the earlier moves first.';
+    return { groups: [...prefix, ...later], editing: id, original };
+  }
+  const next = appendOrder([...earlier, ...later], undefined, false, action, fresh);
+  if (!next) return 'Cannot add this order.';
+  next.splice(index, 0, next.pop()!);
+  const preview = previewSpecial(
+    engine,
+    board,
+    next.slice(0, index + 1).flatMap((g) => g.commands!),
+  );
+  if (preview.invalid) return 'Review the earlier orders first.';
+  const finished = action.type === 'move.end' || action.type === 'vmove.end';
+  return { groups: next, editing: !finished && later.length ? id : '' };
 }

@@ -81,3 +81,62 @@ it('keeps the Prep board mounted through confirmation, the private read and Move
     act(() => root.unmount());
   }
 });
+
+it('consumes a match board start once and restores the revised draft after a refresh', async () => {
+  const { engine, state, routes } = crossroads();
+  const [unit, other] = routes;
+  const groups = [unit!, other!].map((g) => ({ ...g, id: g.name, doubleTime: true }));
+  const input = {
+    current: { count: 3, action: { type: 'move.start', units: unit!.units, assault: true } },
+  };
+  const data: Position = {
+    stage: 'idle',
+    turn: true,
+    side: state.attacker,
+    runtime: 'test',
+    decisionId: 'move',
+    count: 3,
+    revision: 1,
+    confirmedBoard: state,
+    groups,
+  };
+  const call = vi.fn(async () => ({ data }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const render = async (signal: string) =>
+    act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          boardMove={input}
+          signal={signal}
+          matchId="from-board"
+          seat={state.attacker}
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+  const previous = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  try {
+    await render('initial');
+    expect(input.current).toBeUndefined();
+    const panels = () => [...node.querySelectorAll('.queue-route')].map((p) => p.textContent);
+    expect(panels()).toHaveLength(2);
+    expect(panels()[0]).toContain('AM');
+    expect(panels()[0]).not.toContain('L8');
+    expect(panels()[1]).toContain('O8');
+    expect(node.textContent).toContain('Cancel edits');
+    const before = panels();
+    await render('refreshed');
+    expect(panels()).toEqual(before);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'read' }));
+  } finally {
+    act(() => root.unmount());
+    localStorage.clear();
+    Element.prototype.scrollIntoView = previous;
+  }
+});

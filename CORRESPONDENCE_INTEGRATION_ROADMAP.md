@@ -40,6 +40,11 @@ defensive answers. Require explicit resubmission and recheck the active stack
 and starting hex before applying a resumed infantry step. Revisit clearing the
 draft if preserving it proves unreliable.
 
+Starting movement from the confirmed match board reopens the private draft
+and replaces that unit’s unexecuted route in place. A new unit joins the end.
+An active stack resumes from its recorded position. Only **Send queue** submits
+these orders for review.
+
 Infantry and vehicle panels show the full route with boxed actions. Selecting
 a panel isolates its path and numbered start without opening the editor. Split
 groups are indented and identify the parent group and hex. The first special

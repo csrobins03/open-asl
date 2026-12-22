@@ -1,3 +1,4 @@
+import { boardOrder } from '@asl/content';
 import type { Session } from '../game/session';
 import type { Decision, GameState } from '@asl/engine';
 import type { MatchDoc, MovementNotice } from '@asl/platform';
@@ -49,7 +50,7 @@ export function matchControls(
   view: MovementView | undefined,
   act: Session['act'],
   undo: Pick<Session, 'canUndo' | 'askUndo'>,
-  openQueue: () => void,
+  openQueue: (action: Parameters<Session['act']>[0]) => void,
 ): Pick<Session, 'canUndo' | 'askUndo' | 'act' | 'undoLabel'> {
   if (match.pace !== 'daily') return { act, canUndo: undo.canUndo, askUndo: undo.askUndo };
   if (!entry && undo.canUndo)
@@ -60,8 +61,9 @@ export function matchControls(
     canUndo: false,
     act(action) {
       if (action.type === 'endPhase') return act(action);
-      openQueue();
-      return 'Plot this move in the queue before sending it to the defender.';
+      if (!boardOrder(action)) return 'Use individual movement on the match board for this action.';
+      openQueue(action);
+      return null;
     },
   };
 }

@@ -51,7 +51,9 @@ it('starts the mover in the queue, keeps the defender on the board and protects 
     open = vi.fn(),
     undo = { canUndo: true, askUndo: vi.fn() };
   const controls = matchControls(match, entry, 'board', act, undo, open);
-  controls.act({ type: 'move.start' });
+  const start = { type: 'move.start', units: ['unit'], assault: true };
+  expect(controls.act(start)).toBeNull();
+  expect(open).toHaveBeenCalledWith(start);
   expect(open).toHaveBeenCalledOnce();
   expect(act).not.toHaveBeenCalled();
   controls.act({ type: 'endPhase' });
