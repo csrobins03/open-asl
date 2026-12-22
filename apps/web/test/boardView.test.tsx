@@ -32,7 +32,7 @@ vi.mock('pixi.js', () => {
       width: 0,
       height: 0,
       then: undefined, // never thenable, so `await` resolves with it as-is
-      position: { set() {} },
+      position: { x: 0, y: 0, set(x: number, y = x) { this.x = x; this.y = y; } },
       scale: { x: 1, y: 1, set() {} },
       anchor: { set() {} },
       pivot: { set() {} },
@@ -379,5 +379,50 @@ describe('a handle on the map is not the hex beneath it', () => {
     fire('pointerup', at);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(clicked).toEqual([]);
+  });
+});
+
+describe('opening the unit wheel on a raised stack', () => {
+  it('uses the visible counter over the hex edge, but keeps pings and bare map clicks on the map', async () => {
+    const { playableBounds } = await import('../src/board/crop');
+    const { hexPixel } = await import('@asl/rules');
+    const pile = makeEngine({
+      pieces: [
+        ...['a1', 'a2', 'a3', 'a4'].map((id) => ({ id, def: 'am.747', side: 'am', hex: 'yN5' })),
+        { id: 'g1', def: 'ge.467', side: 'ge', hex: 'yO5' },
+      ],
+    });
+    const wheel = vi.fn();
+    const ping = vi.fn();
+    const render = await mount({ state: pile.state, statics: pile.engine.statics as Statics, onHexContextMenu: wheel, onHexClick: ping });
+    const canvas = pixi.apps.at(-1)!.canvas as unknown as HTMLCanvasElement;
+    const b = playableBounds(placements);
+    const c = hexPixel(statics.map.hex('yN5')!.cube);
+    const at = { clientX: c.x - b.x0 + 72 + 30, clientY: c.y - b.y0 + 72 - 26 };
+    const click = (opts: MouseEventInit = {}) => act(() => {
+      canvas.dispatchEvent(new MouseEvent('contextmenu', { button: 2, ...at, ...opts }));
+    });
+    click({ ctrlKey: true, button: 0 });
+    const neighbor = ping.mock.calls[0]![0];
+    expect(neighbor).toBe('yO5');
+    click();
+    expect(wheel).toHaveBeenLastCalledWith('yN5', { x: at.clientX, y: at.clientY });
+    // The top of N5 also covers the left edge of O5's own counter.
+    click({ clientX: at.clientX + 4 });
+    expect(wheel).toHaveBeenLastCalledWith('yN5', expect.anything());
+    click({ clientX: at.clientX + 10 });
+    expect(wheel).toHaveBeenLastCalledWith(neighbor, expect.anything());
+    await render({ hidePieces: true });
+    click();
+    expect(wheel).toHaveBeenLastCalledWith(neighbor, expect.anything());
+    await render({ state, hidePieces: false });
+    click();
+    expect(wheel).toHaveBeenLastCalledWith(neighbor, expect.anything());
+    await render({ state: pile.state });
+    act(() => {
+      canvas.dispatchEvent(Object.assign(new MouseEvent('pointerdown', at), { pointerId: 2, pointerType: 'touch' }));
+    });
+    click();
+    expect(wheel).toHaveBeenLastCalledWith('yN5', expect.anything());
   });
 });

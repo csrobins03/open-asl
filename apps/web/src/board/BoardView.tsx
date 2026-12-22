@@ -1431,7 +1431,7 @@ export function BoardView({
   };
   /** The drawn counter of each piece (rebuilt by every redraw), for face flips and burn-aways. */
   const turretViews = useRef(new Map<string, { art: Container; factors?: Sprite | undefined; fitBarrel?: ((angle: number) => void) | undefined; facing: number; hull: number; base: Sprite | null; aligned: Texture | null; turned: Texture | null; cube: MapHex['cube'] }>());
-  const faces = useRef(new Map<string, { box: Container; sprite: Sprite | null; size: number }>());
+  const faces = useRef(new Map<string, { hex?: HexId; box: Container; sprite: Sprite | null; size: number }>());
   /** Map or offboard hex by id. */
   // A Location id (full ASL upper level, "uK4:1") stands for its hex.
   const anyHex = (id: HexId) => statics.map.hex(hexOfLoc(id)) ?? statics.map.offboardHex(id);
@@ -2942,9 +2942,31 @@ export function BoardView({
       drag = rest ? { x: rest.x, y: rest.y, wx: w.x, wy: w.y, moved: true, piece: null, ghost: null } : null;
     };
     type At = Pick<MouseEvent, 'clientX' | 'clientY'>;
-    const hexUnder = (e: At) => {
+    const hexUnder = (e: At, wheel = false) => {
       const rect = canvas.getBoundingClientRect();
-      return hexAt((e.clientX - rect.left - w.x) / w.scale.x, (e.clientY - rect.top - w.y) / w.scale.y);
+      const x = (e.clientX - rect.left - w.x) / w.scale.x;
+      const y = (e.clientY - rect.top - w.y) / w.scale.y;
+      // A raised counter can cover part of the neighbouring hex. Only the wheel
+      // follows its face. Pings, movement and drops still target the map beneath.
+      if (wheel && layers.current?.pieces.visible) {
+        let hit: HexId | undefined;
+        let height = -1;
+        for (const { hex, box, sprite, size } of faces.current.values()) {
+          // Fading casualties have no hex. Equal-height piles draw in insertion order.
+          if (!hex || box.destroyed || !box.visible || !box.alpha || box.zIndex < height) continue;
+          const half = size / 2;
+          const dx = (x - box.position.x) / box.scale.x - half;
+          const dy = (y - box.position.y) / box.scale.y - half;
+          const angle = sprite?.rotation ?? 0;
+          const cos = Math.cos(angle), sin = Math.sin(angle);
+          if (Math.abs(dx * cos + dy * sin) <= half && Math.abs(dy * cos - dx * sin) <= half) {
+            hit = hex;
+            height = box.zIndex;
+          }
+        }
+        if (hit) return hit;
+      }
+      return hexAt(x, y);
     };
     /** The point under the pointer in map pixels (zoom and turn undone), so a ping lands on the same spot on every screen. */
     const mapPointUnder = (e: At) => {
@@ -2998,7 +3020,7 @@ export function BoardView({
       held = p.id;
       drag?.ghost?.destroy();
       drag = null;
-      const h = hexUnder({ clientX: p.x, clientY: p.y });
+      const h = hexUnder({ clientX: p.x, clientY: p.y }, true);
       if (!h) return;
       navigator.vibrate?.(12);
       const rect = canvas.getBoundingClientRect();
@@ -3034,10 +3056,11 @@ export function BoardView({
       cancelPress();
       // A Mac's Ctrl+click opens a context menu and may never deliver the button's release: no drag survives it.
       abandonDrag();
-      const h = hexUnder(e);
-      if (!h) return;
       // A Mac turns Ctrl+click into a context menu: that is a ping, not the wheel.
-      if (e.ctrlKey && e.button !== 2) {
+      const ping = e.ctrlKey && e.button !== 2;
+      const h = hexUnder(e, !ping);
+      if (!h) return;
+      if (ping) {
         cb.current.onHexClick(h, { shift: false, ctrl: true, at: mapPointUnder(e) });
         return;
       }
@@ -3784,13 +3807,13 @@ export function BoardView({
           if (spent) sp.tint = SPENT_TINT;
           sp.rotation = turn;
           box.addChild(sp);
-          faces.current.set(p.id, { box, sprite: sp, size });
+          faces.current.set(p.id, { hex: h.id, box, sprite: sp, size });
         } else if (url) {
           // Its art is still on its way: a faint blank chit holds the place (never a made-up counter face).
-          faces.current.set(p.id, { box, sprite: null, size });
+          faces.current.set(p.id, { hex: h.id, box, sprite: null, size });
           box.addChild(new Graphics().roundRect(0, 0, size, size, 4).fill({ color: STOCK_COLOR[d.nationality] ?? 0xe5e2d0, alpha: 0.35 }).stroke({ color: 0xffffff, width: 1, alpha: 0.4 }));
         } else {
-          faces.current.set(p.id, { box, sprite: null, size });
+          faces.current.set(p.id, { hex: h.id, box, sprite: null, size });
           const g = new Graphics().roundRect(0, 0, size, size, 4).fill(STOCK_COLOR[d.nationality] ?? 0xe5e2d0);
           if (spent) g.tint = SPENT_TINT;
           box.addChild(g);
