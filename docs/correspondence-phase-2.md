@@ -249,6 +249,12 @@ review the results, revise the saved groups if needed, and send them again.
 When the handoff settings allow continued play, the server checks the next
 group against the changed board before advancing.
 
+Choosing **Edit remaining moves** closes the submitted exchange. The server
+keeps the unused orders and handoff settings at the last reviewed expenditure
+for the mover alone. Later provisional responses are discarded. Reloading
+restores the draft. Only **Send queue** opens a new exchange. Stale orders for
+a different stack or starting hex must be revised before they can execute.
+
 - To split a moving stack, untick the units waiting behind and choose **Go on
   with** on the moving stack. **Stop** ends movement for the indicated units.
   The engine tracks MF already spent by each subgroup.

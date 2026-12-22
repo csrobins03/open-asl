@@ -403,3 +403,35 @@ it('retains the mobile part of a command group and leaves the next squad intact'
     'yM7',
   );
 });
+
+it('rejects a detached step when its original group was removed from the draft', () => {
+  const first = answer(opened);
+  const state = first.exchange!.responses[0]!.actions.reduce(
+    (s, a) => engine.submit(s, a).state,
+    game.state,
+  );
+  const order = {
+    ...groups[0]!,
+    from: 'yL8',
+    doubleTime: false,
+    path: [],
+    commands: [JSON.stringify({ type: 'move.step', to: 'yM8' })],
+  };
+  const resumed = { engine, state };
+  expect(planMovement(resumed, 'am', [order]).schedule.frames[0]?.hex).toBe('yM8');
+  expect(() => planMovement(resumed, 'am', [{ ...order, units: groups[1]!.units }])).toThrow();
+  expect(() => planMovement(resumed, 'am', [{ ...order, from: 'yK8' }])).toThrow();
+  expect(() =>
+    planMovement(game, 'am', [
+      {
+        ...order,
+        from: 'yK8',
+        units: groups[1]!.units,
+        commands: [
+          JSON.stringify({ type: 'move.start', units: groups[0]!.units }),
+          JSON.stringify({ type: 'move.step', to: 'yL8' }),
+        ],
+      },
+    ]),
+  ).toThrow();
+});

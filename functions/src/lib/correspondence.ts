@@ -84,7 +84,7 @@ export type Transition =
     }
   | { kind: 'reveal' }
   | { kind: 'orders'; orders: Order[] }
-  | { kind: 'commit'; count: number; decisionId: string; actor: string; remaining?: Group[] };
+  | { kind: 'commit'; count: number; decisionId: string; actor: string };
 
 function seats(match: MatchDoc) {
   const players = Object.entries(match.seats);
@@ -291,7 +291,7 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
     case 'reveal':
       if (!x || side !== x.mover || x.prompt !== null || x.revealed >= x.responses.length) break;
       return { ...next, exchange: { ...x, revealed: x.revealed + 1 } };
-    case 'commit':
+    case 'commit': {
       if (
         (x &&
           (!x.revealed ||
@@ -299,7 +299,6 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
             side !== x.mover ||
             x.prompt !== null ||
             (x.revealed < x.responses.length && !canResume(x)))) ||
-        (change.remaining?.length && !x) ||
         !Number.isSafeInteger(change.count) ||
         !change.decisionId ||
         change.count < j.count ||
@@ -311,17 +310,21 @@ export function advanceJournal(j: Journal, side: string, change: Transition): Jo
         !Object.hasOwn(j.seats, change.actor)
       )
         break;
+      // Only the last reviewed response can supply the draft. Later speculative
+      // responses disappear along with the exchange, even after reconnecting.
+      const remaining = x?.responses[x.revealed - 1]?.remaining;
       return {
         ...next,
         actor: change.actor,
         decisionId: change.decisionId,
         count: change.count,
-        returned: change.remaining?.length
-          ? { owner: side, groups: change.remaining, handoff: x?.schedule?.handoff }
+        returned: remaining?.length
+          ? { owner: side, groups: remaining, handoff: x?.schedule?.handoff }
           : null,
         exchange: null,
         orders: {},
       };
+    }
   }
   throw Error('Invalid exchange transition');
 }

@@ -31,6 +31,12 @@ stay private until the mover confirms each step, regardless of handoff settings.
 Review starts at submission and replays recorded steps without changing the live
 position. Each resubmission starts a new review.
 
+At an eligible handoff, close the submission and return only the unplayed
+orders at the mover’s current review step as a private draft. Discard subsequent
+defensive answers. Require explicit resubmission and recheck the active stack
+and starting hex before applying a resumed infantry step. Revisit clearing the
+draft if preserving it proves unreliable.
+
 Infantry and vehicle panels show the full route with boxed actions. Selecting
 a panel isolates its path and numbered start without opening the editor. Split
 groups are indented and identify the parent group and hex. The first special

@@ -237,7 +237,7 @@ it('plans vehicle Delay, start, VCA change and stop, then returns after Bounding
   expect(review.actor).toBe('am');
 });
 
-function armorReview(seed = 'pbem10') {
+function armorReview(seed = 'pbem10', handoff = defaultHandoff) {
   const { scenario } = queueExercise('sk3');
   const { engine, state } = newGame(scenario, seed);
   const f = new FixtureBuilder(engine, state);
@@ -263,7 +263,7 @@ function armorReview(seed = 'pbem10') {
         ],
       };
     });
-  const plan = planMovement(game, 'am', groups, defaultHandoff);
+  const plan = planMovement(game, 'am', groups, handoff);
   const match = {
     mode: 'online',
     model: 'views',
@@ -285,30 +285,49 @@ function armorReview(seed = 'pbem10') {
   return { groups, game, opened: advanceJournal(sent, 'ge', { kind: 'open' }) };
 }
 
-it('drops only the destroyed Sherman and returns four reusable vehicle groups', () => {
-  const { game, groups, opened } = armorReview('destruction6');
-  const shot = {
-    type: 'defFire.ordnance',
-    shot: { weapon: 'ge.2.0.ge.stgiiig.1', target: 'yL1', targetType: 'VTT' },
-  };
-  let review = advanceJournal(opened, 'ge', respond(game, opened, 'ge', shot));
-  if (review.exchange?.prompt)
-    review = advanceJournal(review, 'ge', respond(game, review, 'ge', { type: 'defPass' }));
-  const recorded = provisional(review, 'ge').reduce(
-    (s, a) => game.engine.submit(s, a).state,
-    game.state,
-  );
-  const target = recorded.pieces[groups[0]!.id]!;
-  expect(target.tags.wreck || target.loc.kind === 'eliminated').toBe(true);
-  const remaining = review.exchange?.responses.at(-1)?.remaining;
-  expect(remaining).toEqual(groups.slice(1));
-  expect(review.actor).toBe('am');
-  const revealed = advanceJournal(review, 'am', { kind: 'reveal' });
-  expect(project(revealed, 'a')).toMatchObject({ groups: remaining });
-  expect(project(revealed, 'b')).not.toHaveProperty('groups');
-  const resumed = planMovement({ ...game, state: recorded }, 'am', remaining);
-  expect(resumed.schedule.frames[0]?.hex).toBe(groups[1]!.from);
-});
+it.each(['destruction6', 'immob8'])(
+  'returns four private groups after the Sherman stops moving (%s)',
+  (seed) => {
+    const { game, groups, opened } = armorReview(seed, {
+      ...defaultHandoff,
+      fire: seed === 'immob8',
+    });
+    const shot = {
+      type: 'defFire.ordnance',
+      shot: { weapon: 'ge.2.0.ge.stgiiig.1', target: 'yL1', targetType: 'VTT' },
+    };
+    let review = advanceJournal(opened, 'ge', respond(game, opened, 'ge', shot));
+    if (review.exchange?.prompt)
+      review = advanceJournal(review, 'ge', respond(game, review, 'ge', { type: 'defPass' }));
+    const recorded = provisional(review, 'ge').reduce(
+      (s, a) => game.engine.submit(s, a).state,
+      game.state,
+    );
+    const target = recorded.pieces[groups[0]!.id]!;
+    if (seed === 'immob8') {
+      expect(target.tags.immob).toBe(true);
+      expect(target.tags.wreck).toBeFalsy();
+    } else expect(target.tags.wreck || target.loc.kind === 'eliminated').toBe(true);
+    const remaining = review.exchange?.responses.at(-1)?.remaining;
+    expect(remaining).toEqual(groups.slice(1));
+    expect(review.actor).toBe('am');
+    const revealed = advanceJournal(review, 'am', { kind: 'reveal' });
+    expect(project(revealed, 'a')).toMatchObject({ groups: remaining });
+    expect(project(revealed, 'b')).not.toHaveProperty('groups');
+    const restored = parseJournal(journalJson(revealed));
+    const draft = advanceJournal(restored, 'am', {
+      kind: 'commit',
+      actor: 'am',
+      decisionId: 'after-fire',
+      count: provisional(restored, 'am').length,
+    });
+    expect(draft.exchange).toBeNull();
+    expect(draft.returned?.groups).toEqual(groups.slice(1));
+    expect(project(draft, 'b')).not.toHaveProperty('groups');
+    const resumed = planMovement({ ...game, state: recorded }, 'am', draft.returned?.groups);
+    expect(resumed.schedule.frames[0]?.hex).toBe(groups[1]!.from);
+  },
+);
 it('advances multiple vehicle groups across the action write limit', () => {
   const { game, groups, opened } = armorReview();
   let review = opened;

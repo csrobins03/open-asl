@@ -132,7 +132,7 @@ async function armorBatches() {
   }
 }
 
-async function check(normalBoard: boolean) {
+async function check(normalBoard: boolean, revise = false) {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   const matchId = 'movement-' + randomUUID();
@@ -335,6 +335,56 @@ async function check(normalBoard: boolean) {
       assert.deepEqual(reload.snapshot, replay.snapshot);
       assert.equal(reload.canReveal, true);
       const request = { count: boundary, revision: reload.revision, normalBoard, id: randomUUID() };
+      if (revise) {
+        const draft = await call('a', 'commit', request);
+        assert.equal(draft.stage, 'idle');
+        assert.equal(draft.count, boundary);
+        assert.deepEqual(draft.groups[0].path, ['yN6']);
+        assert.equal(draft.groups[0].from, 'yO7');
+        assert.deepEqual(draft.groups[1], groups[1]);
+        assert.deepEqual(draft.handoff, sent.handoff);
+        assert.deepEqual(await call('a', 'read'), draft);
+        assert.deepEqual(await call('a', 'commit', request), draft);
+        const opponent = await call('b', 'read');
+        assert.equal(opponent.stage, 'idle');
+        assert(!opponent.groups && !opponent.responses && !opponent.snapshot);
+        await assert.rejects(call('a', 'reveal', { ...request, id: randomUUID() }));
+        await assert.rejects(call('b', 'open', { count: boundary, revision: opponent.revision }));
+        const resubmit = {
+          count: boundary,
+          revision: draft.revision,
+          normalBoard,
+          handoff: draft.handoff,
+        };
+        await assert.rejects(call('a', 'submit', { ...resubmit, groups }));
+        assert.deepEqual(await call('a', 'read'), draft);
+        // Shorten the later route. The old answers must not follow it into review.
+        const revised = [draft.groups[0], { ...draft.groups[1], path: ['yL8'] }];
+        const sentAgain = await call('a', 'submit', { ...resubmit, groups: revised });
+        assert.equal(sentAgain.stage, 'waiting');
+        assert.equal(sentAgain.count, boundary);
+        assert.deepEqual(sentAgain.responses, []);
+        const inbox = await call('b', 'read');
+        assert.equal(inbox.stage, 'unopened');
+        const next = await call('b', 'open', { count: boundary, revision: inbox.revision });
+        assert.equal(next.prompt, 'yN6');
+        const accepted = await call('b', 'answer', {
+          normalBoard,
+          count: boundary,
+          revision: next.revision,
+          action: { type: 'defPass' },
+        });
+        assert(accepted.count > boundary);
+        const history = await ref.collection(COL.actions).orderBy('seq').get();
+        const actions = history.docs.slice(count).map((doc) => JSON.parse(doc.get('json')));
+        assert.equal(actions.filter((a) => a.type === 'defFire').length, 1);
+        assert.equal(actions.filter((a) => a.to === 'yO7').length, 1);
+        assert.equal(actions.filter((a) => a.to === 'yN6').length, 1);
+        console.log(
+          'Verified private draft, stale submission rejection and fresh defensive review.',
+        );
+        return;
+      }
       const confirmed = await call('a', 'reveal', request);
       assert(confirmed.count > boundary);
       assert.equal((await call('a', 'reveal', request)).count, confirmed.count);
@@ -438,4 +488,5 @@ async function check(normalBoard: boolean) {
 }
 void check(false)
   .then(() => check(true))
+  .then(() => check(true, true))
   .finally(() => deleteApp(getApp()));

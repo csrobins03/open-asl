@@ -198,12 +198,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
   let committedBoard: GameState | undefined;
   let revealedSteps: ViewStep[] | undefined;
   let live: Game = game;
-  function commit(
-    prefix: Action[],
-    remaining?: Group[],
-    review?: Journal,
-    published = review?.exchange?.revealed,
-  ) {
+  function commit(prefix: Action[], review?: Journal, published = review?.exchange?.revealed) {
     requirePilot(prefix.length <= MAX_ACTIONS);
     const accepted = playback(game, prefix, j.count, seed, bases, viewers);
     const d = engine.currentDecision(accepted.state);
@@ -224,7 +219,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
           actor: owner,
           exchange: { ...review.exchange!, published },
         }
-      : advanceJournal(j, side, { kind: 'commit', ...position, remaining });
+      : advanceJournal(j, side, { kind: 'commit', ...position });
     prefix.forEach((a, i) => {
       const seq = j.count + i + 1;
       tx.create(ref.collection(COL.actions).doc(actionDocId(seq)), {
@@ -310,7 +305,7 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
               : cmd.normalBoard === true ||
                   j.exchange?.published ||
                   review.exchange!.responses.reduce((n, r) => n + r.actions.length, 0) > MAX_ACTIONS
-                ? commit(provisional(review, side), undefined, review)
+                ? commit(provisional(review, side), review)
                 : review;
           break;
         }
@@ -339,14 +334,13 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
             );
             const through = firstDefense < 0 ? x.responses.length : firstDefense + 1;
             const prefix = x.responses.slice(x.published ?? 0, through).flatMap((r) => r.actions);
-            if (prefix.length) j = commit(prefix, undefined, j, through);
+            if (prefix.length) j = commit(prefix, j, through);
           }
           break;
         }
         case 'commit': {
           const x = j.exchange;
           requirePilot(x && side === x.mover && x.revealed > 0 && x.prompt === null);
-          const remaining = x.responses[x.revealed - 1]!.remaining;
           // Finishing review only releases the unplayed orders. Legacy exercises
           // can still have an unpublished prefix to record.
           j =
@@ -356,9 +350,8 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
                   actor: decision.owner,
                   count: j.count,
                   decisionId: key,
-                  remaining,
                 })
-              : commit(provisional(j, side), remaining);
+              : commit(provisional(j, side));
           break;
         }
         default:

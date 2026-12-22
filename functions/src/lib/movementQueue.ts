@@ -61,6 +61,21 @@ function segment({ engine, state }: Game, g: Group, handoff: Handoff, submitted:
       const vehicle = action.vehicle ?? moving?.units[0];
       check(g.units.length === 1 && g.units[0] === vehicle);
     }
+    // A step carries no stack ID. After editing a returned queue, never let a
+    // detached suffix spend movement for whichever stack happens to be active.
+    if (action.type.startsWith('move.') && !moving?.vehicle) {
+      if (action.type === 'move.start') check(!actions.length);
+      if (!actions.length) {
+        const units = action.type === 'move.start' ? action.units : moving?.units;
+        check(Array.isArray(units) && units.length === g.units.length);
+        check(
+          g.units.every((id, i) => {
+            const loc = state.pieces[id]?.loc;
+            return units[i] === id && loc?.kind === 'hex' && loc.hex === g.from;
+          }),
+        );
+      }
+    }
     if (endsSequence(action.type)) check(actions.length + 1 === g.commands!.length);
     hex = specialHex(action, state, hex);
     if (action.to) check(!pauseBefore(state, hex, handoff, submitted));

@@ -94,6 +94,7 @@ it('allows a partial commit at a revealed defensive action even after a closing 
       ],
       moverText: 'Fire',
       defenderText: 'Fire',
+      remaining: groups,
     },
     nextPrompt: 'later',
   });
@@ -115,11 +116,13 @@ it('allows a partial commit at a revealed defensive action even after a closing 
     count: 7,
     decisionId: 'd7',
     actor: 'am',
-    remaining: groups,
   } as const;
   const editing = advanceJournal(recorded, 'am', finish);
   expect(editing).toMatchObject({ count: 7, exchange: null, returned: { groups } });
+  expect(project(editing, 'a')).toMatchObject({ stage: 'idle', groups });
   expect(project(editing, 'b')).not.toHaveProperty('groups');
+  expect(() => advanceJournal(editing, 'ge', { kind: 'open' })).toThrow();
+  expect(() => advanceJournal(editing, 'am', { kind: 'reveal' })).toThrow();
   expect(() => advanceJournal(recorded, 'am', { ...finish, decisionId: 'stale' })).toThrow();
   expect(
     advanceJournal(revealed, 'am', { kind: 'commit', count: 7, decisionId: 'd7', actor: 'am' })
