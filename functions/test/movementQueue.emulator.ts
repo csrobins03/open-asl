@@ -132,7 +132,12 @@ async function armorBatches() {
   }
 }
 
-async function check(normalBoard: boolean, revise = false, followUp = false) {
+async function check(
+  normalBoard: boolean,
+  revise = false,
+  followUp = false,
+  confirm?: 'full' | 'partial',
+) {
   assert.match(process.env['FIRESTORE_EMULATOR_HOST'] ?? '', /^127\.0\.0\.1:\d+$/);
   assert.equal(process.env['GCLOUD_PROJECT'], 'demo-asl-web');
   const matchId = 'movement-' + randomUUID();
@@ -347,10 +352,11 @@ async function check(normalBoard: boolean, revise = false, followUp = false) {
         count: view.count,
         revision: view.revision,
         option: pass(),
+        handBack: confirm === 'partial',
       });
       const boundary = view.count;
       assert.equal(boundary, board.count + 3); // Step, fire and pass.
-      assert.equal(view.stage, 'defend');
+      assert.equal(view.stage, confirm === 'partial' ? 'waiting' : 'defend');
       while (view.stage === 'defend') {
         view = await call('b', 'answer', {
           count: boundary,
@@ -373,7 +379,52 @@ async function check(normalBoard: boolean, revise = false, followUp = false) {
       }
       const reload = await call('a', 'read');
       assert.deepEqual(reload.snapshot, replay.snapshot);
-      assert.equal(reload.canReveal, true);
+      assert.equal(reload.canReveal, confirm !== 'partial');
+      if (confirm) {
+        const params = {
+          normalBoard,
+          count: boundary,
+          revision: reload.revision,
+          groups: reload.groups,
+          handoff: reload.handoff,
+          id: randomUUID(),
+        };
+        await assert.rejects(
+          call('a', 'confirmRemaining', { ...params, groups: reload.groups.slice(1) }),
+        );
+        await assert.rejects(
+          call('a', 'confirmRemaining', { ...params, handoff: { ...reload.handoff, fire: true } }),
+        );
+        assert.equal((await ref.collection(COL.actions).get()).size, boundary);
+        const result = await call('a', 'confirmRemaining', params);
+        assert.deepEqual(await call('a', 'confirmRemaining', params), result);
+        if (confirm === 'partial') {
+          assert.equal(result.count, boundary);
+          assert.equal(result.stage, 'waiting');
+          const inbox = await call('b', 'read');
+          assert.equal(inbox.stage, 'unopened');
+          const next = await call('b', 'open', { count: boundary, revision: inbox.revision });
+          assert.equal(next.prompt, 'yN6');
+        } else {
+          assert.equal(result.canReveal, false);
+          assert.deepEqual(result.groups, []);
+          assert(result.count > boundary);
+          const done = await call('a', 'commit', {
+            count: result.count,
+            revision: result.revision,
+            normalBoard,
+          });
+          assert.equal(done.stage, 'idle');
+          assert.equal((await call('b', 'read')).stage, 'idle');
+          const history = await ref.collection(COL.actions).orderBy('seq').get();
+          const actions = history.docs.slice(count).map((doc) => JSON.parse(doc.get('json')));
+          assert.equal(actions.filter((a) => a.type === 'defFire').length, 1);
+          assert.equal(actions.filter((a) => a.to === 'yN6').length, 1);
+          assert.equal(actions.filter((a) => a.to === 'yO8').length, 1);
+        }
+        console.log('Verified unchanged confirmation, mismatch and retry:', confirm);
+        return;
+      }
       const request = { count: boundary, revision: reload.revision, normalBoard, id: randomUUID() };
       if (revise) {
         const draft = await call('a', 'commit', request);
@@ -429,7 +480,20 @@ async function check(normalBoard: boolean, revise = false, followUp = false) {
       assert(confirmed.count > boundary);
       assert.equal((await call('a', 'reveal', request)).count, confirmed.count);
       assert.equal((await ref.collection(COL.actions).get()).size, confirmed.count);
-      console.log('Verified first fire, private continuation and mover replay.');
+      const afterPass = await call('a', 'read');
+      assert.equal(afterPass.canReveal, true);
+      assert.equal(afterPass.canResume, true);
+      const edited = await call('a', 'commit', {
+        normalBoard,
+        count: afterPass.count,
+        revision: afterPass.revision,
+      });
+      assert.equal(edited.stage, 'idle');
+      assert.equal(edited.count, confirmed.count);
+      assert.deepEqual(edited.groups, afterPass.groups);
+      assert.equal((await ref.collection(COL.actions).get()).size, confirmed.count);
+      assert.deepEqual(await call('a', 'read'), edited);
+      console.log('Verified first fire, private continuation and editing after a confirmed pass.');
       return;
     }
     assert.deepEqual(await call('a', 'read'), waiting);
@@ -526,7 +590,9 @@ async function check(normalBoard: boolean, revise = false, followUp = false) {
     await db.recursiveDelete(ref);
   }
 }
-void check(false)
+void check(true, false, false, 'partial')
+  .then(() => check(true, false, false, 'full'))
+  .then(() => check(false))
   .then(() => check(true))
   .then(() => check(true, true))
   .then(() => check(true, false, true))

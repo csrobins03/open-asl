@@ -234,7 +234,7 @@ export interface HexControl {
 }
 
 interface Props {
-  onBoardReady?(): void;
+  onBoardReady?(playing: () => boolean): void;
   state: GameState;
   statics: Statics;
   placements: Placement[];
@@ -4271,7 +4271,7 @@ export function BoardView({
       L.pieces.addChild(counter);
     }
     drawControls();
-    if (ready.current) onBoardReady?.();
+    if (ready.current) onBoardReady?.(() => anims.current.length > 0 || !!cam.current || !!camPending.current);
   }
 
   return (

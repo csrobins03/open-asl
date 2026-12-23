@@ -460,9 +460,14 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
   // for actions the queue cannot represent, never the default for a short move.
   const boardMove = useRef<BoardMove | undefined>(undefined);
   const [movementView, setMovementView] = useState<MovementView>();
+  const [finishingDefense, setFinishingDefense] = useState(false);
+  const closeMovement = useCallback(() => {
+    setFinishingDefense(false);
+    setMovementView('board');
+  }, []);
   useEffect(() => {
-    if (session.state.phase !== 'MPh' || session.movement === 'waiting' || (!session.movement && session.state.attacker !== mySide)) setMovementView(undefined);
-  }, [session.state.phase, session.state.attacker, session.movement, mySide]);
+    if (!finishingDefense && (session.state.phase !== 'MPh' || (!session.movement && session.state.attacker !== mySide))) setMovementView(undefined);
+  }, [session.state.phase, session.state.attacker, session.movement, mySide, finishingDefense]);
   const onShown = useCallback((x: ShownReport) => setReport((y) => (y && y.resolving === x.resolving && y.owner === x.owner && y.seq === x.seq ? y : x)), []);
   const shown = boardShown(report, session.state.seq);
   const storageKey = mySide ? setupKey(user.uid, matchId, mySide) : null;
@@ -528,7 +533,8 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     }
   };
 
-  const queueOpen = !!entry && session.movement !== 'waiting' && (movementView ? movementView === 'queue' : entry.autoOpen);
+  // The defender's open board closes itself after the last effects finish.
+  const queueOpen = finishingDefense || (!!entry && (movementView ? movementView === 'queue' : entry.autoOpen));
   const target = mySide && match.status === 'active' && match.pace === 'daily' &&
     match.mode === 'online' && match.model === 'views' && match.competition === 'friendly' &&
     match.rulesetId === 'starter-kit' && match.recording && !session.state.result &&
@@ -569,7 +575,7 @@ function OnlineMatchBody({ matchId, match, scenario, mySide, session }: { matchI
     <MovementQueue normalBoard endMovement={() => session.act({ type: 'endPhase' })} matchScreen={board} boardMove={boardMove} mode={!queueOpen ? 'closed' : session.sending ? 'saving' : 'open'} committedLog={session.log} matchId={matchId} seat={mySide} scenario={scenario} engine={session.engine}
         connect={async () => ({ uid: user.uid, call: httpsCallable<Record<string, unknown>, Position>(functions, 'correspondenceMovement') })}
         clock={deadline && left !== null ? (deadline.side === mySide ? 'Your move' : 'Opponent') + ' · ' + formatLeft(left) : undefined}
-        signal={JSON.stringify([session.actionCount, session.movement])} onClose={() => setMovementView('board')} />
+        signal={JSON.stringify([session.actionCount, session.movement])} onDefensePending={setFinishingDefense} onClose={closeMovement} />
   ) : board;
   return (
     <>

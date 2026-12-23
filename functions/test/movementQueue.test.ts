@@ -476,3 +476,60 @@ it('resumes the second M9 squad from M8 after the first finishes at N7', () => {
   for (let i = 0; i < 8 && j.exchange?.prompt; i++) j = answer(j);
   expect(at(j)).toEqual(preview.state);
 });
+
+it('drops the stopped subgroup’s remaining commands when fire resumes a waiting unit', () => {
+  const stack = groups[2]!;
+  const { engine, state } = newGame(DEMO_SCENARIO, 'split3');
+  const fixture = new FixtureBuilder(engine, state);
+  fixture.until('MPh');
+  const game = { engine, state: fixture.state };
+  const squad = stack.units.find((id) => game.state.pieces[id]!.defId === 'am.747')!;
+  const waiting = stack.units.filter((id) => id !== squad);
+  const parent = {
+    ...stack,
+    doubleTime: false,
+    path: [],
+    commands: [
+      { type: 'move.start', units: stack.units },
+      { type: 'move.step', to: 'yK8' },
+      { type: 'move.step', units: [squad], to: 'yL7' },
+      { type: 'move.end' },
+    ].map((a) => JSON.stringify(a)),
+  };
+  const child = {
+    ...parent,
+    id: 'waiting',
+    from: 'yK8',
+    units: waiting,
+    commands: [
+      JSON.stringify({ type: 'move.step', to: 'yL8' }),
+      JSON.stringify({ type: 'move.end' }),
+    ],
+  };
+  const plan = planMovement(game, 'am', [parent, child]);
+  const sent = advanceJournal(start, 'am', {
+    kind: 'submit',
+    ...plan,
+    prompt: plan.schedule.frames[0]!.hex,
+  });
+  let j = advanceJournal(sent, 'ge', { kind: 'open' });
+  const position = () =>
+    provisional(j, 'ge').reduce((s, a) => engine.submit(s, a).state, game.state);
+  const pass = () => advanceJournal(j, 'ge', respond(game, j, 'ge', { type: 'defPass' }));
+  j = pass();
+  expect(j.exchange?.prompt).toBe('yL7');
+  const target = position();
+  const shot = fireOptions({ engine, state: target }, 'ge').find((a) => {
+    const unit = (a.decl as { units: string[] } | undefined)?.units[0];
+    const loc = unit && target.pieces[unit]?.loc;
+    return loc && loc.kind === 'hex' && loc.hex === 'yP6';
+  });
+  expect(shot).toBeDefined();
+  j = advanceJournal(j, 'ge', respond(game, j, 'ge', shot!));
+  if (j.exchange?.prompt) j = pass();
+  expect(position().pieces[squad]!.tags.moved).toBe(true);
+  expect(j.exchange!.responses.at(-1)!.remaining).toEqual([child]);
+  expect(planMovement({ engine, state: position() }, 'am', [child]).schedule.frames[0]?.hex).toBe(
+    'yL8',
+  );
+});

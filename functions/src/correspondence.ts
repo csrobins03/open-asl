@@ -3,7 +3,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { decodeRecordedAction, queueExercise } from '@asl/content';
 import { randomUUID } from 'node:crypto';
 import { createExercise } from './lib/createExercise';
-import type { Action, GameState } from '@asl/engine';
+import { deepEqual, type Action, type GameState } from '@asl/engine';
 import {
   COL,
   ROOM_VIEWER,
@@ -64,6 +64,7 @@ interface Command {
     | 'withdraw'
     | 'answer'
     | 'reveal'
+    | 'confirmRemaining'
     | 'commit';
   count: number;
   revision: number;
@@ -256,8 +257,9 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     writeSteps(tx, ref, accepted.steps);
     committedBoard = accepted.snapshots.find((v) => v.viewer === side)!.state;
     writeSnapshots(tx, ref, accepted.snapshots);
-    if (review) {
+    if (review || cmd.kind === 'confirmRemaining')
       revealedSteps = accepted.steps.filter((step) => step.viewer === side);
+    if (review) {
       for (const doc of docs) {
         const movement = movementNotice(next, doc.id);
         if (movement) tx.update(doc.ref, { movement });
@@ -275,6 +277,14 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     });
     return next;
   }
+  function submit(groups: unknown, handoff: unknown) {
+    const plan = planMovement(game, side, groups, handoff);
+    if (cmd.normalBoard === true) plan.schedule.start = { count: j.count, eventSeq: bases[side]! };
+    const first = plan.schedule.frames[0];
+    return first
+      ? advanceJournal(j, side, { kind: 'submit', ...plan, prompt: first.hex })
+      : commit(plan.schedule.tail);
+  }
   if (cmd.kind !== 'read') {
     const requestId = requireString(cmd.id, 'id', 128);
     if (!(
@@ -284,15 +294,53 @@ async function run(tx: Transaction, uid: string, cmd: Command) {
     )) {
       requirePilot(cmd.count === j.count && cmd.revision === j.revisions[side]);
       switch (cmd.kind) {
+        case 'confirmRemaining': {
+          const x = j.exchange;
+          requirePilot(
+            cmd.normalBoard &&
+              start &&
+              x &&
+              x.mover === side &&
+              x.prompt === null &&
+              x.revealed > 0 &&
+              x.revealed === x.published,
+          );
+          const remaining = x.responses[x.revealed - 1]!.remaining;
+          // Friendly games: immediate acceptance can indirectly reveal how far
+          // defensive review progressed. Keep that distinction out of the UI.
+          // Only identical orders may reuse the saved responses and dice.
+          requirePilot(
+            remaining?.length &&
+              deepEqual(cmd.groups, remaining) &&
+              deepEqual(cmd.handoff, x.schedule?.handoff),
+          );
+          if (x.revealed < x.responses.length) {
+            // Bound writes without splitting an expenditure or its follow-up shots.
+            let review = j;
+            const prefix: Action[] = [];
+            for (const response of x.responses.slice(x.revealed)) {
+              if (prefix.length + response.actions.length > MAX_ACTIONS) break;
+              prefix.push(...response.actions);
+              review = advanceJournal(review, side, { kind: 'reveal' });
+            }
+            requirePilot(prefix.length);
+            j = commit(prefix, review);
+            break;
+          }
+          // Only unresolved orders remain. Close and resubmit atomically so
+          // invalid orders leave the mover on the same editable position.
+          j = advanceJournal(j, side, {
+            kind: 'commit',
+            count: j.count,
+            actor: decision.owner,
+            decisionId: key,
+          });
+          j = submit(remaining, x.schedule?.handoff);
+          break;
+        }
         case 'submit': {
           requirePilot(!j.exchange && j.actor === side);
-          const plan = planMovement(game, side, cmd.groups, cmd.handoff);
-          if (cmd.normalBoard === true)
-            plan.schedule.start = { count: j.count, eventSeq: bases[side]! };
-          const first = plan.schedule.frames[0];
-          j = first
-            ? advanceJournal(j, side, { kind: 'submit', ...plan, prompt: first.hex })
-            : commit(plan.schedule.tail);
+          j = submit(cmd.groups, cmd.handoff);
           break;
         }
         case 'requestWithdrawal':

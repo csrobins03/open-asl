@@ -137,6 +137,17 @@ const describe = (g: Group) =>
   (g.id.length === 36 ? g.units.map((u) => u.split('.').slice(-2, -1)[0]).join(' + ') : g.id) +
   ' · ' +
   pathLabel(g);
+const endOrder = JSON.stringify({ type: 'move.end' });
+function matchesStack(group: Group | undefined, stack: ReturnType<typeof moveState>) {
+  return (
+    !!stack &&
+    !!group &&
+    group.from === (stack.hex ?? stack.off) &&
+    group.units.length === stack.units.length &&
+    stack.units.every((id) => group.units.includes(id))
+  );
+}
+
 interface Props {
   normalBoard?: boolean;
   endMovement?(): string | null;
@@ -156,6 +167,7 @@ interface Props {
     board: GameState,
   ) => { name: string; from: string; units: string[]; path: string[] }[];
   onClose?: () => void;
+  onDefensePending?(pending: boolean): void;
   signal?: string;
   clock?: string;
 }
@@ -173,6 +185,7 @@ export default function MovementQueue({
   connect,
   sampleFor,
   onClose,
+  onDefensePending,
   clock,
   signal,
 }: Props) {
@@ -196,6 +209,7 @@ export default function MovementQueue({
   }>();
   const [playRecorded, setPlayRecorded] = useState(false);
   const [ready, setReady] = useState(false);
+  const effectsPlaying = useRef<(() => boolean) | undefined>(undefined);
   const [resolving, setResolving] = useState(false);
   // Give the board a paint before the first action. Live counter slides
   // take 320 ms. Dice and other resolving effects can take longer.
@@ -223,7 +237,7 @@ export default function MovementQueue({
   const generation = useRef(0);
   const pending = useRef(false);
   const [failed, setFailed] = useState(false);
-  // Only recorded responses can play without per-step confirmation.
+  // Replay alone never confirms a private step.
   useEffect(() => {
     if (!playRecorded) return;
     if (!enabled || failed || !view?.replaying || !view.canReveal) {
@@ -233,17 +247,46 @@ export default function MovementQueue({
     if (ready && !busy && !playback && !resolving) void run('reveal');
   }, [playRecorded, enabled, failed, view, ready, busy, playback, resolving]);
   const refreshDue = useRef(false);
+  const returning = useRef(false);
   const unsaved = useRef<string | undefined>(undefined);
   const unavailable = 'Browser storage unavailable. Keep this tab open until you send the queue.';
   const positionKey = (v: Position) =>
     JSON.stringify([v.runtime, v.decisionId, v.revision, v.count, v.side]);
 
+  // Continue only from the revision this click authorised or its own
+  // successful response. A reload or another tab's edit cancels the chain.
+  const [confirming, setConfirming] = useState('');
+  useEffect(() => {
+    if (!confirming) return;
+    if (
+      !enabled ||
+      failed ||
+      view?.stage !== 'review' ||
+      view.replaying ||
+      confirming !== positionKey(view)
+    ) {
+      setConfirming('');
+      return;
+    }
+    if (!ready || busy || playback || resolving) return;
+    if (view.groups?.length) {
+      void run('confirmRemaining', { groups: view.groups, handoff: view.handoff });
+    } else if (!view.canReveal) {
+      void run('commit');
+    } else setConfirming('');
+  }, [confirming, enabled, failed, view, ready, busy, playback, resolving]);
+
   const slot = useRef<ReturnType<typeof draft> | undefined>(undefined);
   async function run(kind = 'read', fields: Record<string, unknown> = {}) {
+    // A live listener can deliver the handoff before the callable returns.
+    // Keep the last defender response intact even if the mover accepts it.
+    if (returning.current) return;
     if (pending.current) {
       if (kind === 'read') refreshDue.current = true;
       return;
     }
+    const answering = normalBoard && kind === 'answer';
+    if (answering) onDefensePending?.(true);
     const request = generation.current;
     pending.current = true;
     setFailed(false);
@@ -309,6 +352,13 @@ export default function MovementQueue({
         let restored =
           v.stage === 'idle' ? (local.value?.groups ?? v.groups ?? []) : (v.groups ?? []);
         const base = v.snapshot?.state ?? v.confirmedBoard;
+        // Older handoffs could copy the finished subgroup's End Move
+        // onto the resumed stack just before its own orders.
+        if (base && restored[0]?.commands?.length === 1 && restored[0].commands[0] === endOrder) {
+          const stack = moveState(engine.env(base));
+          if (matchesStack(restored[0], stack) && matchesStack(restored[1], stack))
+            restored = restored.slice(1);
+        }
         if (
           base &&
           restored.some((g) => g.commands?.slice(0, -1).some((key) => key.includes('move.end')))
@@ -334,7 +384,21 @@ export default function MovementQueue({
           }
         }
       }
-      if (normalBoard && (v.stage === 'defend' || v.stage === 'review')) {
+      const handedBack =
+        v.stage === 'waiting' && (v.snapshot?.state ?? v.confirmedBoard)?.attacker !== seat;
+      if (normalBoard && handedBack) {
+        returning.current = true;
+        onDefensePending?.(true);
+      }
+      if (kind === 'confirmRemaining') setConfirming(v.stage === 'review' ? positionKey(v) : '');
+      if (
+        normalBoard &&
+        (v.stage === 'defend' ||
+          v.stage === 'review' ||
+          handedBack ||
+          kind === 'confirmRemaining' ||
+          (kind === 'read' && v.stage === 'idle' && playback))
+      ) {
         const base = view ? board : v.playbackBase;
         const target = v.snapshot?.state ?? v.confirmedBoard;
         if (base && target && target.seq > base.seq && (kind !== 'read' || !view)) {
@@ -357,7 +421,11 @@ export default function MovementQueue({
     } catch (e) {
       if (request !== generation.current) return;
       setFailed(true);
-      if (kind === 'withdraw' || kind === 'requestWithdrawal') {
+      if (kind === 'confirmRemaining') {
+        notify(
+          'Could not confirm the remaining orders. Refresh the position or edit the remaining moves.',
+        );
+      } else if (kind === 'withdraw' || kind === 'requestWithdrawal') {
         notify(
           'Could not withdraw the queue. Refresh this seat. Once the defender acts, withdrawal closes.',
         );
@@ -365,6 +433,7 @@ export default function MovementQueue({
     } finally {
       if (request === generation.current) {
         pending.current = false;
+        if (answering && !returning.current) onDefensePending?.(false);
         setBusy(false);
         if (refreshDue.current) {
           refreshDue.current = false;
@@ -377,7 +446,7 @@ export default function MovementQueue({
     if (!enabled) {
       generation.current++;
       if (mode === 'closed' && boardMove) boardMove.current = undefined;
-      pending.current = refreshDue.current = false;
+      returning.current = pending.current = refreshDue.current = false;
       slot.current = undefined;
       unsaved.current = undefined;
       show(undefined);
@@ -417,6 +486,22 @@ export default function MovementQueue({
   }
   const board = view?.snapshot?.state ?? view?.confirmedBoard;
   const mover = board?.attacker === seat;
+  const handingBack = enabled && normalBoard && !mover && view?.stage === 'waiting';
+  useEffect(() => {
+    if (!handingBack || !ready || busy || playback || resolving || !onClose) return;
+    // Pixi effects and the last roll can outlast the engine's reveal.
+    // Require a quiet interval, including any delayed hits and counter fades.
+    let quietSince = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      if (effectsPlaying.current?.()) quietSince = now;
+      else if (now - quietSince >= 750) {
+        window.clearInterval(timer);
+        onClose();
+      }
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [handingBack, ready, busy, playback, resolving, onClose]);
   const sample = useMemo(
     () => (mover && board && sampleFor ? sampleFor(board) : []),
     [mover, board, sampleFor],
@@ -449,16 +534,10 @@ export default function MovementQueue({
   }
   const active = board && mover && view?.stage === 'idle' ? moveState(engine.env(board)) : null;
   const ongoing = active?.units.length && (active.hex || active.off) ? active : null;
-  const firstIsCurrent =
-    !!ongoing &&
-    groups[0]?.from === (ongoing.hex ?? ongoing.off) &&
-    groups[0]?.units.length === ongoing.units.length &&
-    ongoing.units.every((id) => groups[0]!.units.includes(id));
-  const needsCurrent = !!ongoing && !firstIsCurrent;
-  const continueFirst = !!ongoing && !!groups[0]?.commands && (resumeCurrent || needsCurrent);
+  const needsCurrent = !!ongoing && !matchesStack(groups[0], ongoing);
+  const continueFirst = needsCurrent && !!groups[0]?.commands;
   // An ended subgroup becomes editable just before its end order. Later
   // subgroups keep their orders but are not projected as already moved.
-  const endOrder = JSON.stringify({ type: 'move.end' });
   const editEnd = selected?.commands?.at(-1) === endOrder;
   const special = useMemo(
     () =>
@@ -471,6 +550,16 @@ export default function MovementQueue({
         : undefined,
     [groups, selected, editEnd],
   );
+  function stepBack(group: Group) {
+    const commands = group.commands!.slice();
+    // Edit orders projects infantry immediately before the automatic end.
+    // Undo the order the mover sees, keeping the end for later groups.
+    const index = commands.length - (editEnd && commands.length > 1 ? 2 : 1);
+    commands.splice(index, 1);
+    if (!commands.length || (index === 0 && group.commands![0]!.includes('"move.start"')))
+      return trimOrders(group, 0);
+    edit(groups.map((g) => (g === group ? { ...group, commands } : g)));
+  }
   function trimOrders(group: Group, length: number) {
     const commands = group.commands!.slice(0, length);
     if (
@@ -506,7 +595,7 @@ export default function MovementQueue({
     edit(copy);
   }
   const paused = view?.withdrawal === 'pending';
-  const idle = view?.stage === 'idle' && view.turn;
+  const idle = view?.stage === 'idle' && view.turn && !playback;
   const editingIndex = idle && selected ? groups.indexOf(selected) : undefined;
   const projected = useMemo(
     () =>
@@ -732,14 +821,14 @@ export default function MovementQueue({
                                   {specialLabel(fields)}
                                 </button>
                               ))}
-                            {special && (
-                              <button onClick={() => trimOrders(selected ?? groups.at(-1)!, -1)}>
+                            {special && !selected && (
+                              <button onClick={() => trimOrders(groups.at(-1)!, -1)}>
                                 Remove last order
                               </button>
                             )}
                           </details>
                         )}
-                      {special && ongoing && !ongoing.vehicle && (
+                      {special && needsCurrent && ongoing && !ongoing.vehicle && (
                         <button
                           onClick={() => {
                             select('');
@@ -840,14 +929,9 @@ export default function MovementQueue({
                           {incomplete && (
                             <p>Plot a destination for each new group before sending.</p>
                           )}
-                          {ongoing && !ongoing.vehicle && !selected && (
+                          {needsCurrent && ongoing && !ongoing.vehicle && !selected && (
                             <button
                               onClick={() => {
-                                if (firstIsCurrent) {
-                                  setOriginal(groups[0]);
-                                  select(groups[0]!.id);
-                                  return;
-                                }
                                 const id = crypto.randomUUID();
                                 edit([
                                   {
@@ -977,11 +1061,11 @@ export default function MovementQueue({
                       {view.responses?.length ? (
                         <p role="status">{logLabel(view.responses.at(-1)!)}</p>
                       ) : null}
-                      {normalBoard && view.canReveal && (
+                      {normalBoard && view.replaying && <p>Replaying recorded movement.</p>}
+                      {normalBoard && !view.replaying && !!view.groups?.length && (
                         <p>
-                          {view.replaying
-                            ? 'Replaying recorded movement.'
-                            : 'Each step you reveal is saved to match history.'}
+                          Remaining movement awaits your confirmation. Confirmed steps enter match
+                          history. Any moves still needing a defensive decision go to the defender.
                         </p>
                       )}
                       {normalBoard && view.replaying && view.canReveal && (
@@ -991,13 +1075,25 @@ export default function MovementQueue({
                       )}
                       {view.canReveal && (
                         <button onClick={() => run('reveal')}>
-                          {view.replaying ? 'Replay next' : 'Reveal next'}
+                          {view.replaying
+                            ? 'Replay next'
+                            : normalBoard
+                              ? 'Confirm next step'
+                              : 'Reveal next'}
                         </button>
                       )}
+                      {normalBoard &&
+                        !view.replaying &&
+                        !!view.groups?.length &&
+                        !!view.responses?.length && (
+                          <button onClick={() => setConfirming(positionKey(view))}>
+                            Confirm remaining moves
+                          </button>
+                        )}
                       {!!view.responses?.length && (!view.canReveal || view.canResume) && (
                         <button onClick={() => run('commit')}>
                           {normalBoard
-                            ? view.canReveal
+                            ? view.canReveal || groups.length > 0
                               ? 'Edit remaining moves'
                               : 'Finish review'
                             : view.canReveal
@@ -1050,25 +1146,26 @@ export default function MovementQueue({
                       {idle && (
                         <div>
                           {g.commands && selected === g ? (
-                            <button className="mini" onClick={() => select('')}>
-                              Finish editing
-                            </button>
-                          ) : (
-                            (!g.commands ||
-                              i + 1 < groups.length ||
-                              g.commands.at(-1) === endOrder) && (
-                              <button
-                                className="mini"
-                                disabled={selected === g}
-                                onClick={() => {
-                                  setOriginal(g);
-                                  select(g.id);
-                                  choose('');
-                                }}
-                              >
-                                {g.commands ? 'Edit orders' : 'Edit path'}
+                            <>
+                              <button className="mini" onClick={() => stepBack(g)}>
+                                Step Back
                               </button>
-                            )
+                              <button className="mini" onClick={() => select('')}>
+                                Finish editing
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              className="mini"
+                              disabled={selected === g}
+                              onClick={() => {
+                                setOriginal(g);
+                                select(g.id);
+                                choose('');
+                              }}
+                            >
+                              {g.commands ? 'Edit orders' : 'Edit path'}
+                            </button>
                           )}
                           {(!g.commands || !selected) && i > (ongoing ? 1 : 0) && (
                             <button className="mini" onClick={() => reorder(i, -1)}>
@@ -1186,14 +1283,17 @@ export default function MovementQueue({
     return (
       <GameScreen
         onResolvingChange={setResolving}
-        key={paused ? 'paused' : view.stage === 'waiting' ? 'waiting' : 'exchange'}
+        key={paused ? 'paused' : mover && view.stage === 'waiting' ? 'waiting' : 'exchange'}
         scenario={scenario}
         session={session}
         viewKey={matchId}
         quitLabel="Back to match"
         onQuit={close}
         movementQueue={{
-          onBoardReady: () => setReady(true),
+          onBoardReady: (playing) => {
+            effectsPlaying.current = playing;
+            setReady(true);
+          },
           canEndPhase,
           pending: !defend,
           readOnly: !defend,
@@ -1205,17 +1305,18 @@ export default function MovementQueue({
                 : mover && orders
                   ? { arrows: orders.steps }
                   : undefined,
-          button:
-            playback || playRecorded ? (
-              <div role="status">
-                Playing movement…
-                {playRecorded && (
-                  <button onClick={() => setPlayRecorded(false)}>Pause after step</button>
-                )}
-              </div>
-            ) : (
-              <div className="correspondence queue-panel">{renderPanel()}</div>
-            ),
+          button: handingBack ? (
+            <span role="status">Returning to the match…</span>
+          ) : playback || playRecorded || confirming ? (
+            <div role="status">
+              {confirming && !playback ? 'Confirming remaining moves…' : 'Playing movement…'}
+              {playRecorded && (
+                <button onClick={() => setPlayRecorded(false)}>Pause after step</button>
+              )}
+            </div>
+          ) : (
+            <div className="correspondence queue-panel">{renderPanel()}</div>
+          ),
         }}
       />
     );
@@ -1247,16 +1348,15 @@ export default function MovementQueue({
             return 'Review the last order.';
           if (continueFirst && ongoing) {
             const group: Group = {
-              id: firstIsCurrent ? groups[0]!.id : crypto.randomUUID(),
+              id: crypto.randomUUID(),
               from: (ongoing.hex ?? ongoing.off)!,
               units: ongoing.units,
               commands: [JSON.stringify(action)],
               path: [],
               doubleTime: false,
             };
-            const rest = firstIsCurrent ? groups.slice(1) : groups;
-            if (!edit([group, ...rest])) return 'Could not update this draft.';
-            select(action.type === 'move.end' || !rest.length ? '' : group.id);
+            if (!edit([group, ...groups])) return 'Could not update this draft.';
+            select(action.type === 'move.end' ? '' : group.id);
             return null;
           }
           const moving = moveState(engine.env(plan));

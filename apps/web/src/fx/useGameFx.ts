@@ -115,6 +115,8 @@ export type BoardFx =
   | ({ id: number } & Exclude<SniperFx, { kind: 'text' }>);
 
 export interface GameFx {
+  /** Includes the tail of the last roll after its result has been revealed. */
+  playing(): boolean;
   wheel: WheelCue | null;
   dismissWheel(): void;
   callout: Callout | null;
@@ -1902,5 +1904,6 @@ export function useGameFx(env: QueryEnv, log: LoggedEvent[], decision: Decision 
     playSfx('ping');
   };
 
-  return { wheel: enabled ? wheel : null, dismissWheel: () => setWheel(null), callout, toasts, history, boardFx, holdsFace, skip, ping };
+  const playing = () => scheduled.current.length > 0 || performance.now() < queueEnd.current;
+  return { playing, wheel: enabled ? wheel : null, dismissWheel: () => setWheel(null), callout, toasts, history, boardFx, holdsFace, skip, ping };
 }

@@ -443,6 +443,7 @@ export function respond(
   }
   frame.actions.forEach(apply);
   const units = moveState(engine.env(state))?.units ?? group.units;
+  const defenseStart = events.length;
   volley.forEach(apply);
   let action: Action | undefined;
   if (typeof choice === 'number') {
@@ -490,7 +491,12 @@ export function respond(
     destroyed && handoff.elimination
       ? 'Vehicle destroyed'
       : movementOutcome(state, units, events, fired, handoff).reason;
-  const remaining = remainder(engine, state, x.groups, frame);
+  // A stopped subgroup can hand control to a waiting one during fire.
+  // Its unspent orders (including End Move) must not follow the new movers.
+  const resumed = events.slice(defenseStart).some((e) => e.type === 'sk1.move.waiting');
+  const remaining = resumed
+    ? x.groups.slice(frame.group + 1)
+    : remainder(engine, state, x.groups, frame);
   const description = [...volley, action]
     .map((a) => {
       if (a.type === 'conceal.drop') return 'Dropped concealment';

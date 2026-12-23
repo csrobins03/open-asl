@@ -275,6 +275,7 @@ it('stops continuous replay at the first private response', async () => {
     runtime: 'test',
     decisionId: 'review',
     confirmedBoard: state,
+    groups: [{ id: 'orders', from: 'yO7', units: ['a'], path: ['yN6'], doubleTime: false }],
     canReveal: true,
     replaying: true,
     responses: [],
@@ -284,6 +285,8 @@ it('stops continuous replay at the first private response', async () => {
       if (!data.replaying) throw Error('Unexpected private confirmation');
       data.revision++;
       data.replaying = data.revision < 2;
+      data.canResume = !data.replaying;
+      data.responses = data.replaying ? ['Pass'] : ['Pass', 'O7 · Fire'];
     }
     return { data: { ...data } };
   });
@@ -309,7 +312,11 @@ it('stops continuous replay at the first private response', async () => {
     expect(call).toHaveBeenCalledOnce();
     await act(async () => screen.props.movementQueue!.onBoardReady!());
     expect(call).toHaveBeenCalledTimes(3);
-    expect(node.textContent).toContain('Reveal next');
+    expect(node.textContent).toContain('Remaining movement awaits your confirmation');
+    expect(node.textContent).toContain('Confirm remaining moves');
+    expect(node.textContent).toContain('Confirm next step');
+    expect(node.textContent).toContain('Edit remaining moves');
+    expect(node.textContent).not.toContain('Reveal next');
   } finally {
     act(() => root.unmount());
     localStorage.clear();
@@ -442,6 +449,15 @@ it('separates a resumed squad at M8, restores it and edits it with other orders 
     const pieces = screen.props.session.state.pieces;
     expect(pieces[units[0]!]!.tags.moved).toBe(true);
     expect(pieces[units[1]!]!.tags.moved).toBeFalsy();
+    const stepBack = [...panels()[1]!.parentElement!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Step Back',
+    );
+    act(() => stepBack!.click());
+    expect(panels()[0]?.textContent).toContain('N7');
+    expect(panels()[1]?.textContent).not.toContain('L8');
+    expect(screen.props.session.state.pieces[units[1]!]!.loc).toMatchObject({ hex: 'yM8' });
+    issue({ type: 'move.step', to: 'yL8' });
+    expect(panels()[1]?.textContent).toContain('L8');
   } finally {
     act(() => root.unmount());
     Element.prototype.scrollIntoView = previous;
@@ -511,6 +527,7 @@ it('can continue the current stack without deleting the later command queue', as
     });
     const routes = node.querySelectorAll('.queue-route');
     expect(routes).toHaveLength(2);
+    expect(node.textContent).not.toContain('Continue current stack');
     expect(routes[0]?.textContent).toContain('L8→ M8');
     expect(routes[1]?.textContent).toContain('L9→ L8');
     const send = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Send queue');
@@ -537,3 +554,337 @@ it('can continue the current stack without deleting the later command queue', as
     localStorage.clear();
   }
 });
+
+it('removes the duplicate end card from an older split handoff before projection', async () => {
+  const { engine, state } = crossroads();
+  const units = Object.values(state.pieces)
+    .filter((p) => p.loc.kind === 'hex' && p.loc.hex === 'yM9')
+    .map((p) => p.id);
+  const board = previewSpecial(
+    engine,
+    state,
+    [
+      { type: 'move.start', units },
+      { type: 'move.step', to: 'yM8' },
+      { type: 'move.step', units: [units[0]], to: 'yN7' },
+      { type: 'move.end' },
+    ].map((order) => JSON.stringify(order)),
+  ).state;
+  const end = JSON.stringify({ type: 'move.end' });
+  const stale = {
+    id: 'stale',
+    from: 'yM8',
+    units: [units[1]!],
+    path: [],
+    doubleTime: false,
+    commands: [end],
+  };
+  const child = {
+    ...stale,
+    id: 'child',
+    commands: [JSON.stringify({ type: 'move.step', to: 'yL8' }), end],
+  };
+  const data: Position = {
+    stage: 'idle',
+    side: 'am',
+    turn: true,
+    count: 5,
+    revision: 1,
+    runtime: 'test',
+    decisionId: 'old-split',
+    confirmedBoard: board,
+    groups: [stale, child],
+  };
+  const call = vi.fn(async () => ({ data }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="old-split"
+          seat="am"
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          connect={async () => ({ uid: 'mover', call })}
+        />,
+      ),
+    );
+    expect(node.querySelectorAll('.queue-route')).toHaveLength(1);
+    expect(node.textContent).not.toContain('Continue current stack');
+    expect(screen.props.session.state.pieces[units[1]!]!.loc).toMatchObject({ hex: 'yL8' });
+    const send = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Send queue');
+    await act(async () => send!.click());
+    expect(call).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'submit', groups: [child] }),
+    );
+  } finally {
+    act(() => root.unmount());
+    localStorage.clear();
+  }
+});
+
+it('holds the defender board until the final action, dice and board effects settle, then pauses', async () => {
+  const { engine, state, routes } = crossroads();
+  const f = new FixtureBuilder(engine, state);
+  f.act({ type: 'move.start', units: routes[0]!.units });
+  f.act({ type: 'move.step', to: 'yL8' });
+  const before = f.state;
+  const pass = engine.legalActions(before, 'ge').find((a) => a.type === 'defPass')!;
+  const result = engine.submit(before, pass);
+  const data: Position = {
+    stage: 'defend',
+    side: 'ge',
+    turn: true,
+    count: 0,
+    revision: 1,
+    runtime: 'test',
+    decisionId: 'handback',
+    snapshot: { state: before },
+    canHandBack: true,
+  };
+  const returned: Position = {
+    ...data,
+    stage: 'waiting',
+    turn: false,
+    revision: 2,
+    count: 1,
+    snapshot: undefined,
+    confirmedBoard: result.state,
+    steps: [{ events: result.events }],
+  };
+  const call = vi.fn(async ({ kind }: Record<string, unknown>) => ({
+    data: kind === 'answer' ? returned : data,
+  }));
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const close = vi.fn();
+  const tick = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <MovementQueue
+          normalBoard
+          matchId="handback"
+          seat="ge"
+          engine={engine}
+          scenario={DEMO_SCENARIO}
+          onClose={close}
+          connect={async () => ({ uid: 'defender', call })}
+        />,
+      ),
+    );
+    const original = node.firstElementChild;
+    let effects = false;
+    act(() => screen.props.movementQueue!.onBoardReady!(() => effects));
+    const finish = [...node.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Finish defense and hand back',
+    );
+    await act(async () => finish!.click());
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(node.firstElementChild).toBe(original);
+    expect(screen.props.movementQueue!.readOnly).toBe(true);
+    expect(screen.props.session.state.seq).toBe(before.seq);
+    tick(400);
+    expect(screen.props.session.state.seq).toBe(result.state.seq);
+    act(() => screen.props.onResolvingChange!(true));
+    tick(3000);
+    expect(close).not.toHaveBeenCalled();
+    effects = true;
+    act(() => screen.props.onResolvingChange!(false));
+    tick(400);
+    tick(3000);
+    expect(close).not.toHaveBeenCalled();
+    effects = false;
+    tick(500);
+    effects = true;
+    tick(200);
+    effects = false;
+    tick(749);
+    expect(close).not.toHaveBeenCalled();
+    tick(1);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  'returns the last queued path for editing without confirming it (more responses: %s)',
+  async (canReveal) => {
+    const { engine, state, routes } = crossroads();
+    const unit = routes[0]!;
+    const start = JSON.stringify({ type: 'move.start', units: unit.units });
+    const board = previewSpecial(engine, state, [
+      start,
+      JSON.stringify({ type: 'move.step', to: 'yL8' }),
+    ]).state;
+    const remaining = {
+      id: 'remaining',
+      from: 'yL8',
+      units: unit.units,
+      path: [],
+      doubleTime: false,
+      commands: [JSON.stringify({ type: 'move.step', to: 'yM8' })],
+    };
+    const data: Position = {
+      stage: 'review',
+      side: 'am',
+      turn: true,
+      count: 7,
+      revision: 3,
+      runtime: 'test',
+      decisionId: 'review',
+      confirmedBoard: board,
+      canResume: true,
+      canReveal,
+      responses: ['Fire', 'No First Fire opportunity'],
+      groups: [remaining],
+    };
+    const call = vi.fn(async ({ kind }: Record<string, unknown>) => ({
+      data: kind === 'commit' ? { ...data, stage: 'idle' as const, revision: 4 } : data,
+    }));
+    const node = document.createElement('div');
+    const root = createRoot(node);
+    const button = (text: string) =>
+      [...node.querySelectorAll('button')].find((b) => b.textContent === text)!;
+    try {
+      await act(async () =>
+        root.render(
+          <MovementQueue
+            normalBoard
+            matchId="reopen"
+            seat="am"
+            engine={engine}
+            scenario={DEMO_SCENARIO}
+            connect={async () => ({ uid: 'mover', call })}
+          />,
+        ),
+      );
+      await act(async () => button('Edit remaining moves').click());
+      act(() => button('Edit orders').click());
+      act(() => button('Step Back').click());
+      expect(screen.props.session.state.pieces[unit.units[0]!]!.loc).toMatchObject({ hex: 'yL8' });
+      expect(call.mock.calls.map(([request]) => request.kind)).toEqual(['read', 'commit']);
+    } finally {
+      act(() => root.unmount());
+      localStorage.clear();
+    }
+  },
+);
+
+it.each(['idle', 'waiting'] as const)(
+  'confirms unchanged movement through playback to %s',
+  async (outcome) => {
+    const { engine, state, routes } = crossroads();
+    const unit = routes[0]!;
+    const f = new FixtureBuilder(engine, state);
+    f.act({ type: 'move.start', units: unit.units });
+    const before = f.state;
+    f.act({ type: 'move.step', to: 'yL8' });
+    const step = engine.submit(before, f.actions.at(-1)!);
+    const remaining = {
+      id: 'a',
+      units: unit.units,
+      from: unit.from,
+      path: ['yL8'],
+      doubleTime: false,
+    };
+    const next = { ...remaining, from: 'yL8', path: ['yM8'] };
+    const review: Position = {
+      side: 'am',
+      runtime: 'test',
+      stage: 'review',
+      revision: 1,
+      count: 1,
+      turn: true,
+      canReveal: true,
+      canResume: true,
+      responses: ['Fire'],
+      groups: [remaining],
+      decisionId: 'a',
+      confirmedBoard: before,
+    };
+    const call = vi.fn(async ({ kind, revision }: Record<string, unknown>) => {
+      if (kind === 'read') return { data: review };
+      if (revision === 1)
+        return {
+          data: {
+            ...review,
+            revision: 2,
+            count: 2,
+            confirmedBoard: step.state,
+            steps: [step],
+            groups: outcome === 'idle' ? [] : [next],
+            canReveal: false,
+          },
+        };
+      return {
+        data: {
+          ...review,
+          revision: 3,
+          count: 2,
+          confirmedBoard: step.state,
+          groups: [],
+          stage: outcome,
+        },
+      };
+    });
+    const node = document.createElement('div');
+    const root = createRoot(node);
+    vi.useFakeTimers();
+    try {
+      await act(async () =>
+        root.render(
+          <MovementQueue
+            normalBoard
+            matchId="confirm-all"
+            seat="am"
+            engine={engine}
+            scenario={DEMO_SCENARIO}
+            connect={async () => ({ uid: 'mover', call })}
+          />,
+        ),
+      );
+      const confirm = [...node.querySelectorAll('button')].find(
+        (b) => b.textContent === 'Confirm remaining moves',
+      )!;
+      await act(async () => {
+        screen.props.movementQueue!.onBoardReady!();
+        confirm.click();
+      });
+      expect(call).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: 'confirmRemaining', groups: [remaining] }),
+      );
+      expect(screen.props.session.state.seq).toBe(before.seq);
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(screen.props.session.state.seq).toBe(step.state.seq);
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(call).toHaveBeenCalledTimes(3);
+      expect(call).toHaveBeenLastCalledWith(
+        expect.objectContaining(
+          outcome === 'idle'
+            ? { kind: 'commit', count: 2, revision: 2 }
+            : { kind: 'confirmRemaining', groups: [next], count: 2, revision: 2 },
+        ),
+      );
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+      localStorage.clear();
+    }
+  },
+);

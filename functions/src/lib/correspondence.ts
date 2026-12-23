@@ -135,13 +135,13 @@ function seat(j: Journal, uid: string) {
   return side;
 }
 
-// Only the current expenditure is open for reconsideration. Never consult later actions.
+// At the recorded position the mover can always revise the remaining
+// draft. A later pass or unopposed step cannot take that choice away.
 function canResume(x: Exchange) {
-  return (
-    x.responses[x.revealed - 1]?.actions.some(
-      (a) => a.side === x.defender && a.type !== 'defPass',
-    ) ?? false
-  );
+  const current = x.responses[x.revealed - 1];
+  if (x.published && x.revealed === x.published && current?.remaining?.length) return true;
+  // Unpublished exercise responses still require a defensive action.
+  return current?.actions.some((a) => a.side === x.defender && a.type !== 'defPass') ?? false;
 }
 
 // Keep the plan, unexposed response count, raw actions and other seat's orders

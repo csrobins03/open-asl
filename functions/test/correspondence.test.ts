@@ -155,3 +155,39 @@ it('requires confirmed consent after opening and freezes both seats until resolu
   for (const state of [first, done, advanceJournal(done, 'am', { kind: 'reveal' })])
     expect(() => advanceJournal(state, 'am', request)).toThrow();
 });
+
+it('keeps unconfirmed orders editable after confirming an unopposed step', () => {
+  const response = {
+    actions: [],
+    moverText: 'No First Fire opportunity',
+    defenderText: 'Moved',
+    remaining: groups,
+  };
+  const x = {
+    ...done.exchange!,
+    published: 2,
+    revealed: 1,
+    responses: [
+      { ...response, actions: [{ side: 'ge', type: 'defFire', decisionId: 'shot' }] },
+      response,
+      { ...response, remaining: [], moverText: 'private result' },
+    ],
+  };
+  const replay = { ...done, exchange: x };
+  const finish = {
+    kind: 'commit',
+    actor: replay.actor,
+    count: replay.count,
+    decisionId: replay.decisionId,
+  } as const;
+  expect(project(replay, 'a')).toMatchObject({ replaying: true, canResume: false });
+  expect(() => advanceJournal(replay, 'am', finish)).toThrow();
+  const current = advanceJournal(replay, 'am', { kind: 'reveal' });
+  expect(project(current, 'a')).toMatchObject({ canReveal: true, canResume: true });
+  expect(JSON.stringify(project(current, 'a'))).not.toContain('private result');
+  const edited = advanceJournal(current, 'am', finish);
+  expect(project(edited, 'a')).toMatchObject({ stage: 'idle', groups });
+  expect(project(edited, 'b')).not.toHaveProperty('groups');
+  expect(edited.count).toBe(current.count);
+  expect(() => advanceJournal(edited, 'am', { kind: 'reveal' })).toThrow();
+});

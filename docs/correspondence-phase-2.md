@@ -226,7 +226,8 @@ invalidates a draft. A private answer, even a pass, closes the withdrawal window
 | `open` | Begin defensive review. A read alone leaves withdrawal available. |
 | `answer` | Send the board declaration as `action` with `normalBoard: true`. The separate exercise uses an option index. The engine resolves passes, attacks and retained ROF decisions. Multiple shots stay together. An ordinary pass advances the queue. Only include `handBack: true` when the server offers `canHandBack` after a defensive action. The server rechecks each subsequent expenditure against the actual result. |
 | `reveal` | Replay a recorded step without writing it again. Beyond the recorded position, save each newly confirmed expenditure and its defensive results together with the review cursor. The standalone exercise retains its existing acceptance flow. |
-| `commit` | Close review without rewriting saved actions. Stop early only when `canResume` is true for the current defensive action. Discard later responses and return unused paths privately for editing and resubmission. |
+| `confirmRemaining` | Compare the remaining orders and handoff settings with the stored queue at the recorded position. Save matching responses in order, then submit only unresolved orders for fresh review. |
+| `commit` | Close review without rewriting saved actions. At the recorded position, `canResume` allows editing remaining orders after each confirmed step. Discard later responses and return unused paths privately for editing and resubmission. |
 
 The mover can set `reveal`, `break`, `pin`, `elimination`, `fire`, `residual` and `minimumFP` for each queue. Legacy submissions without settings return after any fire. The server exposes instructions only to the mover and keeps them with withdrawn or partially accepted paths. Only committed actions enter commentator history.
 
@@ -256,6 +257,12 @@ A stack continues with the units the engine still allows to move. At handoff,
 review the results, revise the saved groups if needed, and send them again.
 When the handoff settings allow continued play, the server checks the next
 group against the changed board before advancing.
+
+**Confirm remaining moves** accepts the unchanged queue. The server preserves
+resolved shots and rolls. The board plays the results in order and sends any
+unprocessed orders for fresh review. An immediate return can hint at how far
+review progressed. The handoff does not identify which hexes offered a shot.
+If interrupted, reopen the queue to continue from the last saved batch.
 
 Choosing **Edit remaining moves** closes the submitted exchange. The server
 keeps the unused orders and handoff settings at the last reviewed expenditure
@@ -334,12 +341,11 @@ Resolve any retained ROF and follow-up shots before passing. **Finish defense an
 hand back** voluntarily returns movement after a defensive action. A plain pass
 advances the submitted plan when the handoff settings permit it.
 
-As mover, replay through O7. Continuous playback stops before any unconfirmed orders. Use **Reveal next** to confirm each additional response. Check the log, counters and residual FP against the
+As mover, replay through O7. Continuous playback stops before any unconfirmed orders. Even if the shot misses, later movement stays queued. Use **Confirm next step** to add one step to match history. Check the log, counters and residual FP against the
 defender's results. Only steps beyond the first defended expenditure add to history. Reload halfway through
-review and check that the same rolls appear once. After a defensive action,
-choose **Edit remaining moves** to revise future orders before revealing the next
-response. A plain pass alone doesn't unlock early editing. **Finish review**
-returns any unplayed orders to the planner. Both seats update automatically.
+review and check that the same rolls appear once. Once replay reaches the recorded position,
+**Edit remaining moves** stays available while orders remain, including after
+confirming a pass or an unopposed move. **Finish review** closes an empty queue. Both seats update automatically.
 **Retry sync** appears if a request fails. Repeat with FX off to check immediate presentation.
 
 Before the defender opens review, **Withdraw queue** restores the entire draft. Once review opens, **Request withdrawal** requires consent and closes on the first defensive decision. For an accidental Rally finish, see [Undo](#undo-an-accidental-rally-finish).
