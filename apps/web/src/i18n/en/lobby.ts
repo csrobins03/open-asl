@@ -426,6 +426,9 @@ export const lobby = {
   'lobby.scenarioExplorer.december': 'December',
   /** The map's credits (HTML): each placeholder is a link holding the name of the source. */
   'lobby.scenarioExplorer.attribution': '{openFreeMap} © {openMapTiles} Data from {openStreetMap}',
+  'lobby.scenarioExplorer.list': 'List',
+  'lobby.scenarioExplorer.map': 'Map',
+  'lobby.scenarioExplorer.filters': 'Filters',
   'lobby.scenarioExplorer.title': 'Scenario atlas',
   'lobby.scenarioExplorer.search': 'Title, place, vehicle, gun…',
   'lobby.scenarioExplorer.region': 'Region',

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useParams } from 'react-router';
 import { isRulesetId, rankFor } from '@asl/platform';
 import { useMember, signOut } from '../auth/AuthProvider';
@@ -28,6 +28,25 @@ export function LobbyShell() {
   const { ruleset = 'starter-kit' } = useParams<{ ruleset: string }>();
   const fullAsl = useFullAslGate();
   const { user, profile } = useMember();
+  const shell = useRef<HTMLDivElement>(null);
+  // Phone keyboards can shrink the visual viewport without resizing fixed elements.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const el = shell.current;
+    if (!viewport || !el) return;
+    const update = () => {
+      const bottom = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      el.style.setProperty('--keyboard-inset', `${bottom}px`);
+      el.style.setProperty('--chat-height', `${viewport.height}px`);
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+    };
+  }, [fullAsl]);
   const [settings, setSettings] = useState(false);
   const [fx, setFx] = useFxLevel();
   const [weatherFx, setWeatherFx] = useWeatherFx();
@@ -40,7 +59,7 @@ export function LobbyShell() {
   if (ruleset === 'full-asl' && fullAsl === null) return null;
   if (!isRulesetId(ruleset) || (ruleset === 'full-asl' && !fullAsl)) return <Navigate to="/app?change=1" replace />;
   return (
-    <div className="command-shell">
+    <div className="command-shell" ref={shell}>
       <LobbyIdleGuard />
       <header className="command-topbar">
         <Link to={`/app/${ruleset}/home`} className="command-brand" aria-label={t('lobby.lobbyShell.brand')}>
@@ -52,13 +71,18 @@ export function LobbyShell() {
           <SeasonNavLink ruleset={ruleset} />
         </nav>
         <div className="command-account">
-          <Link to={publicRecord ? `/profile/${publicRecord.nicknameNormalized}` : `/app/profile/${user.uid}`} className="command-profile">
+          <Link to={publicRecord ? `/profile/${publicRecord.nicknameNormalized}` : `/app/profile/${user.uid}`} className="command-profile" aria-label={publicRecord?.nickname ?? profile.displayName}>
             <Avatar profile={{ ...profile, wreath: publicRecord?.wreath ?? null }} size={36} xp={profile.xp} />
-            <span><b>{publicRecord?.nickname ?? profile.displayName}</b><small>{rank.title} · {profile.elo}</small></span>
+            <span className="account-name"><b>{publicRecord?.nickname ?? profile.displayName}</b><small>{rank.title} · {profile.elo}</small></span>
           </Link>
           {publicRecord && <AvailabilityToggle notAvailable={!!publicRecord.notAvailable} />}
           <button className="icon-button" onClick={() => setSettings(true)} aria-label={t('lobby.lobbyShell.settings')}><GearIcon /></button>
-          <button className="text-button" onClick={() => signOut()}>{t('lobby.lobbyShell.signOut')}</button>
+          <button className="text-button sign-out" onClick={() => signOut()} aria-label={t('lobby.lobbyShell.signOut')} title={t('lobby.lobbyShell.signOut')}>
+            <span>{t('lobby.lobbyShell.signOut')}</span>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5" />
+            </svg>
+          </button>
         </div>
       </header>
       <div className="ruleset-ribbon">

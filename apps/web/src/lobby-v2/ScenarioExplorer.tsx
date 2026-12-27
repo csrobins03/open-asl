@@ -285,6 +285,9 @@ export function ScenarioExplorer() {
   const shownRef = useRef<ScenarioCatalogEntry[]>(catalog);
   // The scenario whose briefing opens once the map has flown to it; a later click supersedes it.
   const pendingOpenRef = useRef<string | null>(null);
+  const [showMap, setShowMap] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [mapRequested, setMapRequested] = useState(false);
   const [mapReady, setMapReady] = useState(false);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [region, setRegion] = useState(params.get('region') ?? '');
@@ -301,6 +304,7 @@ export function ScenarioExplorer() {
   });
   const [playableOnly, setPlayableOnly] = useState(params.get('playable') === '1');
   const [botOnly, setBotOnly] = useState(params.get('bot') === '1');
+  const filterCount = [region, alliedNation, axisNation, product, month, yearFrom || yearTo, playableOnly, botOnly].filter(Boolean).length;
   const [selectedIds, setSelectedIds] = useState<string[]>(() => params.get('scenario') ? [params.get('scenario')!] : []);
   // A challenge started from the roster, chat or a profile comes here to pick the scenario; the player being challenged rides along.
   const [challenge] = useState(() => params.get('challenge'));
@@ -345,7 +349,22 @@ export function ScenarioExplorer() {
   }, [theater, search, region, alliedNation, axisNation, product, month, yearFrom, yearTo, playableOnly, botOnly, selectedIds, challenge, setParams]);
 
   useEffect(() => {
-    if (!mapNode.current || mapRef.current) return;
+    // Avoid creating a WebGL context for a hidden phone map. Once mounted, MapLibre
+    // observes its container for further size changes and retains the camera.
+    const node = mapNode.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth) {
+        observer.disconnect();
+        setMapRequested(true);
+      }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!mapRequested || !mapNode.current || mapRef.current) return;
     const map = new MlMap({
       container: mapNode.current,
       style: { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{ id: 'void', type: 'background', paint: { 'background-color': '#0d100e' } }] },
@@ -472,7 +491,7 @@ export function ScenarioExplorer() {
       setMapReady(true);
     });
     return () => { window.clearTimeout(attributionTimer); mapRef.current = null; map.remove(); };
-  }, []);
+  }, [mapRequested]);
 
   useEffect(() => {
     if (!mapReady) return;
@@ -494,6 +513,13 @@ export function ScenarioExplorer() {
    * an earlier one, whose landing is then ignored.
    */
   const locateAndOpen = (entry: ScenarioCatalogEntry) => {
+    // The phone list has no visible flight to wait for. Leave the map camera where the player put it.
+    if (!mapNode.current?.getClientRects().length) {
+      pendingOpenRef.current = null;
+      setLocatedId(entry.id);
+      setSelectedIds([entry.id]);
+      return;
+    }
     const map = mapRef.current;
     pendingOpenRef.current = entry.id;
     locate(entry);
@@ -518,22 +544,31 @@ export function ScenarioExplorer() {
   };
 
   return (
-    <main className="scenario-atlas">
+    <main className="scenario-atlas" data-view={showMap ? 'map' : 'list'}>
       <aside className="atlas-controls">
         <div className="atlas-title"><p className="eyebrow">{t('lobby.scenarioExplorer.title')}</p></div>
         <div className="theater-picks">{THEATERS.map((th) => <button key={th.id} disabled={!th.enabled} className={th.id === theater ? 'on' : ''} onClick={() => { if (th.id !== theater) { setTheater(th.id); setRegion(''); setSelectedIds([]); } mapRef.current?.flyTo({ center: th.center, zoom: th.zoom, duration: 1300 }); }}><b>{th.short}</b><span>{th.name}</span>{!th.enabled && <small>{t('lobby.rulesetGate.comingSoon')}</small>}</button>)}</div>
         <label className="atlas-search"><span>⌕</span><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('lobby.scenarioExplorer.search')} /></label>
-        <div className="atlas-filter-grid">
-          <label className="region-filter"><span>{t('lobby.scenarioExplorer.region')}</span><select value={region} onChange={(e) => setRegion(e.target.value)}><option value="">{t('lobby.scenarioExplorer.allRegions')}</option>{regions.map((r) => <option key={r}>{r}</option>)}</select></label>
-          <NationFilter label={t('lobby.scenarioExplorer.allied')} emptyLabel={t('lobby.scenarioExplorer.anyAllied')} value={alliedNation} choices={alliedNations} onChange={setAlliedNation} />
-          <NationFilter label={t('lobby.scenarioExplorer.axis')} emptyLabel={t('lobby.scenarioExplorer.anyAxis')} value={axisNation} choices={axisNations} onChange={setAxisNation} />
-          <label className="product-filter"><span>{t('lobby.scenarioExplorer.product')}</span><select value={product} onChange={(e) => setProduct(e.target.value)}><option value="">{t('lobby.scenarioExplorer.allProducts')}</option>{products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label><span>{t('lobby.scenarioExplorer.month')}</span><select value={month} onChange={(e) => setMonth(e.target.value)}><option value="">{t('lobby.scenarioExplorer.anyMonth')}</option>{MONTH_NAMES.map((name, index) => <option key={name} value={index + 1}>{t(name)}</option>)}</select></label>
-          <label className="year-range"><span>{t('lobby.scenarioExplorer.years')}</span><div><select aria-label={t('lobby.scenarioExplorer.fromYear')} value={yearFrom} onChange={(e) => changeYearFrom(e.target.value)}><option value="">{t('lobby.scenarioExplorer.from')}</option>{WWII_YEARS.filter((year) => !yearTo || year <= Number(yearTo)).map((year) => <option key={year}>{year}</option>)}</select><select aria-label={t('lobby.scenarioExplorer.toYear')} value={yearTo} onChange={(e) => changeYearTo(e.target.value)}><option value="">{t('lobby.scenarioExplorer.to')}</option>{WWII_YEARS.filter((year) => !yearFrom || year >= Number(yearFrom)).map((year) => <option key={year}>{year}</option>)}</select></div></label>
+        <div className="atlas-mobile-tools">
+          <button aria-pressed={!showMap} onClick={() => setShowMap(false)}>{t('lobby.scenarioExplorer.list')}</button>
+          <button aria-pressed={showMap} onClick={() => setShowMap(true)}>{t('lobby.scenarioExplorer.map')}</button>
+          <button aria-expanded={filtersOpen} aria-controls="atlas-filters" onClick={() => setFiltersOpen(!filtersOpen)}>
+            {t('lobby.scenarioExplorer.filters')}{filterCount > 0 && ` (${filterCount})`} {filtersOpen ? '▴' : '▾'}
+          </button>
         </div>
-        <div className="atlas-checks">
-          <label className="check-row"><input type="checkbox" checked={playableOnly} onChange={(e) => setPlayableOnly(e.target.checked)} /> {t('lobby.scenarioExplorer.playable')}</label>
-          {COMPUTER_AVAILABLE && ruleset === 'starter-kit' && <label className="check-row" title={t('lobby.scenarioExplorer.botTip', { computer: computerName() })}><input type="checkbox" checked={botOnly} onChange={(e) => setBotOnly(e.target.checked)} /> {t('lobby.scenarioExplorer.botPlays', { computer: computerName() })}</label>}
+        <div id="atlas-filters" className={filtersOpen ? 'filters-open' : ''}>
+          <div className="atlas-filter-grid">
+            <label className="region-filter"><span>{t('lobby.scenarioExplorer.region')}</span><select value={region} onChange={(e) => setRegion(e.target.value)}><option value="">{t('lobby.scenarioExplorer.allRegions')}</option>{regions.map((r) => <option key={r}>{r}</option>)}</select></label>
+            <NationFilter label={t('lobby.scenarioExplorer.allied')} emptyLabel={t('lobby.scenarioExplorer.anyAllied')} value={alliedNation} choices={alliedNations} onChange={setAlliedNation} />
+            <NationFilter label={t('lobby.scenarioExplorer.axis')} emptyLabel={t('lobby.scenarioExplorer.anyAxis')} value={axisNation} choices={axisNations} onChange={setAxisNation} />
+            <label className="product-filter"><span>{t('lobby.scenarioExplorer.product')}</span><select value={product} onChange={(e) => setProduct(e.target.value)}><option value="">{t('lobby.scenarioExplorer.allProducts')}</option>{products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+            <label><span>{t('lobby.scenarioExplorer.month')}</span><select value={month} onChange={(e) => setMonth(e.target.value)}><option value="">{t('lobby.scenarioExplorer.anyMonth')}</option>{MONTH_NAMES.map((name, index) => <option key={name} value={index + 1}>{t(name)}</option>)}</select></label>
+            <label className="year-range"><span>{t('lobby.scenarioExplorer.years')}</span><div><select aria-label={t('lobby.scenarioExplorer.fromYear')} value={yearFrom} onChange={(e) => changeYearFrom(e.target.value)}><option value="">{t('lobby.scenarioExplorer.from')}</option>{WWII_YEARS.filter((year) => !yearTo || year <= Number(yearTo)).map((year) => <option key={year}>{year}</option>)}</select><select aria-label={t('lobby.scenarioExplorer.toYear')} value={yearTo} onChange={(e) => changeYearTo(e.target.value)}><option value="">{t('lobby.scenarioExplorer.to')}</option>{WWII_YEARS.filter((year) => !yearFrom || year >= Number(yearFrom)).map((year) => <option key={year}>{year}</option>)}</select></div></label>
+          </div>
+          <div className="atlas-checks">
+            <label className="check-row"><input type="checkbox" checked={playableOnly} onChange={(e) => setPlayableOnly(e.target.checked)} /> {t('lobby.scenarioExplorer.playable')}</label>
+            {COMPUTER_AVAILABLE && ruleset === 'starter-kit' && <label className="check-row" title={t('lobby.scenarioExplorer.botTip', { computer: computerName() })}><input type="checkbox" checked={botOnly} onChange={(e) => setBotOnly(e.target.checked)} /> {t('lobby.scenarioExplorer.botPlays', { computer: computerName() })}</label>}
+          </div>
         </div>
         <p className="atlas-hint">{t('lobby.scenarioExplorer.hint')}</p>
         <div className="atlas-result-head">{tx('lobby.scenarioExplorer.count', { n: <b>{filtered.length}</b> })} <button onClick={() => { setSearch(''); setRegion(''); setAlliedNation(''); setAxisNation(''); setProduct(''); setMonth(''); setYearFrom(''); setYearTo(''); setPlayableOnly(false); setBotOnly(false); }}>{t('lobby.scenarioExplorer.clear')}</button></div>
@@ -541,8 +576,8 @@ export function ScenarioExplorer() {
       </aside>
       <section className="atlas-map-wrap" aria-label={t('lobby.scenarioExplorer.globe')}>
         <div ref={mapNode} className="atlas-map" />
-        {!!selected.length && <ScenarioAtlasDialog entries={selected} ruleset={ruleset} challenge={challenge} onClose={() => { pendingOpenRef.current = null; setSelectedIds([]); }} />}
       </section>
+      {!!selected.length && <ScenarioAtlasDialog entries={selected} ruleset={ruleset} challenge={challenge} onClose={() => { pendingOpenRef.current = null; setSelectedIds([]); }} />}
     </main>
   );
 }

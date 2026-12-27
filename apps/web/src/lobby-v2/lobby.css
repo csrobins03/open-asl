@@ -209,7 +209,7 @@
 @media (max-width: 900px) {
   .command-topbar { padding: 0 14px; gap: 8px; }
   .command-brand { min-width: 0; }
-  .command-brand span, .command-profile span, .text-button, .availability-toggle .label { display: none; }
+  .command-brand span, .command-profile .account-name, .command-account .sign-out, .availability-toggle .label { display: none; }
   .command-nav { flex: 1; justify-content: center; }
   .command-nav a { padding: 0 10px; font-size: 10px; }
   .scenario-atlas { height: auto; min-height: 0; grid-template-columns: 1fr; overflow: visible; }
@@ -916,3 +916,132 @@ button.scenario-link:active:not(:disabled) { transform: none; box-shadow: none; 
 .wreath-option input { position: absolute; opacity: 0; pointer-events: none; }
 .wreath-preview { display: inline-grid; place-items: center; width: 30px; height: 30px; }
 .wreath-dot { display: inline-block; width: 100%; height: 100%; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line-hi); }
+
+/* Phone navigation and disclosures share the desktop controls and their state. */
+.command-account .sign-out svg, .atlas-mobile-tools, .roster-toggle { display: none; }
+#atlas-filters, #chat-roster { display: contents; }
+
+@media (max-width: 620px) {
+  .command-shell {
+    --gutter: 10px;
+    --inset: 12px;
+    --dock-space: calc(60px + env(safe-area-inset-bottom));
+    scrollbar-gutter: auto;
+    overflow-wrap: anywhere;
+    scroll-padding-block: 98px var(--dock-space);
+  }
+  .command-topbar { height: auto; flex-wrap: wrap; gap: 0; padding: 2px var(--gutter) 0; }
+  .command-brand { gap: 5px; }
+  .command-brand .hex-logo { width: 30px; height: 36px; }
+  .command-brand span { display: grid; }
+  .command-brand b { font-size: 15px; }
+  .command-account { gap: 0; }
+  .command-account .command-profile, .command-account .icon-button, .command-account .availability-toggle,
+  .command-account .sign-out { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+  .command-account .availability-toggle { display: flex; justify-content: center; border-radius: 50%; }
+  .command-account .icon-button svg, .command-account .sign-out svg { display: block; width: 20px; height: 20px; }
+  .command-account .sign-out span, .command-profile .account-name { display: none; }
+  .command-nav { order: 1; flex: 1 0 100%; flex-wrap: wrap; }
+  .command-nav a { flex: 1 0 auto; min-height: 44px; padding: 0 4px; font-size: 12px; letter-spacing: .04em; }
+  .ruleset-ribbon { padding: 0 var(--gutter); min-height: 36px; height: auto; flex-wrap: wrap; gap: 2px 6px; letter-spacing: .04em; }
+  .ruleset-ribbon a { padding: 9px 0; }
+  .shell-notices { padding: 0 var(--gutter); }
+  .command-shell .outgoing-row, .command-shell .buttons, .command-shell .seg, .command-shell .hero-actions,
+  .command-card > header, .card-tools, .live-page-controls { flex-wrap: wrap; }
+  .command-shell .text-button:not(.sign-out) { display: inline-flex; align-items: center; font-size: 12px; }
+  .command-shell .btn, .command-shell .buttons button, .command-shell .seg button,
+  .command-shell .live-page-controls button { min-height: 44px; padding: 9px 10px; font-size: 13px; }
+  .command-shell :is(input:not([type=checkbox],[type=radio],[type=range]), select, textarea) {
+    min-width: 0; max-width: 100%; min-height: 44px; font-size: 16px;
+  }
+  body:has(.command-shell) .set-row:not(.toggle) { grid-template-columns: 1fr auto; }
+  body:has(.command-shell) .set-row input[type=range] { grid-row: 2; grid-column: 1 / -1; min-width: 0; }
+
+  /* Settings and confirmations are rendered in a portal outside the shell. */
+  body:has(.command-shell) .set-row:has(.seg) { grid-template-columns: minmax(0, 1fr); }
+  body:has(.command-shell) .set-panel :is(.seg, .buttons) { flex-wrap: wrap; }
+  body:has(.command-shell) .set-panel .seg button { flex: auto; min-height: 44px; }
+  body:has(.command-shell) .set-panel { padding: 12px; overflow-wrap: anywhere; }
+  .ruleset-gate { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+  .ruleset-gate h1 { font-size: 28px; }
+  .ruleset-option { min-height: 0; padding: 16px; }
+  .ruleset-option b { font-size: 24px; }
+
+  /* Give names and match details the whole card width before wrapping actions. */
+  .command-shell :is(.page-frame, .lobby-dashboard) { padding: var(--gutter) var(--gutter) var(--dock-space); }
+  .lobby-dashboard, .dashboard-grid, .dashboard-main, .dashboard-side, .start-prompt { gap: 12px; }
+  .dashboard-status, .command-card, .mode-card, .person-action, .person-panel .listing-composer { padding: var(--inset); min-width: 0; }
+  .dashboard-status { gap: 12px; }
+  .dashboard-status h1, .page-heading h1, .start-prompt h2, .mode-card b { font-size: 22px; letter-spacing: .01em; }
+  .dashboard-record { font-size: 12px; letter-spacing: .04em; }
+  .hero-actions .btn { flex: 1 0 120px; text-align: center; }
+  .command-card > header { gap: 4px 8px; margin-bottom: 10px; }
+  .card-tools { gap: 6px 10px; }
+  .command-shell .match-item { flex-direction: column; align-items: stretch; padding: 10px; gap: 8px; min-width: 0; }
+  .command-shell .match-main { flex: auto; gap: 6px; }
+  .command-shell .match-main::before { content: none; }
+  .command-shell .match-main :is(.code, .sub, .players) { flex-basis: 100%; margin: 0; }
+  .command-shell .match-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .command-shell .match-actions :is(button, .btn) { min-height: 44px; flex: 1 0 auto; padding: 8px; }
+  .command-shell .live-games-browser .match-list { max-height: none; padding: 0; }
+  .lobby-roster li, .lobby-roster a { min-width: 0; }
+  .games-hub .page-heading, .listing-layout, .deploy-panel { margin-bottom: 14px; }
+  .listing-layout, .board-filters, .two-fields, .mode-cards, .mode-cards.two, .person-actions { grid-template-columns: minmax(0, 1fr); }
+  .listing-composer fieldset, .listing-composer label, .person-options > div { min-width: 0; }
+  .mode-card .mode-side .seg { max-width: 100%; }
+  .mode-card .mode-side, .listing-host, .deploy-sides { flex-wrap: wrap; }
+  .listing-host small { white-space: normal; }
+  .command-shell .slot-block button { min-height: 44px; }
+
+  /* The list and map share one search and one set of filters. */
+  .scenario-atlas { grid-template-columns: minmax(0, 1fr); padding-bottom: var(--dock-space); }
+  .atlas-controls { padding: var(--inset) var(--gutter) 0; }
+  .theater-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .theater-picks button { min-height: 44px; }
+  .atlas-mobile-tools { display: flex; gap: 6px; margin-top: 8px; }
+  .atlas-mobile-tools button { flex: auto; padding: 6px; min-height: 44px; font-size: 12px; }
+  .atlas-mobile-tools [aria-pressed=true], .atlas-mobile-tools [aria-expanded=true] { color: var(--brass); border-color: var(--brass); }
+  #atlas-filters:not(.filters-open), .atlas-hint,
+  .scenario-atlas[data-view=list] .atlas-map-wrap, .scenario-atlas[data-view=map] .atlas-results { display: none; }
+  .atlas-filter-grid { grid-template-columns: minmax(0, 1fr); }
+  .atlas-checks .check-row { min-height: 44px; }
+  .atlas-result-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 0; padding: 0; }
+  .atlas-result-head button { margin-left: auto; min-height: 44px; }
+  .atlas-results { max-height: none; padding: 0; }
+  .atlas-results b { font-size: 15px; }
+  .atlas-results .result-code { font-size: 12px; }
+  .atlas-map-wrap { height: 62dvh; min-height: 260px; }
+  .atlas-brief-dialog { grid-template-rows: auto minmax(0, 1fr); }
+  .atlas-brief-toolbar { padding: 8px; gap: 6px; }
+  .atlas-brief-heading .eyebrow { white-space: normal; }
+  .atlas-brief-heading select { min-width: 0; }
+  .atlas-brief-close { width: 44px; height: 44px; flex: none; }
+  .atlas-brief-scroll { padding: var(--inset); scrollbar-gutter: auto; }
+  body:has(.command-shell) .brief :is(.brief-head, .brief-section, .brief-turns, .brief-story, .brief-meta) { min-width: 0; }
+  body:has(.command-shell) .brief-title { font-size: 24px; }
+  body:has(.command-shell) .brief-track { flex-wrap: wrap; }
+  body:has(.command-shell) .brief-forces { grid-template-columns: minmax(0, 1fr); }
+  body:has(.command-shell) .brief-map-dialog-head { flex-wrap: wrap; gap: 6px; padding: 8px; }
+  body:has(.command-shell) .brief { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+
+  /* Keep space for the composer and dock on short screens. */
+  .command-shell .chat-page { padding-bottom: calc(var(--gutter) + env(safe-area-inset-bottom)); }
+  .chat-layout { gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .chat-page .chat-panel { height: max(205px, calc(var(--chat-height, 100dvh) - 206px)); padding: var(--inset); }
+  .roster-toggle { display: block; min-height: 44px; }
+  #chat-roster:not(.roster-open) { display: none; }
+  .command-shell .chat-dock { bottom: var(--keyboard-inset, 0px); padding-bottom: env(safe-area-inset-bottom); background: var(--panel); }
+  .command-shell .chat-dock-bar { min-height: 44px; flex-wrap: wrap; height: auto; }
+  .command-shell .chat-dock-body { height: min(70dvh, 520px, calc(var(--chat-height, 100dvh) - 64px)); }
+  .command-shell .chat-dock-tabs button { min-height: 44px; }
+  .command-shell .chat-messages article { padding: 8px; gap: 8px; }
+  .command-shell .chat-body > div { flex-wrap: wrap; gap: 4px 8px; }
+  .command-shell .chat-tools { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+  .command-shell .chat-tools > * { font-size: 12px; min-height: 28px; display: grid; align-items: center; }
+  .command-shell .lobby-user-list article { grid-template-columns: auto auto minmax(0, 1fr); gap: 6px; }
+  .command-shell .lobby-user-list article :is(a, small) { white-space: normal; }
+  .command-shell .lobby-user-actions, .command-shell .lobby-user-you { grid-column: 1 / -1; justify-self: end; }
+}
+@media (max-width: 360px) {
+  .command-shell { --gutter: 8px; --inset: 10px; }
+}

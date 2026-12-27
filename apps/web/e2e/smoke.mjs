@@ -11,6 +11,7 @@
 // `google-chrome`. Options: SCENARIO (default lma-9: both sides set up on board), SHOTS=<dir>
 // to save screenshots, WEB=<url> for another dev server, UI_LANG=<language> (a key of LANGUAGES, e.g. ja) to play it
 // in that interface language.
+// MOBILE_LOBBY=1 checks the phone lobby only, without creating a match.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -141,6 +142,55 @@ if (await evaluate(`!!document.querySelector('input[type=email]')`)) {
     await sleep(2500);
   }
   await waitFor(`location.pathname.startsWith('/app')`, 'the lobby after signing in');
+}
+// Exercise the lobby without creating a match. Use the same seeded account and browser as the game smoke test.
+if (process.env.MOBILE_LOBBY === '1') {
+  const viewport = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  const visible = (selector) => waitFor(`document.querySelector('${selector}')?.offsetWidth`, selector);
+  const tap = async (selector) => {
+    await visible(selector);
+    await evaluate(`document.querySelector('${selector}').click()`);
+  };
+  await viewport(320, 568);
+  await send('Page.navigate', { url: `${WEB}/app/starter-kit/home` });
+  for (const [route, content] of [['home', '.dashboard-status'], ['games', '.board-filters'], ['chat', '.chat-layout'], ['scenarios', '.atlas-results button']]) {
+    await tap(`.command-nav a[href$="/${route}"]`);
+    await visible(content);
+    for (const [width, height] of [[320, 568], [360, 640]]) {
+      await viewport(width, height);
+      await waitFor(`innerWidth === ${width}`, 'viewport resize');
+      await evaluate('document.fonts.ready.then(() => true)');
+      const clipped = await evaluate(`[...document.querySelectorAll('.command-topbar a, .command-account button, .command-shell main, .command-card, .dashboard-status h1, .match-item, .chat-panel, .atlas-controls')].filter(el => {
+        const box = el.getBoundingClientRect();
+        return box.left < 0 || box.right > innerWidth || el.scrollWidth > el.clientWidth + 1;
+      }).map(el => el.className || el.tagName)`);
+      expect(!clipped.length, `${route} at ${width}px clips ${clipped.join(', ')}`);
+      await shot(`${route}-${width}`);
+    }
+    if (route === 'chat') {
+      await tap('.roster-toggle');
+      await visible('#chat-roster .lobby-users');
+    }
+  }
+  await viewport(320, 568);
+  await tap('.atlas-mobile-tools button[aria-controls="atlas-filters"]');
+  await tap('.atlas-checks input');
+  await tap('.atlas-mobile-tools button[aria-expanded="true"]');
+  await tap('.atlas-results button');
+  await visible('.atlas-brief-dialog');
+  expect(await evaluate("document.querySelector('.atlas-brief-scroll').scrollWidth <= document.querySelector('.atlas-brief-scroll').clientWidth + 1"), 'briefing overflows');
+  await tap('.atlas-brief-close');
+  await tap('.atlas-mobile-tools button:nth-child(2)');
+  await visible('.atlas-map canvas');
+  await tap('.atlas-mobile-tools button:first-child');
+  expect(await evaluate("document.querySelector('.atlas-checks input').checked"), 'lost playable filter switching views');
+  await viewport(1440, 900);
+  await visible('.atlas-results button');
+  await visible('.atlas-map canvas');
+  expect(await evaluate("!document.querySelector('.atlas-mobile-tools').offsetWidth"), 'desktop shows phone controls');
+  console.log('MOBILE LOBBY PASS');
+  ws.close();
+  process.exit(0);
 }
 const created = await fetch('http://127.0.0.1:5001/demo-asl-web/us-central1/createMatch', {
   method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token.idToken}` },
